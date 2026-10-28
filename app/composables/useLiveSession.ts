@@ -5,10 +5,10 @@ import { useAudioPlayer } from './useAudioPlayer'
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
-export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean }
+export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean; isVoice?: boolean }
 
 export const GREETING_TEXT = "Hi! I'm Kai. 👋 What would you like to talk about today?"
-export const VOICE_PLACEHOLDER = '🎤 Voice message…'
+export const VOICE_PLACEHOLDER = ''
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
 
@@ -90,20 +90,20 @@ function createLiveSession() {
       // live until the server confirms `interrupted` (which freezes it with
       // `…` via finalizeInterruptedKai) or `turn_complete`. Finalizing here
       // would drop the ellipsis and split the Kai bubble on false triggers.
-      pushCapped({ id: nextMsgId++, role: 'user', text: VOICE_PLACEHOLDER, streaming: true })
+      pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true })
       syncTranscript()
     }
   }
 
   // §7.7 reducer: incremental space-concat per bubble, speaker-change split,
-  // same-speaker append, new bubble after finalize. Placeholder replacement
-  // avoids "🎤 Voice message… <stt>" concatenation.
+  // same-speaker append, new bubble after finalize. Seamlessly updates voice bubble
+  // with speech-to-text text when available.
   const appendChatMessage = (speaker: string, text: string) => {
     if (!text) return
     const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === role && last.streaming) {
-      if (last.text === VOICE_PLACEHOLDER || last.text === '') {
+      if (last.text === '') {
         last.text = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
       } else {
         const sep = last.text && !last.text.endsWith(' ') ? ' ' : ''
@@ -228,7 +228,7 @@ function createLiveSession() {
         console.log('[LIVE] PTT released with 0 voice chunks (blocked/empty tap) — skipping turn end')
         // Drop the placeholder added on press so empty taps leave no litter.
         const last = messages.value[messages.value.length - 1]
-        if (last && last.role === 'user' && last.streaming && (last.text === VOICE_PLACEHOLDER || last.text === '')) {
+        if (last && last.role === 'user' && last.streaming && (last.text === '' || last.isVoice)) {
           messages.value.pop()
           syncTranscript()
         }
