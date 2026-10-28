@@ -22,3 +22,11 @@ logs
 .env
 .env.*
 !.env.example
+
+# Agents
+.agents
+
+# Go build outputs
+backend/server
+backend/*.exe
+/backend/bin/

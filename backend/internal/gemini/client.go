@@ -1,0 +1,279 @@
+package gemini
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/url"
+	"sync"
+
+	"github.com/gorilla/websocket"
+)
+
+type ClientCallbacks struct {
+	OnSetupComplete func()
+	OnAudioChunk    func(data string)
+	OnTranscription func(speaker, text string)
+	OnInterrupted   func()
+	OnTurnComplete  func()
+	OnError         func(err error)
+	OnClose         func()
+}
+
+type Client struct {
+	apiKey    string
+	model     string
+	voiceName string
+	conn      *websocket.Conn
+	writeMu   sync.Mutex
+	callbacks ClientCallbacks
+	isClosed  bool
+	closeMu   sync.Mutex
+}
+
+func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
+	if model == "" {
+		model = "models/gemini-3.8-live"
+	}
+	if voiceName == "" {
+		voiceName = "Aoede"
+	}
+	return &Client{
+		apiKey:    apiKey,
+		model:     model,
+		voiceName: voiceName,
+		callbacks: callbacks,
+	}
+}
+
+func (c *Client) Connect() error {
+	endpoint := fmt.Sprintf(
+		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
+		url.QueryEscape(c.apiKey),
+	)
+
+	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("failed to dial Gemini Live API: %w", err)
+	}
+	c.conn = conn
+
+	// Start reading loop
+	go c.readLoop()
+
+	return nil
+}
+
+func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error {
+	systemPrompt := "You are Kai, a warm, patient, and encouraging native language tutor. " +
+		"Your primary goal is to help the user practice speaking through natural conversation.\n" +
+		"Rules:\n" +
+		"1. Speak naturally with clear pronunciation and realistic conversational pacing.\n" +
+		"2. Keep spoken responses concise (1 to 2 sentences) to encourage the user to speak more.\n" +
+		"3. If the user makes a minor mistake, gently rephrase naturally in your response without making them feel bad.\n" +
+		"4. If the user is stuck or switches to Indonesian, provide brief guidance in Indonesian and warmly guide them back to the target language."
+
+	if targetLanguage != "" {
+		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, targetLanguage)
+	}
+	if userLevel != "" {
+		systemPrompt = fmt.Sprintf("%s\nUser Level: %s.", systemPrompt, userLevel)
+	}
+	if customPrompt != "" {
+		systemPrompt = fmt.Sprintf("%s\nAdditional Instructions: %s", systemPrompt, customPrompt)
+	}
+
+	setupMsg := BidiSetupMessage{
+		Setup: SetupConfig{
+			Model: c.model,
+			GenerationConfig: &GenerationConfig{
+				ResponseModalities: []string{"AUDIO"},
+				SpeechConfig: &SpeechConfig{
+					VoiceConfig: &VoiceConfig{
+						PrebuiltVoiceConfig: &PrebuiltVoiceConfig{
+							VoiceName: c.voiceName,
+						},
+					},
+				},
+			},
+			// NOTE: input/output transcription intentionally omitted.
+			// gemini-3.8-live via v1alpha rejects
+			// generationConfig.inputAudioTranscription with
+			// "Unknown name" 1007 error. Transcripts arrive via
+			// modelTurn text parts / outputTranscription when supported.
+			SystemInstruction: &SystemInstruction{
+				Parts: []Part{
+					{
+						Text: systemPrompt,
+					},
+				},
+			},
+		},
+	}
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.conn.WriteJSON(setupMsg)
+}
+
+func (c *Client) SendAudioChunkBytes(pcmBytes []byte) error {
+	encoded := base64.StdEncoding.EncodeToString(pcmBytes)
+	return c.SendAudioChunk(encoded)
+}
+
+func (c *Client) SendRealtimeText(text string) error {
+	msg := BidiRealtimeInputMessage{
+		RealtimeInput: RealtimeInput{
+			Text: text,
+		},
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	log.Printf("[GEMINI] Sending realtime text: %s", text)
+	return c.conn.WriteJSON(msg)
+}
+
+func (c *Client) SendAudioChunk(base64Data string) error {
+	msg := BidiRealtimeInputMessage{
+		RealtimeInput: RealtimeInput{
+			Audio: &Blob{
+				MimeType: "audio/pcm;rate=16000",
+				Data:     base64Data,
+			},
+		},
+	}
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	return c.conn.WriteJSON(msg)
+}
+
+// SendTurnComplete signals end-of-speech for Push-to-Talk.
+// Modern Live API uses realtimeInput.audioStreamEnd, NOT clientContent.turnComplete.
+func (c *Client) SendTurnComplete() error {
+	msg := BidiRealtimeInputMessage{
+		RealtimeInput: RealtimeInput{
+			AudioStreamEnd: true,
+		},
+	}
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	log.Println("[GEMINI] Sending audioStreamEnd: true (PTT release)")
+	return c.conn.WriteJSON(msg)
+}
+
+func (c *Client) readLoop() {
+	defer func() {
+		c.Close()
+		if c.callbacks.OnClose != nil {
+			c.callbacks.OnClose()
+		}
+	}()
+
+	for {
+		_, message, err := c.conn.ReadMessage()
+		if err != nil {
+			if !c.isClosed {
+				log.Printf("[GEMINI] Read error: %v", err)
+				if c.callbacks.OnError != nil {
+					c.callbacks.OnError(err)
+				}
+			}
+			return
+		}
+
+		var resp BidiServerResponse
+		if err := json.Unmarshal(message, &resp); err != nil {
+			log.Printf("[GEMINI] Failed to unmarshal message: %v (raw: %s)", err, string(message))
+			continue
+		}
+
+		if resp.Error != nil {
+			log.Printf("[GEMINI ERROR] Code: %d, Message: %s, Status: %s", resp.Error.Code, resp.Error.Message, resp.Error.Status)
+			if c.callbacks.OnError != nil {
+				c.callbacks.OnError(fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message))
+			}
+			continue
+		}
+
+		if resp.SetupComplete != nil {
+			log.Println("[GEMINI] Setup completed successfully")
+			if c.callbacks.OnSetupComplete != nil {
+				c.callbacks.OnSetupComplete()
+			}
+		}
+
+		if resp.ServerContent != nil {
+			if resp.ServerContent.Interrupted {
+				log.Println("[GEMINI] Model generation was interrupted by user")
+				if c.callbacks.OnInterrupted != nil {
+					c.callbacks.OnInterrupted()
+				}
+			}
+
+			if resp.ServerContent.ModelTurn != nil {
+				for _, part := range resp.ServerContent.ModelTurn.Parts {
+					if part.InlineData != nil && part.InlineData.Data != "" {
+						if c.callbacks.OnAudioChunk != nil {
+							c.callbacks.OnAudioChunk(part.InlineData.Data)
+						}
+					}
+					if part.Text != "" {
+						log.Printf("[GEMINI TEXT] %s", part.Text)
+						// Forward model text parts as transcript fallback when
+						// outputAudioTranscription is unsupported by the model.
+						if c.callbacks.OnTranscription != nil {
+							c.callbacks.OnTranscription("kai", part.Text)
+						}
+					}
+				}
+			}
+
+			if resp.ServerContent.OutputTranscription != nil && resp.ServerContent.OutputTranscription.Text != "" {
+				log.Printf("[GEMINI SUBTITLE] %s", resp.ServerContent.OutputTranscription.Text)
+				if c.callbacks.OnTranscription != nil {
+					c.callbacks.OnTranscription("kai", resp.ServerContent.OutputTranscription.Text)
+				}
+			}
+
+			if resp.ServerContent.InputTranscription != nil && resp.ServerContent.InputTranscription.Text != "" {
+				log.Printf("[GEMINI INPUT] %s", resp.ServerContent.InputTranscription.Text)
+				if c.callbacks.OnTranscription != nil {
+					c.callbacks.OnTranscription("user", resp.ServerContent.InputTranscription.Text)
+				}
+			}
+
+			if resp.ServerContent.TurnComplete {
+				log.Println("[GEMINI] Turn complete")
+				if c.callbacks.OnTurnComplete != nil {
+					c.callbacks.OnTurnComplete()
+				}
+			}
+		} else if resp.SetupComplete == nil {
+			log.Printf("[GEMINI RAW] %s", string(message))
+		}
+	}
+}
+
+func (c *Client) Close() {
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
+	if !c.isClosed {
+		c.isClosed = true
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
+	}
+}
+
