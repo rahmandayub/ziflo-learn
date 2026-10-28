@@ -4,6 +4,14 @@ import { useAudioPlayer } from './useAudioPlayer'
 
 export type SessionStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error'
 
+export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
+export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean }
+
+export const GREETING_TEXT = "Hi! I'm Kai. 👋 What would you like to talk about today?"
+export const VOICE_PLACEHOLDER = '🎤 Voice message…'
+export const MAX_BUBBLE_CHARS = 1000
+export const MAX_BUBBLES = 100
+
 export function useLiveSession() {
   const status = ref<SessionStatus>('idle')
   const statusMessage = ref('')
@@ -11,10 +19,15 @@ export function useLiveSession() {
   const transcript = ref('')
   const targetLanguage = ref('English')
   const userLevel = ref('Intermediate')
-  const micMode = ref<'open_mic' | 'push_to_talk'>('push_to_talk')
+  const micMode = ref<MicMode>('push_to_talk')
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
+
+  // Turn-aware chat history (Task 1). Legacy `transcript` ref is kept in sync
+  // as last-bubble text for compat with the old UI during migration.
+  let nextMsgId = 1
+  const messages = ref<ChatMsg[]>([{ id: nextMsgId++, role: 'system', text: GREETING_TEXT, streaming: false }])
 
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
@@ -36,34 +49,94 @@ export function useLiveSession() {
   const INTERRUPT_STREAK_NEEDED = 2 // ~160ms of loud voice
 
   // Max transcript chars kept for live subtitle (prevents unbounded growth).
-  const MAX_TRANSCRIPT_CHARS = 500
   let lastSpeaker = ''
-  const appendTranscript = (speaker: string, text: string) => {
+
+  const syncTranscript = () => {
+    const last = messages.value[messages.value.length - 1]
+    transcript.value = last ? last.text : ''
+    lastSpeaker = last ? (last.role === 'user' ? 'user' : last.role === 'kai' ? 'kai' : '') : ''
+  }
+
+  const clearMessages = () => {
+    messages.value = [{ id: nextMsgId++, role: 'system', text: GREETING_TEXT, streaming: false }]
+    syncTranscript()
+  }
+
+  const pushCapped = (msg: ChatMsg) => {
+    messages.value.push(msg)
+    // Cap: 100 bubbles max, drop oldest non-greeting (greeting pinned in idle).
+    while (messages.value.length > MAX_BUBBLES) {
+      const idx = messages.value.findIndex((m) => m.role !== 'system')
+      if (idx === -1) break
+      messages.value.splice(idx, 1)
+    }
+  }
+
+  const ensureUserPlaceholder = () => {
+    const last = messages.value[messages.value.length - 1]
+    if (!last || !(last.role === 'user' && last.streaming)) {
+      if (last && last.streaming) last.streaming = false
+      pushCapped({ id: nextMsgId++, role: 'user', text: VOICE_PLACEHOLDER, streaming: true })
+      syncTranscript()
+    }
+  }
+
+  // §7.7 reducer: incremental space-concat per bubble, speaker-change split,
+  // same-speaker append, new bubble after finalize. Placeholder replacement
+  // avoids "🎤 Voice message… <stt>" concatenation.
+  const appendChatMessage = (speaker: string, text: string) => {
     if (!text) return
-    // Attribute turns: prefix speaker on change so user/AI text never intermix silently.
-    // Backend sends speaker='kai' | 'user'; fall back to raw text for legacy messages.
-    let chunk = text
-    if (speaker && speaker !== lastSpeaker) {
-      const label = speaker === 'user' ? 'You: ' : speaker === 'kai' ? 'Kai: ' : ''
-      chunk = (transcript.value ? ' ' : '') + label + text
-      lastSpeaker = speaker
+    const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
+    const last = messages.value[messages.value.length - 1]
+    if (last && last.role === role && last.streaming) {
+      if (last.text === VOICE_PLACEHOLDER || last.text === '') {
+        last.text = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
+      } else {
+        const sep = last.text && !last.text.endsWith(' ') ? ' ' : ''
+        let combined = last.text + sep + text
+        if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
+        last.text = combined
+      }
     } else {
-      chunk = (transcript.value && !transcript.value.endsWith(' ') ? ' ' : '') + text
+      if (last && last.streaming) last.streaming = false
+      const init = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
+      pushCapped({ id: nextMsgId++, role, text: init, streaming: true })
     }
-    let combined = transcript.value + chunk
-    if (combined.length > MAX_TRANSCRIPT_CHARS) {
-      // Truncate on word boundary to avoid cutting mid-word.
-      let cut = combined.slice(-MAX_TRANSCRIPT_CHARS)
-      const firstSpace = cut.indexOf(' ')
-      if (firstSpace > 0 && firstSpace < 50) cut = cut.slice(firstSpace + 1)
-      combined = cut
-    }
-    transcript.value = combined
+    syncTranscript()
+  }
+
+  // Kept for compat with pre-chat callers; now delegates to the messages reducer.
+  const appendTranscript = (speaker: string, text: string) => {
+    appendChatMessage(speaker, text)
   }
   const resetTranscript = () => {
     transcript.value = ''
     lastSpeaker = ''
   }
+
+  // `turn_complete` finalizes every streaming bubble.
+  const finalizeAllStreaming = () => {
+    for (const m of messages.value) m.streaming = false
+    syncTranscript()
+  }
+
+  // `interrupted` finalizes the cut-off Kai bubble in place (appends …).
+  const finalizeInterruptedKai = () => {
+    for (const m of messages.value) {
+      if (m.role === 'kai' && m.streaming) {
+        m.streaming = false
+        if (m.text && !m.text.endsWith('…') && !m.text.endsWith('...')) m.text += '…'
+      }
+    }
+    syncTranscript()
+  }
+
+  // Focus overlay mirrors the last streaming bubble (avoids dual source).
+  const focusMsg = computed(() => [...messages.value].reverse().find((m) => m.streaming) ?? null)
+  const focusSpeaker = computed(() =>
+    !focusMsg.value ? '' : focusMsg.value.role === 'user' ? 'You' : focusMsg.value.role === 'kai' ? 'Kai' : 'System'
+  )
+  const focusText = computed(() => (focusMsg.value ? focusMsg.value.text : ''))
 
   // Shared turn-end: trailing silence + audioStreamEnd. Must allocate a fresh
   // buffer per send — reusing the same ArrayBuffer across ws.send() is unreliable.
@@ -83,6 +156,7 @@ export function useLiveSession() {
   // zero-latency feel (backend + Gemini `interrupted` event follows).
   // Streak is required on every trigger to avoid transient-noise storms.
   const tryBargeIn = (rms: number, thresh: number, source: string): boolean => {
+    if (micMode.value === 'text') return false
     if (!player.isPlaying.value) {
       interruptStreak = 0
       return false
@@ -114,12 +188,22 @@ export function useLiveSession() {
 
   // Watch isTalking for Push-to-Talk press/release
   watch(isTalking, (newVal, oldVal) => {
+    // §7.6 text gating: force isTalking false, never send turn_start/end.
+    if (micMode.value === 'text') {
+      if (newVal) isTalking.value = false
+      return
+    }
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (!oldVal && newVal) {
+      // Guard: stale Text→PTT switches must not fire a turn_start.
+      if (micMode.value !== 'push_to_talk') return
       // PTT pressed — notify backend (diagnostic + future manual-VAD hook)
       console.log('[LIVE] PTT pressed. Sending turn_start...')
       pttChunkCount = 0
       droppedChunkCount = 0
+      // Voice placeholder so the turn is visible even when InputTranscription
+      // never arrives (transcription unsupported on some live models).
+      ensureUserPlaceholder()
       ws.send(JSON.stringify({ type: 'turn_start' }))
     }
     if (oldVal && !newVal) {
@@ -128,6 +212,12 @@ export function useLiveSession() {
       if (micMode.value !== 'push_to_talk') return
       if (pttChunkCount === 0) {
         console.log('[LIVE] PTT released with 0 voice chunks (blocked/empty tap) — skipping turn end')
+        // Drop the placeholder added on press so empty taps leave no litter.
+        const last = messages.value[messages.value.length - 1]
+        if (last && last.role === 'user' && last.streaming && (last.text === VOICE_PLACEHOLDER || last.text === '')) {
+          messages.value.pop()
+          syncTranscript()
+        }
         resetInterruptState()
         return
       }
@@ -139,10 +229,10 @@ export function useLiveSession() {
   // Reset open-mic turn state when switching modes mid-call.
   // If an open-mic turn was active, end it explicitly so Gemini does not wait
   // forever for audioStreamEnd. Suppress spurious PTT-release afterwards.
-  watch(micMode, () => {
+  watch(micMode, (newVal) => {
     if (openTurnActive && ws && ws.readyState === WebSocket.OPEN) {
       console.log('[LIVE] micMode switched mid-turn — ending open-mic turn explicitly')
-      sendTurnEnd('mode-switch')
+      sendTurnEnd(newVal === 'text' ? 'mode-switch-to-text' : 'mode-switch')
     }
     // Force-talk off so a held PTT button cannot fire a stale release turn.
     isTalking.value = false
@@ -202,6 +292,9 @@ export function useLiveSession() {
     status.value = 'connecting'
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
+    // §7.9: clear the idle system greeting — first real `transcript kai`
+    // creates the first Kai bubble. History is NOT seeded here.
+    messages.value = []
     resetTranscript()
 
     try {
@@ -212,6 +305,18 @@ export function useLiveSession() {
       await recorder.startRecording((pcmBuffer, rms) => {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           console.warn('[LIVE] dropping mic chunk: ws not open')
+          return
+        }
+
+        // §7.6 text mode: recorder may stay running but every mic chunk is
+        // gated/dropped. No turn_start/turn_complete, isTalking stays false
+        // (forced by the isTalking watcher), barge-in disabled via tryBargeIn.
+        // WS stays open for text_chunk + audio/transcript.
+        if (micMode.value === 'text') {
+          droppedChunkCount++
+          if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
+            console.log(`[LIVE] mic chunk gated (text mode, ${droppedChunkCount} dropped so far)`)
+          }
           return
         }
 
@@ -268,9 +373,11 @@ export function useLiveSession() {
             return
           }
           if (tryBargeIn(rms, thresh, 'open-mic')) {
+            const isNewUserTurn = !openTurnActive
             openSentCount++
             openTurnActive = true
             openLastVoiceAt = now
+            if (isNewUserTurn) ensureUserPlaceholder()
             if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
               openLastLogAt = Date.now()
               console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}) -> ws [interrupting]`)
@@ -288,9 +395,11 @@ export function useLiveSession() {
 
         // Kai is listening: normal voice gate.
         if (rms >= thresh) {
+          const isNewUserTurn = !openTurnActive
           openSentCount++
           openTurnActive = true
           openLastVoiceAt = now
+          if (isNewUserTurn) ensureUserPlaceholder()
           if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
             openLastLogAt = Date.now()
             console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}, thresh=${thresh}) -> ws`)
@@ -409,7 +518,7 @@ export function useLiveSession() {
 
             case 'transcript':
               if (msg.message) {
-                appendTranscript(typeof msg.speaker === 'string' ? msg.speaker : '', msg.message)
+                appendChatMessage(typeof msg.speaker === 'string' ? msg.speaker : '', msg.message)
               }
               break
 
@@ -417,6 +526,10 @@ export function useLiveSession() {
               console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
               player.stopAll()
               aiTurnActive = false
+              // §7.7: freeze the cut-off Kai bubble with …; next user
+              // transcript starts (or reuses) the barge-in user bubble.
+              finalizeInterruptedKai()
+              ensureUserPlaceholder()
               // Keep interruptedThisTurn=true until next AI audio chunk so a
               // single transient cannot re-trigger an interrupt storm.
               interruptStreak = 0
@@ -425,6 +538,7 @@ export function useLiveSession() {
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
               aiTurnActive = false
+              finalizeAllStreaming()
               resetInterruptState()
               break
 
@@ -492,7 +606,10 @@ export function useLiveSession() {
     isTalking.value = false
     status.value = 'idle'
     statusMessage.value = ''
-    resetTranscript()
+    // Preserve messages[] for history display; Reset flow calls
+    // clearMessages() explicitly to return to the idle greeting.
+    // Keep legacy transcript in sync with the last bubble.
+    syncTranscript()
     errorMessage.value = ''
     aiTurnActive = false
     openTurnActive = false
@@ -527,11 +644,21 @@ export function useLiveSession() {
   })
 
   const sendText = (text: string) => {
-    if (ws && ws.readyState === WebSocket.OPEN && text.trim()) {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    // Optimistic user bubble: snappy text mode even before server echo.
+    // Backend does not echo text_chunk as user transcript, so no duplicate.
+    // Finalize any streaming voice placeholder first (separate typed turn).
+    const last = messages.value[messages.value.length - 1]
+    if (last && last.role === 'user' && last.streaming) last.streaming = false
+    const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
+    pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false })
+    syncTranscript()
+    if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(
         JSON.stringify({
           type: 'text_chunk',
-          data: { text: text.trim() },
+          data: { text: trimmed },
         })
       )
     }
@@ -555,6 +682,10 @@ export function useLiveSession() {
     endCall,
     sendText,
     toggleMute: recorder.toggleMute,
+    messages,
+    clearMessages,
+    focusSpeaker,
+    focusText,
   }
 }
 
