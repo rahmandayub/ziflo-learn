@@ -26,3 +26,36 @@ test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
     'ensureUserPlaceholder should set isVoice: true'
   )
 })
+
+test('TutorHeader and ChatStream use monogram avatars and no cartoon clip-art', () => {
+  const headerContent = readFileSync('app/components/chat/TutorHeader.vue', 'utf8')
+  const streamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+
+  // Verify cartoon bearded man SVG paths are eliminated
+  assert.equal(
+    headerContent.includes('d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"'),
+    false,
+    'Generic cartoon SVG avatar must not exist in TutorHeader'
+  )
+
+  // Verify monogram initial calculation is present
+  assert.match(
+    headerContent,
+    /avatarInitial = computed\(\(\) => \(props\.persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\)/,
+    'TutorHeader must compute uppercase avatarInitial from persona'
+  )
+
+  // Verify monogram squircle avatar element is present in header
+  assert.match(
+    headerContent,
+    /\{\{\s*avatarInitial\s*\}\}/,
+    'TutorHeader must display the avatarInitial'
+  )
+
+  // Verify monogram squircle avatar element is present in stream
+  assert.match(
+    streamContent,
+    /\{\{\s*\(persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\s*\}\}/,
+    'ChatStream must display the persona monogram initial'
+  )
+})

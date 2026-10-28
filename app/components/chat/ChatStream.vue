@@ -71,7 +71,7 @@ onMounted(() => {
     >
       <!-- Connecting / reconnecting skeleton while the first Kai bubble streams in -->
       <div v-if="(status === 'connecting' || status === 'reconnecting') && messages.length === 0" class="flex items-start space-x-3" aria-label="Connecting">
-        <div class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm">
+        <div class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1">
           {{ (persona || 'Kai').charAt(0).toUpperCase() }}
         </div>
         <div class="bg-white px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] shadow-sm border border-slate-200/60 flex items-center space-x-1.5" aria-label="Connecting">
@@ -83,7 +83,7 @@ onMounted(() => {
       <!-- Empty state: static system greeting (idle / cleared list) -->
       <div v-else-if="messages.length === 0" class="flex items-start space-x-3">
         <div
-          class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm"
+          class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1"
         >
           {{ (persona || 'Kai').charAt(0).toUpperCase() }}
         </div>
@@ -99,7 +99,7 @@ onMounted(() => {
           <!-- Kai / system bubble -->
           <div v-if="msg.role !== 'user'" class="flex items-start space-x-3">
             <div
-              class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm"
+              class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1"
             >
               {{ (persona || 'Kai').charAt(0).toUpperCase() }}
             </div>
