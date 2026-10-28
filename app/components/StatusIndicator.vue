@@ -42,9 +42,9 @@ defineProps<{
     <!-- Status Label -->
     <span class="capitalize">
       <template v-if="status === 'idle'">Standby</template>
-      <template v-else-if="status === 'connecting'">Menghubungkan...</template>
-      <template v-else-if="status === 'listening'">Kai Mendengarkan</template>
-      <template v-else-if="status === 'speaking'">Kai Berbicara</template>
+      <template v-else-if="status === 'connecting'">Connecting...</template>
+      <template v-else-if="status === 'listening'">Kai Listening</template>
+      <template v-else-if="status === 'speaking'">Kai Speaking</template>
       <template v-else-if="status === 'error'">Error</template>
     </span>
   </div>

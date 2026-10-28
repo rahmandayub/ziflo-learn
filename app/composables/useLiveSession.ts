@@ -164,7 +164,6 @@ export function useLiveSession() {
     // Deploy safety: NUXT_PUBLIC_WS_URL is baked at build time. Empty value in
     // production means split frontend/backend will silently hit the wrong host.
     try {
-      // @ts-expect-error - Nuxt auto-provides import.meta.env at build
       if (typeof import.meta !== 'undefined' && import.meta.env?.PROD) {
         console.warn(
           '[LIVE] NUXT_PUBLIC_WS_URL is empty in production build. ' +
@@ -201,7 +200,7 @@ export function useLiveSession() {
     droppedChunkCount = 0
     resetInterruptState()
     status.value = 'connecting'
-    statusMessage.value = 'Memulai mikrofon & speaker...'
+    statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
     resetTranscript()
 
@@ -369,7 +368,7 @@ export function useLiveSession() {
 
       ws.onopen = () => {
         console.log('[LIVE] WebSocket connected to Go server')
-        statusMessage.value = 'Tersambung ke server, menyiapkan Kai...'
+        statusMessage.value = 'Connected to server, preparing Kai...'
       }
 
       ws.onmessage = (event) => {
@@ -380,18 +379,18 @@ export function useLiveSession() {
             case 'status':
               if (msg.status === 'listening') {
                 status.value = 'listening'
-                statusMessage.value = msg.message || 'Kai mendengarkan...'
+                statusMessage.value = msg.message || 'Kai is listening...'
               } else if (msg.status === 'connecting') {
                 status.value = 'connecting'
-                statusMessage.value = msg.message || 'Menghubungkan ke Gemini Live...'
+                statusMessage.value = msg.message || 'Connecting to Gemini Live...'
               } else if (msg.status === 'reconnecting') {
-                // Resume transparan: server me-reset koneksi Gemini (~10 mnt).
-                // Pertahankan mic/speaker tetap jalan, jangan lempar error.
-                // Tahan status logis terakhir agar orb tidak flicker ke idle.
+                // Transparent resume: the server reset the Gemini connection (~10 min).
+                // Keep mic/speaker running, do not throw an error.
+                // Hold the last logical status so the orb does not flicker to idle.
                 if (status.value !== 'listening' && status.value !== 'error') {
                   status.value = 'connecting'
                 }
-                statusMessage.value = msg.message || 'Menyambung ulang ke Kai...'
+                statusMessage.value = msg.message || 'Reconnecting to Kai...'
                 console.log('[LIVE] Gemini reconnecting (context preserved):', statusMessage.value)
               }
               break
@@ -431,7 +430,7 @@ export function useLiveSession() {
 
             case 'error':
               console.error('[LIVE] Server error:', msg.message)
-              handleFatalError(msg.message || 'Terjadi kesalahan pada server')
+              handleFatalError(msg.message || 'A server error occurred')
               break
           }
         } catch (err) {
@@ -441,7 +440,7 @@ export function useLiveSession() {
 
       ws.onerror = (err) => {
         console.error('[LIVE] WebSocket error:', err)
-        handleFatalError('Gagal terhubung ke backend Go. Periksa NUXT_PUBLIC_WS_URL.')
+        handleFatalError('Failed to connect to the Go backend. Check NUXT_PUBLIC_WS_URL.')
       }
 
       ws.onclose = () => {
@@ -461,20 +460,18 @@ export function useLiveSession() {
         const wasActive = prev === 'connecting' || prev === 'listening'
         if (wasActive || sockWasOurs) {
           // Unexpected drop (not user hangup via endCall which nulls ws first).
-          if (prev !== 'idle') {
-            status.value = 'error'
-            statusMessage.value = ''
-            if (!errorMessage.value) {
-              errorMessage.value = 'Koneksi ke server terputus. Silakan mulai ulang panggilan.'
-            }
+          status.value = 'error'
+          statusMessage.value = ''
+          if (!errorMessage.value) {
+            errorMessage.value = 'Lost connection to the server. Please restart the call.'
           }
         } else {
           status.value = 'idle'
-          statusMessage.value = 'Panggilan selesai'
+          statusMessage.value = 'Call ended'
         }
       }
     } catch (err: any) {
-      const msg = err?.message || 'Gagal mengakses mikrofon atau audio'
+      const msg = err?.message || 'Failed to access microphone or audio'
       aiTurnActive = false
       openTurnActive = false
       recorder.stopRecording()

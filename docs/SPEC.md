@@ -1,27 +1,27 @@
 # Technical Specification (SPEC) — Ziflo
 
-| Atribut         | Keterangan                       |
-| --------------- | -------------------------------- |
-| Nama Proyek     | Ziflo                            |
-| Status          | Draft / Active                   |
-| Terakhir Diubah | 2026-10-29                       |
-| Dokumen Induk   | `docs/PRD.md`                    |
+| Attribute    | Description          |
+| ------------ | -------------------- |
+| Project Name | Ziflo                |
+| Status       | Draft / Active       |
+| Last Updated | 2026-10-29           |
+| Parent Doc   | `docs/PRD.md`        |
 
-## Daftar Isi
+## Table of Contents
 
-1. [Gambaran Arsitektur Sistem](#1-gambaran-arsitektur-sistem)
-2. [Tech Stack & Struktur Direktori](#2-tech-stack--struktur-direktori)
-3. [Spesifikasi Audio Pipeline](#3-spesifikasi-audio-pipeline)
-4. [Protokol Komunikasi (Nuxt ↔ Go Backend)](#4-protokol-komunikasi-nuxt--go-backend)
-5. [Protokol Backend ke Gemini Live API](#5-protokol-backend-ke-gemini-live-api)
-6. [State Machine Klien](#6-state-machine-klien)
-7. [Milestone Pengembangan (Fase 1 MVP)](#7-milestone-pengembangan-fase-1-mvp)
+1. [System Architecture Overview](#1-system-architecture-overview)
+2. [Tech Stack & Directory Structure](#2-tech-stack--directory-structure)
+3. [Audio Pipeline Specification](#3-audio-pipeline-specification)
+4. [Protocol (Nuxt ↔ Go Backend)](#4-protocol-nuxt--go-backend)
+5. [Backend to Gemini Live API Protocol](#5-backend-to-gemini-live-api-protocol)
+6. [Client State Machine](#6-client-state-machine)
+7. [Development Milestones (Phase 1 MVP)](#7-development-milestones-phase-1-mvp)
 
 ---
 
-## 1. Gambaran Arsitektur Sistem
+## 1. System Architecture Overview
 
-Sistem mengadopsi arsitektur **Hub-and-Spoke WebSocket Proxy**, di mana backend Go menjadi jembatan antara klien browser (Nuxt) dan Google Gemini Live API.
+The system uses a **Hub-and-Spoke WebSocket Proxy** architecture, where the Go backend bridges the browser client (Nuxt) and the Google Gemini Live API.
 
 ```text
 +------------------+   Internal WebSocket   +------------------+   Google WebSocket   +------------------------+
@@ -30,28 +30,28 @@ Sistem mengadopsi arsitektur **Hub-and-Spoke WebSocket Proxy**, di mana backend 
 +------------------+                        +------------------+                      +------------------------+
 ```
 
-### 1.1. Justifikasi Arsitektur Proxy (Go Backend)
+### 1.1. Proxy Architecture Rationale (Go Backend)
 
-1. **Keamanan API Key** — API key (baik dari `.env` maupun skema BYOK pengguna) tidak terekspos di sisi browser.
-2. **Ekstensibilitas** — Penanganan *tool calling* (misalnya menyimpan kosakata ke DB, analitik sesi, evaluasi akhir) dapat diproses di Go tanpa membebani klien.
-3. **Efisiensi streaming** — Go memakai `goroutine` dan `channel` untuk mengalirkan paket audio biner secara paralel dengan konsumsi memori dan latensi minimal.
+1. **API Key Security** — API keys (from `.env` or the BYOK user scheme) are never exposed in the browser.
+2. **Extensibility** — *Tool calling* handling (e.g. saving vocabulary to a DB, session analytics, final evaluation) can be processed in Go without burdening the client.
+3. **Streaming efficiency** — Go uses `goroutine` and `channel` to stream binary audio packets in parallel with minimal memory and latency overhead.
 
 ---
 
-## 2. Tech Stack & Struktur Direktori
+## 2. Tech Stack & Directory Structure
 
 ### 2.1. Tech Stack
 
-| Lapisan | Teknologi |
-| ------- | --------- |
+| Layer | Technology |
+| ----- | ---------- |
 | Frontend | Nuxt 4 (Vue 3.5, TypeScript, Vite) |
 | Audio | Web Audio API (`AudioContext`, `AudioWorkletNode`) |
 | Styling | Tailwind CSS / Nuxt UI |
 | Backend | Go 1.27+ |
-| WebSocket | `coder/websocket` (alternatif: `gorilla/websocket`) |
-| Model AI | `gemini-3.8-live` (Multimodal Live API Endpoint) |
+| WebSocket | `coder/websocket` (alternative: `gorilla/websocket`) |
+| AI Model | `gemini-3.8-live` (Multimodal Live API Endpoint) |
 
-### 2.2. Struktur Direktori
+### 2.2. Directory Structure
 
 ```text
 ziflo/
@@ -61,26 +61,26 @@ ziflo/
 ├── app/                          # Nuxt Frontend
 │   ├── app.vue
 │   ├── components/
-│   │   ├── CallInterface.vue     # UI kontrol & visualizer
+│   │   ├── CallInterface.vue     # Control UI & visualizer
 │   │   └── StatusIndicator.vue   # Status (idle, listening, speaking)
 │   └── composables/
-│       ├── useAudioRecorder.ts   # Perekam mic via AudioWorklet (PCM 16 kHz mono)
-│       ├── useAudioPlayer.ts     # Antrean pemutar audio (PCM 24 kHz)
+│       ├── useAudioRecorder.ts   # Mic capture via AudioWorklet (PCM 16 kHz mono)
+│       ├── useAudioPlayer.ts     # Playback queue for audio (PCM 24 kHz)
 │       └── useLiveSession.ts     # State machine & WebSocket client
 ├── public/
 │   └── audio-processor.js        # AudioWorkletProcessor script
 ├── backend/                      # Go Backend Server
 │   ├── cmd/
 │   │   ├── server/
-│   │   │   └── main.go           # Entry point HTTP & WebSocket server
+│   │   │   └── main.go           # HTTP & WebSocket server entry point
 │   │   └── diagnose/
-│   │       └── main.go           # Utilitas diagnostik koneksi Gemini
+│   │       └── main.go           # Gemini connection diagnostics utility
 │   ├── internal/
-│   │   ├── config/               # Loader environment / flags
-│   │   ├── gemini/               # Klien WebSocket ke Gemini Live API
+│   │   ├── config/               # Environment / flags loader
+│   │   ├── gemini/               # WebSocket client to Gemini Live API
 │   │   │   ├── client.go
-│   │   │   └── types.go          # Struct request/response Gemini
-│   │   └── session/              # Handler sesi & relay proxy
+│   │   │   └── types.go          # Gemini request/response structs
+│   │   └── session/              # Session handler & relay proxy
 │   │       └── session.go
 │   ├── .env.example
 │   ├── go.mod
@@ -91,52 +91,52 @@ ziflo/
 
 ---
 
-## 3. Spesifikasi Audio Pipeline
+## 3. Audio Pipeline Specification
 
-Format audio harus disesuaikan secara presisi dengan kebutuhan Gemini Live API.
+Audio format must be precisely matched to Gemini Live API requirements.
 
-### 3.1. Audio Input (Mikrofon → Go → Gemini)
+### 3.1. Input Audio (Microphone → Go → Gemini)
 
-| Parameter | Nilai |
+| Parameter | Value |
 | --------- | ----- |
 | Format | Linear PCM (16-bit signed integer, Little-Endian) |
-| Sample Rate | 16.000 Hz (16 kHz) |
-| Kanal | 1 (Mono) |
-| Interval Chunk | Setiap ~100–200 ms (sekitar 1.600–3.200 sampel per paket) |
-| MIME Type ke Gemini | `audio/pcm;rate=16000` |
+| Sample Rate | 16,000 Hz (16 kHz) |
+| Channels | 1 (Mono) |
+| Chunk Interval | Every ~100–200 ms (about 1,600–3,200 samples per packet) |
+| MIME Type to Gemini | `audio/pcm;rate=16000` |
 
-### 3.2. Audio Output (Gemini → Go → Browser)
+### 3.2. Output Audio (Gemini → Go → Browser)
 
-| Parameter | Nilai |
+| Parameter | Value |
 | --------- | ----- |
 | Format | Linear PCM (16-bit signed integer, Little-Endian) |
-| Sample Rate | 24.000 Hz (24 kHz) |
-| Kanal | 1 (Mono) |
+| Sample Rate | 24,000 Hz (24 kHz) |
+| Channels | 1 (Mono) |
 
-**Strategi playback:**
+**Playback strategy:**
 
-- Menggunakan `AudioContext` dengan antrean buffer playback.
-- Setiap chunk biner PCM 24 kHz dikonversi ke `Float32Array` dan dijadwalkan berurutan (`startTime = Math.max(audioCtx.currentTime, nextStartTime)`).
+- Uses `AudioContext` with a sequential playback buffer queue.
+- Each binary PCM 24 kHz chunk is converted to `Float32Array` and scheduled in order (`startTime = Math.max(audioCtx.currentTime, nextStartTime)`).
 
-**Penanganan interupsi:**
+**Interruption handling:**
 
-- Jika server mengirim event `interrupted` atau pengguna mulai berbicara lagi, buffer antrean yang belum diputar langsung di-`stop()` dan direset ke nol agar suara AI tidak menumpuk.
+- If the server sends an `interrupted` event or the user starts speaking again, all not-yet-played queued buffers are `stop()`-ed and reset to zero immediately so AI audio does not pile up.
 
 ---
 
-## 4. Protokol Komunikasi (Nuxt ↔ Go Backend)
+## 4. Protocol (Nuxt ↔ Go Backend)
 
-Komunikasi antara Nuxt dan Go memakai satu koneksi WebSocket pada endpoint:
+Nuxt and Go communicate over a single WebSocket connection on the endpoint:
 
 ```text
 ws://localhost:8080/ws/live
 ```
 
-### 4.1. Pesan Client → Server
+### 4.1. Client → Server Messages
 
 #### 4.1.1. Setup Session (`setup`)
 
-Dikirim segera setelah WebSocket terbuka.
+Sent immediately after the WebSocket opens.
 
 ```json
 {
@@ -151,7 +151,7 @@ Dikirim segera setelah WebSocket terbuka.
 
 #### 4.1.2. Real-time Audio Chunk (Binary / Base64)
 
-Audio mic dikirim sebagai pesan WebSocket biner (*binary frame*) berisi byte mentah Int16 PCM. Alternatif JSON tersedia bila biner tidak memungkinkan:
+Mic audio is sent as a binary WebSocket message (*binary frame*) containing raw Int16 PCM bytes. A JSON alternative is available when binary is not possible:
 
 ```json
 {
@@ -160,11 +160,11 @@ Audio mic dikirim sebagai pesan WebSocket biner (*binary frame*) berisi byte men
 }
 ```
 
-> Catatan: pengiriman *binary frame* langsung direkomendasikan untuk menghindari overhead Base64.
+> Note: sending raw *binary frames* directly is recommended to avoid Base64 overhead.
 
-#### 4.1.3. Sinyal Turn Complete (`turn_complete`)
+#### 4.1.3. Turn Complete Signal (`turn_complete`)
 
-Dikirim saat pengguna melepas tombol Push-to-Talk (atau saat VAD klien mendeteksi hening):
+Sent when the user releases the Push-to-Talk button (or when the client VAD detects silence):
 
 ```json
 {
@@ -172,11 +172,11 @@ Dikirim saat pengguna melepas tombol Push-to-Talk (atau saat VAD klien mendeteks
 }
 ```
 
-Backend Go meneruskan pesan ini ke Gemini Live API sebagai `realtimeInput: { audioStreamEnd: true }` untuk memicu respons AI seketika tanpa menunggu jeda VAD.
+The Go backend forwards this message to the Gemini Live API as `realtimeInput: { audioStreamEnd: true }` to trigger an instant AI response without waiting for VAD silence.
 
-### 4.2. Pesan Server → Client
+### 4.2. Server → Client Messages
 
-#### 4.2.1. Perubahan Status Sesi
+#### 4.2.1. Session Status Change
 
 ```json
 {
@@ -186,7 +186,7 @@ Backend Go meneruskan pesan ini ke Gemini Live API sebagai `realtimeInput: { aud
 }
 ```
 
-#### 4.2.2. Chunk Audio Output
+#### 4.2.2. Output Audio Chunk
 
 ```json
 {
@@ -195,7 +195,7 @@ Backend Go meneruskan pesan ini ke Gemini Live API sebagai `realtimeInput: { aud
 }
 ```
 
-#### 4.2.3. Sinyal Interupsi
+#### 4.2.3. Interruption Signal
 
 ```json
 {
@@ -203,13 +203,13 @@ Backend Go meneruskan pesan ini ke Gemini Live API sebagai `realtimeInput: { aud
 }
 ```
 
-**Aksi klien:** hentikan semua audio yang sedang diputar di browser seketika.
+**Client action:** stop all currently playing audio in the browser immediately.
 
 ---
 
-## 5. Protokol Backend ke Gemini Live API
+## 5. Backend to Gemini Live API Protocol
 
-Backend Go terhubung ke URL:
+The Go backend connects to the URL:
 
 ```text
 wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key={API_KEY}
@@ -257,25 +257,25 @@ wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.
 }
 ```
 
-### 5.3. Menerima Server Content (Gemini → Go)
+### 5.3. Receiving Server Content (Gemini → Go)
 
-Respons Gemini mengandung:
+Gemini responses contain:
 
-- `serverContent.modelTurn.parts[].inlineData` — data audio PCM 24 kHz (Base64).
-- `serverContent.interrupted` — boolean (`true` jika pengguna menyela AI).
-- `serverContent.turnComplete` — boolean (`true` jika satu giliran respons selesai).
+- `serverContent.modelTurn.parts[].inlineData` — PCM 24 kHz audio data (Base64).
+- `serverContent.interrupted` — boolean (`true` when the user interrupts the AI).
+- `serverContent.turnComplete` — boolean (`true` when one response turn finishes).
 
 ---
 
-## 6. State Machine Klien
+## 6. Client State Machine
 
-Sesi di sisi Nuxt diatur dengan state machine berikut:
+The Nuxt-side session is governed by the following state machine:
 
 ```text
       [ IDLE ]
          |
          v  (User clicks "Start Call")
- [ INITIALIZING ] -- (Mic denied / WS error) --> [ ERROR ]
+  [ INITIALIZING ] -- (Mic denied / WS error) --> [ ERROR ]
          |
          v  (WS connected & setup done)
 [ READY / LISTENING ] <----------------+
@@ -287,29 +287,29 @@ Sesi di sisi Nuxt diatur dengan state machine berikut:
       [ IDLE ]
 ```
 
-| State | Arti |
-| ----- | ---- |
-| `IDLE` | Belum ada sesi aktif. |
-| `INITIALIZING` | Meminta izin mic dan membuka WebSocket. |
-| `READY / LISTENING` | Terhubung, siap menerima input suara pengguna. |
-| `SPEAKING` | AI sedang menjawab via audio. |
-| `ERROR` | Izin mic ditolak atau WebSocket gagal. |
+| State | Meaning |
+| ----- | ------- |
+| `IDLE` | No active session. |
+| `INITIALIZING` | Requesting mic permission and opening the WebSocket. |
+| `READY / LISTENING` | Connected, ready to receive user voice input. |
+| `SPEAKING` | AI is answering via audio. |
+| `ERROR` | Mic permission denied or WebSocket failed. |
 
 ---
 
-## 7. Milestone Pengembangan (Fase 1 MVP)
+## 7. Development Milestones (Phase 1 MVP)
 
-- [x] **Milestone 1 — Backend Go Skeleton & Gemini BidiStream**
-  - Inisialisasi Go module di `backend/`.
-  - Implementasi koneksi WebSocket client ke Gemini Live `BidiGenerateContent`.
-  - Setup handler WebSocket lokal untuk menerima pesan dari Nuxt.
+- [x] **Milestone 1 — Go Backend Skeleton & Gemini BidiStream**
+  - Initialize the Go module in `backend/`.
+  - Implement the WebSocket client connection to Gemini Live `BidiGenerateContent`.
+  - Set up the local WebSocket handler to receive messages from Nuxt.
 - [x] **Milestone 2 — Nuxt Audio Pipeline**
-  - Implementasi `AudioWorklet` untuk capture mikrofon (PCM 16 kHz Int16).
-  - Implementasi `useAudioPlayer` untuk memutar chunk audio PCM 24 kHz.
+  - Implement `AudioWorklet` for microphone capture (PCM 16 kHz Int16).
+  - Implement `useAudioPlayer` to play PCM 24 kHz audio chunks.
 - [x] **Milestone 3 — End-to-End Voice Loop & Interruption**
-  - Menghubungkan audio recorder Nuxt → Go → Gemini.
-  - Menghubungkan respons Gemini → Go → audio player Nuxt.
-  - Verifikasi interupsi alami (berbicara saat AI berbicara).
+  - Connect the Nuxt audio recorder → Go → Gemini.
+  - Connect Gemini responses → Go → Nuxt audio player.
+  - Verify natural interruption (speaking while the AI is talking).
 - [x] **Milestone 4 — Minimal UI & Testing**
-  - Tombol Call/Hang Up, visualisasi level volume, dan indikator status.
-  - Evaluasi stabilitas dan latensi.
+  - Call/Hang Up buttons, volume level visualization, and status indicators.
+  - Evaluate stability and latency.

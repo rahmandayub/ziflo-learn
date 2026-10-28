@@ -10,16 +10,16 @@ type SetupConfig struct {
 	GenerationConfig    *GenerationConfig    `json:"generationConfig,omitempty"`
 	SystemInstruction   *SystemInstruction   `json:"systemInstruction,omitempty"`
 	RealtimeInputConfig *RealtimeInputConfig `json:"realtimeInputConfig,omitempty"`
-	// Opt-in agar server mengirim SessionResumptionUpdate.
-	// Untuk sesi baru kirim objek kosong {}; untuk resume isi Handle
-	// dengan token terakhir. Lihat:
+	// Opt-in so the server sends SessionResumptionUpdate.
+	// For a new session send an empty object {}; for resume fill Handle
+	// with the last token. See:
 	// https://ai.google.dev/gemini-api/docs/live-api/session-management
 	SessionResumption *SessionResumptionConfig `json:"sessionResumption,omitempty"`
 }
 
 type SessionResumptionConfig struct {
-	// Handle dari SessionResumptionUpdate sebelumnya.
-	// Kosong/nil = mulai sesi baru tapi tetap menerima update token.
+	// Handle from the previous SessionResumptionUpdate.
+	// Empty/nil = start a new session but still receive token updates.
 	Handle string `json:"handle,omitempty"`
 }
 
@@ -93,9 +93,9 @@ type SessionResumptionUpdate struct {
 	Resumable bool   `json:"resumable,omitempty"`
 }
 
-// GoAway dikirim server sebelum koneksi diputus (default sesi ~10 menit,
-// notifikasi ~60 detik sebelumnya). timeLeft format Duration proto JSON,
-// mis. "60s" atau {"seconds":"60"}.
+// GoAway is sent by the server before the connection is closed (default session ~10 minutes,
+// notified ~60 seconds in advance). timeLeft is a proto JSON Duration,
+// e.g. "60s" or {"seconds":"60"}.
 type GoAway struct {
 	TimeLeft interface{} `json:"timeLeft,omitempty"`
 }

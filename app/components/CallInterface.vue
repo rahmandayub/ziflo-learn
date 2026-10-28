@@ -70,11 +70,11 @@ const releaseTalk = () => {
 }
 
 // Press-and-hold via Pointer Events (unified mouse/touch/pen).
-// mousedown/mouseup + touchstart/touchend terpisah rawan double-fire
-// (emulasi mouse setelah touch langsung me-reset isTalking), jadi orb
-// tetap abu-abu walau tombol ditahan.
+// Separate mousedown/mouseup + touchstart/touchend handlers are prone to double-fire
+// (mouse emulation after touch instantly resets isTalking), leaving the orb
+// stuck gray even while the button is held.
 const pressTalk = (e: PointerEvent) => {
-  // Cegah fokus tombol & scroll/zoom saat tahan di mobile.
+  // Prevent button focus & scroll/zoom while holding on mobile.
   e.preventDefault()
   try {
     ;(e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
@@ -142,7 +142,7 @@ const levels = [
     >
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-xs font-medium text-zinc-400 mb-1.5">Bahasa Target</label>
+          <label class="block text-xs font-medium text-zinc-400 mb-1.5">Target Language</label>
           <select
             v-model="targetLanguage"
             class="w-full px-3 py-2 text-sm bg-zinc-800/80 text-zinc-200 border border-zinc-700/60 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer"
@@ -154,7 +154,7 @@ const levels = [
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-zinc-400 mb-1.5">Tingkat Kemahiran</label>
+          <label class="block text-xs font-medium text-zinc-400 mb-1.5">Proficiency Level</label>
           <select
             v-model="userLevel"
             class="w-full px-3 py-2 text-sm bg-zinc-800/80 text-zinc-200 border border-zinc-700/60 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer"
@@ -166,11 +166,11 @@ const levels = [
         </div>
       </div>
 
-      <!-- Mode Mikrofon (Pencegah Bising) -->
+      <!-- Microphone Mode (Noise Prevention) -->
       <div class="pt-3 border-t border-zinc-800/80 flex items-center justify-between">
         <div>
-          <label class="block text-xs font-medium text-zinc-300">Mode Mikrofon</label>
-          <p class="text-[11px] text-zinc-500">Pilih Push-to-Talk jika ruangan ada musik/bising.</p>
+          <label class="block text-xs font-medium text-zinc-300">Microphone Mode</label>
+          <p class="text-[11px] text-zinc-500">Choose Push-to-Talk if the room has music/noise.</p>
         </div>
         <div class="flex items-center gap-2">
           <div class="flex items-center gap-1 p-1 bg-zinc-800 rounded-xl">
@@ -194,7 +194,7 @@ const levels = [
 
       <!-- Open-mic noise gate threshold -->
       <div v-if="micMode === 'open_mic'" class="pt-3 border-t border-zinc-800/80">
-        <label class="block text-xs font-medium text-zinc-300 mb-1.5">Sensitivitas Mic (Open Mic) — {{ noiseThreshold.toFixed(3) }}</label>
+        <label class="block text-xs font-medium text-zinc-300 mb-1.5">Mic Sensitivity (Open Mic) — {{ noiseThreshold.toFixed(3) }}</label>
         <input
           v-model.number="noiseThreshold"
           type="range"
@@ -203,20 +203,20 @@ const levels = [
           step="0.001"
           class="w-full accent-emerald-500"
         />
-        <p class="text-[11px] text-zinc-500 mt-1">Naikkan jika musik/bising ikut terkirim, turunkan jika suara pelan terputus.</p>
+        <p class="text-[11px] text-zinc-500 mt-1">Increase if music/noise leaks through, decrease if quiet voice gets cut off.</p>
       </div>
 
       <!-- Interruption Toggle (pre-call) -->
       <div class="pt-3 border-t border-zinc-800/80 flex items-center justify-between">
         <div>
-          <label class="block text-xs font-medium text-zinc-300">Interupsi Kai</label>
-          <p class="text-[11px] text-zinc-500">ON: kamu bisa memotong saat Kai bicara. OFF: Kai selalu selesai bicara.</p>
+          <label class="block text-xs font-medium text-zinc-300">Interrupt Kai</label>
+          <p class="text-[11px] text-zinc-500">ON: you can interrupt while Kai speaks. OFF: Kai always finishes speaking.</p>
         </div>
         <button
           @click="allowInterruption = !allowInterruption"
           class="relative w-11 h-6 rounded-full transition-all shrink-0"
           :class="allowInterruption ? 'bg-emerald-600' : 'bg-zinc-700'"
-          :title="allowInterruption ? 'Interupsi aktif' : 'Interupsi mati'"
+          :title="allowInterruption ? 'Interruption on' : 'Interruption off'"
         >
           <span
             class="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all"
@@ -310,7 +310,7 @@ const levels = [
         {{ statusMessage }}
       </p>
       <p v-else-if="status === 'idle'" class="text-sm text-zinc-500">
-        Tekan tombol panggil untuk mulai latihan percakapan.
+        Press the call button to start conversation practice.
       </p>
     </div>
 
@@ -323,7 +323,7 @@ const levels = [
         “{{ transcript }}”
       </p>
       <p v-else class="text-xs text-zinc-500 italic">
-        {{ status === 'speaking' ? 'Kai sedang berbicara...' : 'Mendengarkan suaramu...' }}
+        {{ status === 'speaking' ? 'Kai is speaking...' : 'Listening to you...' }}
       </p>
     </div>
 
@@ -336,7 +336,7 @@ const levels = [
         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
       </svg>
       <div class="leading-relaxed">
-        <p class="font-semibold mb-0.5">Koneksi Gagal</p>
+        <p class="font-semibold mb-0.5">Connection Failed</p>
         <p>{{ errorMessage }}</p>
       </div>
     </div>
@@ -351,7 +351,7 @@ const levels = [
             class="px-3 py-1 text-xs rounded-lg font-medium transition-all"
             :class="micMode === 'push_to_talk' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'"
           >
-            Push-to-Talk (Ruang Bising)
+            Push-to-Talk (Noisy Room)
           </button>
           <button
             @click="micMode = 'open_mic'"
@@ -365,10 +365,10 @@ const levels = [
           @click="allowInterruption = !allowInterruption"
           class="flex items-center gap-2 px-3 py-1 text-[11px] rounded-full border transition-all"
           :class="allowInterruption ? 'bg-emerald-600/15 text-emerald-300 border-emerald-600/40' : 'bg-zinc-900 text-zinc-500 border-zinc-800'"
-          :title="allowInterruption ? 'Klik untuk matikan interupsi' : 'Klik untuk aktifkan interupsi'"
+          :title="allowInterruption ? 'Click to disable interruption' : 'Click to enable interruption'"
         >
           <span class="w-1.5 h-1.5 rounded-full" :class="allowInterruption ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'" />
-          {{ allowInterruption ? 'Interupsi ON — bisa potong Kai' : 'Interupsi OFF — Kai bicara sampai selesai' }}
+          {{ allowInterruption ? 'Interruption ON — can interrupt Kai' : 'Interruption OFF — Kai speaks until done' }}
         </button>
       </div>
 
@@ -385,7 +385,7 @@ const levels = [
           :class="isTalking ? 'bg-emerald-500 text-white ring-4 ring-emerald-500/30 scale-95' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'"
         >
           <span class="w-2.5 h-2.5 rounded-full" :class="isTalking ? 'bg-white animate-ping' : 'bg-zinc-500'" />
-          {{ isTalking ? 'Merekam Suara... (Lepas untuk Kirim)' : 'Tahan Spasi / Klik untuk Bicara' }}
+          {{ isTalking ? 'Recording... (Release to Send)' : 'Hold Space / Click to Talk' }}
         </button>
       </div>
 
@@ -417,7 +417,7 @@ const levels = [
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
           </svg>
-          Mulai Latihan Bicara
+          Start Speaking Practice
         </button>
 
         <button
@@ -428,7 +428,7 @@ const levels = [
           <svg class="w-5 h-5 rotate-135" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
           </svg>
-          Akhiri Panggilan
+          End Call
         </button>
       </div>
 
@@ -437,14 +437,14 @@ const levels = [
         <input
           v-model="inputText"
           @keydown.enter="handleSendText"
-          placeholder="Ketik teks jika bising (cth: Hello Kai)..."
+          placeholder="Type text if noisy (e.g. Hello Kai)..."
           class="flex-1 px-4 py-2 text-xs bg-zinc-900 border border-zinc-800 rounded-full text-zinc-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
         />
         <button
           @click="handleSendText"
           class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-full text-xs font-semibold text-white transition-all shrink-0"
         >
-          Kirim
+          Send
         </button>
       </div>
     </div>

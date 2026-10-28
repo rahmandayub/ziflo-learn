@@ -97,10 +97,10 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, re
 	setupMsg := BidiSetupMessage{
 		Setup: SetupConfig{
 			Model: c.model,
-			// Selalu opt-in session resumption agar server mengirim
-			// SessionResumptionUpdate. Objek kosong = sesi baru,
-			// Handle terisi = resume konteks percakapan sebelumnya.
-			// Token valid ~2 jam setelah terminasi sesi terakhir.
+			// Always opt in to session resumption so the server sends
+			// SessionResumptionUpdate. Empty object = new session,
+			// filled Handle = resume the previous conversation context.
+			// Token stays valid ~2 hours after the last session terminates.
 			SessionResumption: &SessionResumptionConfig{
 				Handle: resumeHandle,
 			},
@@ -234,8 +234,8 @@ func (c *Client) readLoop() {
 			}
 		}
 
-		// Token resume: forward terbaru yang resumable ke Session (single source).
-		// Token valid ~2 jam setelah terminasi sesi terakhir.
+		// Resume token: forward the latest resumable token to the Session (single source).
+		// Token stays valid ~2 hours after the last session terminates.
 		if resp.SessionResumptionUpdate != nil {
 			upd := resp.SessionResumptionUpdate
 			if upd.Resumable && upd.NewHandle != "" {
@@ -251,7 +251,7 @@ func (c *Client) readLoop() {
 
 		if resp.GoAway != nil {
 			timeLeft := formatTimeLeft(resp.GoAway.TimeLeft)
-			log.Printf("[GEMINI] GoAway received, timeLeft=%s — reconnect segera dengan handle tersimpan", timeLeft)
+			log.Printf("[GEMINI] GoAway received, timeLeft=%s — reconnecting soon with stored handle", timeLeft)
 			if c.callbacks.OnGoAway != nil {
 				c.callbacks.OnGoAway(timeLeft)
 			}

@@ -33,7 +33,7 @@ import CallInterface from '~/components/CallInterface.vue'
       <!-- Feature Highlight / Tip -->
       <div class="mt-12 max-w-md text-center">
         <p class="text-xs text-zinc-500 leading-relaxed">
-          ✨ <strong class="text-zinc-400">Natural Interruption:</strong> Kamu bebas berbicara atau memotong pembicaraan Kai kapan saja di tengah kalimat tanpa perlu menunggu selesai.
+          ✨ <strong class="text-zinc-400">Natural Interruption:</strong> Feel free to speak up or interrupt Kai anytime mid-sentence without waiting for him to finish.
         </p>
       </div>
     </main>
