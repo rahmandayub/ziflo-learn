@@ -75,7 +75,10 @@ export function useLiveSession() {
   const ensureUserPlaceholder = () => {
     const last = messages.value[messages.value.length - 1]
     if (!last || !(last.role === 'user' && last.streaming)) {
-      if (last && last.streaming) last.streaming = false
+      // Do NOT finalize a streaming Kai bubble here. The Kai turn is still
+      // live until the server confirms `interrupted` (which freezes it with
+      // `…` via finalizeInterruptedKai) or `turn_complete`. Finalizing here
+      // would drop the ellipsis and split the Kai bubble on false triggers.
       pushCapped({ id: nextMsgId++, role: 'user', text: VOICE_PLACEHOLDER, streaming: true })
       syncTranscript()
     }
@@ -648,9 +651,10 @@ export function useLiveSession() {
     if (!trimmed) return
     // Optimistic user bubble: snappy text mode even before server echo.
     // Backend does not echo text_chunk as user transcript, so no duplicate.
-    // Finalize any streaming voice placeholder first (separate typed turn).
-    const last = messages.value[messages.value.length - 1]
-    if (last && last.role === 'user' && last.streaming) last.streaming = false
+    // Finalize ALL streaming bubbles first (including a live Kai bubble) so
+    // the next Kai chunk opens exactly one streaming bubble — no dual
+    // Kai-streaming. No `…` here: text is an interjection, audio continues.
+    finalizeAllStreaming()
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
     pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false })
     syncTranscript()
