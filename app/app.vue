@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import TopNav from '~/components/chat/TopNav.vue'
-import TutorHeader from '~/components/chat/TutorHeader.vue'
+import ChatPage from '~/components/chat/ChatPage.vue'
 import SettingsPopover from '~/components/chat/SettingsPopover.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 
-const { status, statusMessage, targetLanguage, userLevel, noiseThreshold, micMode } =
+const { status, targetLanguage, userLevel, noiseThreshold, micMode } =
   useLiveSession()
 
 const showSettings = ref(false)
@@ -60,13 +60,7 @@ onUnmounted(() => {
       </template>
     </TopNav>
 
-    <main class="w-full max-w-4xl mx-auto flex-1 flex flex-col overflow-hidden px-4 pt-3 pb-0">
-      <TutorHeader :status="status" :status-message="statusMessage" :persona="persona" />
-      <!-- ChatPage placeholder for Task 3 (ChatStream) -->
-      <div class="py-8 text-center text-sm text-slate-400">
-        Chat placeholder — Task 3 ChatStream goes here
-      </div>
-    </main>
+    <ChatPage :persona="persona" />
 
     <!-- Footer placeholder for Task 4 -->
     <div></div>
