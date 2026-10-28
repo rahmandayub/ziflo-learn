@@ -90,3 +90,35 @@ test('WelcomeView component renders monogram avatar, persona greeting, and start
     'WelcomeView must show targetLanguage · userLevel'
   )
 })
+
+test('ChatPage renders WelcomeView when idle with no messages, gating chat UI and footer', () => {
+  const chatPageContent = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
+
+  // Verifies WelcomeView is imported
+  assert.match(
+    chatPageContent,
+    /import WelcomeView from '\.\/WelcomeView\.vue'/,
+    'ChatPage must import WelcomeView'
+  )
+
+  // Verifies isInitialWelcome computed definition
+  assert.match(
+    chatPageContent,
+    /const isInitialWelcome = computed\(\(\) => status\.value === 'idle' && messages\.value\.length === 0\)/,
+    'ChatPage must compute isInitialWelcome when status is idle and messages array is empty'
+  )
+
+  // Verifies WelcomeView conditional rendering
+  assert.match(
+    chatPageContent,
+    /<WelcomeView[\s\S]*v-if="isInitialWelcome"/,
+    'ChatPage must render WelcomeView when isInitialWelcome is true'
+  )
+
+  // Verifies chat stream & header gated on !isInitialWelcome
+  assert.match(
+    chatPageContent,
+    /v-if="!isInitialWelcome"/,
+    'ChatPage must gate TutorHeader, ChatStream, and footer on !isInitialWelcome'
+  )
+})
