@@ -74,10 +74,9 @@ onMounted(() => {
         <div class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm">
           {{ (persona || 'Kai').charAt(0).toUpperCase() }}
         </div>
-        <div class="bg-white px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] shadow-sm border border-slate-200/60 flex items-center space-x-1.5">
-          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse"></span>
-          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" style="animation-delay: 0.2s"></span>
-          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" style="animation-delay: 0.4s"></span>
+        <div class="bg-white px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] shadow-sm border border-slate-200/60 flex items-center space-x-1.5" aria-label="Connecting">
+          <span class="w-12 h-2.5 rounded-full bg-slate-200 animate-pulse"></span>
+          <span class="w-6 h-2.5 rounded-full bg-slate-200 animate-pulse [animation-delay:150ms]"></span>
           <span class="sr-only">Connecting…</span>
         </div>
       </div>
@@ -109,15 +108,9 @@ onMounted(() => {
             >
               {{ msg.text }}<span
                 v-if="msg.streaming"
-                class="inline-flex items-center space-x-1 ml-1.5 align-middle"
-                aria-label="Kai is typing"
-              ><span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse"></span><span
-                class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse"
-                style="animation-delay: 0.2s"
-              ></span><span
-                class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse"
-                style="animation-delay: 0.4s"
-              ></span></span>
+                class="inline-block w-1 h-3.5 bg-slate-400 ml-1 align-middle animate-pulse"
+                aria-hidden="true"
+              ></span>
             </div>
           </div>
           <!-- User bubble -->
@@ -125,17 +118,26 @@ onMounted(() => {
             <div
               class="bg-blue-100/80 text-blue-900 border border-blue-200/60 px-4 py-3 rounded-2xl rounded-br-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm break-words"
             >
-              {{ msg.text }}<span
-                v-if="msg.streaming"
-                class="inline-flex items-center space-x-1 ml-1.5 align-middle"
-                aria-label="Sending"
-              ><span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span><span
-                class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"
-                style="animation-delay: 0.2s"
-              ></span><span
-                class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"
-                style="animation-delay: 0.4s"
-              ></span></span>
+              <!-- Minimalist Flat Audio Meter while recording before transcription arrives -->
+              <div
+                v-if="msg.isVoice && !msg.text"
+                class="flex items-center space-x-1 py-1 px-0.5"
+                aria-label="Recording voice"
+              >
+                <span class="w-1 h-3 bg-blue-600 rounded-full animate-pulse"></span>
+                <span class="w-1 h-4.5 bg-blue-600 rounded-full animate-pulse [animation-delay:150ms]"></span>
+                <span class="w-1 h-2 bg-blue-600 rounded-full animate-pulse [animation-delay:300ms]"></span>
+                <span class="w-1 h-3.5 bg-blue-600 rounded-full animate-pulse [animation-delay:75ms]"></span>
+                <span class="text-xs font-medium text-blue-700 ml-2 tracking-tight">Listening</span>
+              </div>
+              <!-- Text content (typed or transcribed) -->
+              <template v-else>
+                {{ msg.text }}<span
+                  v-if="msg.streaming"
+                  class="inline-block w-1 h-3.5 bg-blue-400 ml-1 align-middle animate-pulse"
+                  aria-hidden="true"
+                ></span>
+              </template>
             </div>
           </div>
         </div>
