@@ -59,7 +59,7 @@ const startTimer = () => {
 
 watch(status, (s, prev) => {
   if (s === 'connecting' && prev !== 'connecting') startTimer()
-  if (s === 'idle') stopTimer()
+  if (s === 'idle' || s === 'error') stopTimer()
 })
 
 // Reset confirm: end the live call, clear history back to the idle system
@@ -81,7 +81,7 @@ const volumes = computed(() => ({
 }))
 
 const settingsDisabled = computed(
-  () => status.value === 'connecting' || status.value === 'listening' || status.value === 'speaking'
+  () => status.value === 'connecting' || status.value === 'listening' || status.value === 'speaking' || status.value === 'reconnecting'
 )
 
 const onShellKeydown = (e: KeyboardEvent) => {

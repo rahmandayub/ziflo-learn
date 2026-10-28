@@ -2,11 +2,15 @@
 import { computed, ref } from 'vue'
 import type { MicMode } from '~/composables/useLiveSession'
 
-const props = defineProps<{
-  micMode: MicMode
-  isTalking: boolean
-  displayedVolume: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    micMode: MicMode
+    isTalking: boolean
+    displayedVolume: number
+    disabled?: boolean
+  }>(),
+  { disabled: false }
+)
 
 const emit = defineEmits<{
   (e: 'send-text', text: string): void
@@ -23,10 +27,11 @@ const placeholder = computed(() => {
   return 'Type a message or press Spacebar to speak...'
 })
 
-const micDisabled = computed(() => props.micMode === 'text')
+const micDisabled = computed(() => props.micMode === 'text' || props.disabled)
 
 // Empty tap sends nothing: trim + drop empties before emitting.
 const send = () => {
+  if (props.disabled) return
   const text = draft.value.trim()
   if (!text) return
   emit('send-text', text)
@@ -91,7 +96,8 @@ const barHeight = (base: number) => {
       v-model="draft"
       type="text"
       :placeholder="placeholder"
-      class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none"
+      :disabled="props.disabled"
+      class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none disabled:opacity-50"
       @keydown.enter="send"
     />
 
@@ -110,8 +116,9 @@ const barHeight = (base: number) => {
       v-if="props.micMode === 'text'"
       id="sendBtn"
       type="button"
-      class="w-10 h-10 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-full flex items-center justify-center transition shadow-md shadow-blue-500/20"
+      class="w-10 h-10 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-full flex items-center justify-center transition shadow-md shadow-blue-500/20 disabled:opacity-40 disabled:pointer-events-none"
       aria-label="Send Message"
+      :disabled="props.disabled"
       @click="send"
     >
       <svg

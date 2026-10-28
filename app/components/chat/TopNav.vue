@@ -54,6 +54,7 @@ const showReset = computed(() => props.status !== 'idle')
         :class="{ 'opacity-50 pointer-events-none': isFocusDisabled }"
         :disabled="isFocusDisabled"
         title="Enter Focus Mode (Distraction-free live transcription)"
+        aria-label="Enter Focus Mode"
         @click="emit('open-focus')"
       >
         <svg
@@ -101,6 +102,7 @@ const showReset = computed(() => props.status !== 'idle')
         id="topResetBtn"
         class="flex items-center space-x-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition text-xs sm:text-sm font-semibold shadow-sm"
         title="Reset Session"
+        aria-label="Reset Session"
         @click="emit('request-reset')"
       >
         <svg

@@ -12,7 +12,7 @@ const props = defineProps<{
   <div
     v-if="props.micMode === 'push_to_talk'"
     id="pttHintCard"
-    class="relative overflow-hidden bg-gradient-to-r from-white via-sky-50/40 to-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-xs transition-all duration-200"
+    class="relative overflow-hidden bg-gradient-to-r from-white via-sky-50/40 to-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm transition-all duration-200"
     :class="props.isTalking ? 'border-rose-300 bg-rose-50/20' : ''"
   >
     <!-- Left: keycap hint (desktop) / touch hint (mobile) -->

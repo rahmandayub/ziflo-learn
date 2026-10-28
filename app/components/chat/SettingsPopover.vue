@@ -62,6 +62,7 @@ const selectClass =
       <button
         id="closeSettingsBtn"
         class="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition"
+        aria-label="Close settings"
         @click="emit('close')"
       >
         <svg

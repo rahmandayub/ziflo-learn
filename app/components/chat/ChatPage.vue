@@ -27,14 +27,24 @@ const displayedVolume = computed(() => {
 // Push-to-talk press/release. Owned here so the later Focus task can
 // reuse them via props/emits. Text mode never talks (store also forces
 // isTalking false + gates chunks, §7.6); release is unconditional so a
-// mode-switch mid-hold cannot leave isTalking stuck true.
+// mode-switch mid-hold cannot leave isTalking stuck true. Idle/error never
+// keys the mic (ws===null): footer stays visible but inert, Start CTA is
+// the entry point.
 const pressTalk = () => {
+  if (status.value === 'idle' || status.value === 'error') return
   if (micMode.value === 'text') return
   isTalking.value = true
 }
 
 const releaseTalk = () => {
   isTalking.value = false
+}
+
+// Idle/error guard for text sends: InputBar is disabled there, this is the
+// backstop so no optimistic bubble fires with ws===null.
+const onSendText = (text: string) => {
+  if (status.value === 'idle' || status.value === 'error') return
+  sendText(text)
 }
 
 const isTypingTarget = (t: EventTarget | null) => {
@@ -57,9 +67,7 @@ const onKeyDown = (e: KeyboardEvent) => {
 
 const onKeyUp = (e: KeyboardEvent) => {
   if (e.code !== 'Space') return
-  if (micMode.value !== 'push_to_talk') return
-  if (isTypingTarget(e.target)) return
-  e.preventDefault()
+  if (!isTypingTarget(e.target)) e.preventDefault()
   releaseTalk()
 }
 
@@ -143,7 +151,8 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           :mic-mode="micMode"
           :is-talking="isTalking"
           :displayed-volume="displayedVolume"
-          @send-text="sendText"
+          :disabled="status === 'idle' || status === 'error'"
+          @send-text="onSendText"
           @press-talk="pressTalk"
           @release-talk="releaseTalk"
         />

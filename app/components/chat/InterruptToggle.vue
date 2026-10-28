@@ -6,7 +6,7 @@ const allowInterruption = defineModel<boolean>('allowInterruption', { required: 
 
 <template>
   <div
-    class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-xs"
+    class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-sm"
   >
     <div class="flex items-center space-x-2">
       <svg
