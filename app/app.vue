@@ -1,18 +1,84 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import TopNav from '~/components/chat/TopNav.vue'
 import ChatPage from '~/components/chat/ChatPage.vue'
 import SettingsPopover from '~/components/chat/SettingsPopover.vue'
+import ResetModal from '~/components/chat/ResetModal.vue'
+import FocusMode from '~/components/chat/FocusMode.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 
-const { status, targetLanguage, userLevel, noiseThreshold, micMode } =
-  useLiveSession()
+const {
+  status,
+  targetLanguage,
+  userLevel,
+  noiseThreshold,
+  micMode,
+  clearMessages,
+  focusSpeaker,
+  focusText,
+  startCall,
+  endCall,
+  userVolume,
+  aiVolume,
+  isTalking,
+} = useLiveSession()
 
 const showSettings = ref(false)
 const showReset = ref(false)
 const focusOpen = ref(false)
 const persona = ref('Kai')
 const voice = ref('Alloy')
+
+// ChatPage owns pressTalk/releaseTalk (PTT key/pointer guards); the shell
+// forwards FocusMode mic events to the same handlers so both mics share one
+// path. FocusMode emits press-talk/release-talk, ChatPage exposes them.
+const chatPageRef = ref<{ pressTalk: () => void; releaseTalk: () => void } | null>(null)
+
+// Call timer: base ≈ WS-open (status → connecting is set synchronously in
+// startCall on the user gesture, just before WS connect). Ticks while a call
+// is live; reset to 00:00:00 by the Reset flow; cleared when the call ends.
+const timerSeconds = ref(0)
+let callBase: number | null = null
+let timerId: ReturnType<typeof setInterval> | null = null
+
+const stopTimer = () => {
+  if (timerId !== null) {
+    clearInterval(timerId)
+    timerId = null
+  }
+}
+
+const startTimer = () => {
+  stopTimer()
+  callBase = Date.now()
+  timerSeconds.value = 0
+  timerId = setInterval(() => {
+    if (callBase !== null) timerSeconds.value = Math.floor((Date.now() - callBase) / 1000)
+  }, 1000)
+}
+
+watch(status, (s, prev) => {
+  if (s === 'connecting' && prev !== 'connecting') startTimer()
+  if (s === 'idle') stopTimer()
+})
+
+// Reset confirm: end the live call, clear history back to the idle system
+// greeting, zero the timer, close Focus + the modal. No auto-restart.
+const confirmReset = () => {
+  endCall()
+  clearMessages()
+  stopTimer()
+  callBase = null
+  timerSeconds.value = 0
+  showReset.value = false
+  focusOpen.value = false
+}
+
+const volumes = computed(() => ({
+  user: userVolume.value,
+  ai: aiVolume.value,
+  talking: isTalking.value,
+}))
 
 const settingsDisabled = computed(
   () => status.value === 'connecting' || status.value === 'listening' || status.value === 'speaking'
@@ -32,6 +98,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onShellKeydown)
+  stopTimer()
 })
 </script>
 
@@ -60,14 +127,22 @@ onUnmounted(() => {
       </template>
     </TopNav>
 
-    <ChatPage :persona="persona" />
+    <ChatPage ref="chatPageRef" :persona="persona" />
 
-    <!-- Footer placeholder for Task 4 -->
-    <div></div>
+    <ResetModal v-if="showReset" @cancel="showReset = false" @confirm="confirmReset" />
 
-    <!-- Modals placeholder for Task 5 -->
-    <div v-if="showReset"></div>
-    <div v-if="focusOpen"></div>
+    <FocusMode
+      :open="focusOpen"
+      :timer-seconds="timerSeconds"
+      :focus-speaker="focusSpeaker"
+      :focus-text="focusText"
+      :volumes="volumes"
+      :status="status"
+      @close="focusOpen = false"
+      @press-talk="chatPageRef?.pressTalk()"
+      @release-talk="chatPageRef?.releaseTalk()"
+      @start="startCall"
+    />
   </div>
 </template>
 

@@ -11,7 +11,7 @@ import { useLiveSession } from '~/composables/useLiveSession'
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
 // Task 1 names used verbatim.
-const { messages, status, statusMessage, isTalking, isMuted, userVolume, aiVolume, micMode, allowInterruption, sendText } =
+const { messages, status, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, allowInterruption, sendText, startCall } =
   useLiveSession()
 
 // Single volume source for footer/focus visuals.
@@ -93,6 +93,47 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
   <main class="w-full max-w-4xl mx-auto flex-1 flex flex-col overflow-hidden px-4 pt-3 pb-0">
     <TutorHeader :status="status" :status-message="statusMessage" :persona="props.persona" />
     <ChatStream :messages="messages" />
+
+    <!-- Idle: centered Start CTA (owns the user gesture for initContext/mic).
+         Error: rose banner + Try Again (keeps history, re-calls startCall). -->
+    <div v-if="status === 'idle'" class="w-full flex justify-center py-3">
+      <button
+        id="startCallBtn"
+        type="button"
+        class="px-8 py-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-3 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
+        @click="startCall"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+        </svg>
+        Start Speaking Practice
+      </button>
+    </div>
+
+    <div
+      v-else-if="status === 'error'"
+      class="w-full flex flex-col items-center gap-3 py-3"
+    >
+      <div
+        class="w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5"
+      >
+        <svg class="w-4 h-4 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+          <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
+        </svg>
+        <div class="leading-relaxed">
+          <p class="font-semibold mb-0.5">Connection Failed</p>
+          <p>{{ errorMessage || 'Something went wrong starting the call.' }}</p>
+        </div>
+      </div>
+      <button
+        id="retryCallBtn"
+        type="button"
+        class="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-2 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
+        @click="startCall"
+      >
+        Try Again
+      </button>
+    </div>
 
     <!-- Sticky footer: PTT hint + input bar + mode/interrupt row -->
     <footer class="w-full shrink-0 bg-gradient-to-t from-[#f0f4f9] via-[#f0f4f9]/95 to-[#f0f4f9]/0 pt-2 pb-4">

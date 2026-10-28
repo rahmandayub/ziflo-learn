@@ -12,7 +12,7 @@ export const VOICE_PLACEHOLDER = '🎤 Voice message…'
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
 
-export function useLiveSession() {
+function createLiveSession() {
   const status = ref<SessionStatus>('idle')
   const statusMessage = ref('')
   const errorMessage = ref('')
@@ -691,5 +691,17 @@ export function useLiveSession() {
     focusSpeaker,
     focusText,
   }
+}
+
+// Task 5 integration: the shell (TopNav/Reset/Focus/timer) and ChatPage must
+// operate on ONE live session. A plain per-call composable gives each caller
+// an independent status/ws, so Reset/Focus would act on a dead instance.
+// Lazily share a single created session; all exported names/types verbatim.
+// Watchers register once inside createLiveSession, so sharing adds no dupes.
+let sharedSession: ReturnType<typeof createLiveSession> | null = null
+
+export function useLiveSession() {
+  if (!sharedSession) sharedSession = createLiveSession()
+  return sharedSession
 }
 
