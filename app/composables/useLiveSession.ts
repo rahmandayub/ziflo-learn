@@ -7,7 +7,7 @@ export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening'
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
 export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean; isVoice?: boolean }
 
-export const GREETING_TEXT = "Hi! I'm Kai. 👋 What would you like to talk about today?"
+export const GREETING_TEXT = "Hi! I'm Kai. What would you like to talk about today?"
 export const VOICE_PLACEHOLDER = ''
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
@@ -17,7 +17,7 @@ export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as co
 
 export function greetingFor(persona: string) {
   const name = (persona || 'Kai').trim() || 'Kai'
-  return `Hi! I'm ${name}. 👋 What would you like to talk about today?`
+  return `Hi! I'm ${name}. What would you like to talk about today?`
 }
 
 function createLiveSession() {
@@ -619,9 +619,7 @@ function createLiveSession() {
     isTalking.value = false
     status.value = 'idle'
     statusMessage.value = ''
-    // Preserve messages[] for history display; Reset flow calls
-    // clearMessages() explicitly to return to the idle greeting.
-    // Keep legacy transcript in sync with the last bubble.
+    messages.value = []
     syncTranscript()
     errorMessage.value = ''
     aiTurnActive = false

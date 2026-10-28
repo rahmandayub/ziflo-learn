@@ -139,4 +139,43 @@ test('useLiveSession initializes messages to empty array for initial WelcomeView
     /const clearMessages = \(\) => \{\s*messages\.value = \[\]/,
     'clearMessages must reset messages to empty array'
   )
+
+  // Verify endCall resets messages to empty array
+  assert.match(
+    composableContent,
+    /const endCall = \(\) => \{[\s\S]*messages\.value = \[\]/,
+    'endCall must reset messages to empty array so session returns to WelcomeView'
+  )
+
+  // Verify greetingFor eliminates waving emoji
+  assert.equal(
+    composableContent.includes('👋'),
+    false,
+    'greetingFor must not contain waving emoji'
+  )
+})
+
+test('Mic icon is consolidated to InputBar as mute toggle and removed from TutorHeader', () => {
+  const headerContent = readFileSync('app/components/chat/TutorHeader.vue', 'utf8')
+  const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
+
+  // Header no longer has redundant muteBtn
+  assert.equal(
+    headerContent.includes('id="muteBtn"'),
+    false,
+    'TutorHeader must not contain redundant #muteBtn'
+  )
+
+  // InputBar micBtn acts as mute/unmute toggle
+  assert.match(
+    inputBarContent,
+    /@click="emit\('toggle-mute'\)"/,
+    'InputBar #micBtn must toggle mute on click'
+  )
+
+  assert.match(
+    inputBarContent,
+    /\(e: 'toggle-mute'\): void/,
+    'InputBar must define toggle-mute emit'
+  )
 })

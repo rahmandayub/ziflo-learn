@@ -6,16 +6,19 @@ const props = withDefaults(
   defineProps<{
     micMode: MicMode
     isTalking: boolean
+    isMuted?: boolean
     displayedVolume: number
     disabled?: boolean
   }>(),
-  { disabled: false }
+  {
+    disabled: false,
+    isMuted: false,
+  }
 )
 
 const emit = defineEmits<{
   (e: 'send-text', text: string): void
-  (e: 'press-talk'): void
-  (e: 'release-talk'): void
+  (e: 'toggle-mute'): void
 }>()
 
 const draft = ref('')
@@ -37,39 +40,28 @@ const send = () => {
   emit('send-text', text)
   draft.value = ''
 }
-
-const onMicPointerDown = (e: PointerEvent) => {
-  if (micDisabled.value) return
-  // Keep the whole press/release gesture on the button even if the
-  // pointer slides off; ChatPage's global pointerup is the backstop.
-  try {
-    ;(e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId)
-  } catch {}
-  emit('press-talk')
-}
-
-const onMicPointerEnd = () => {
-  if (micDisabled.value) return
-  emit('release-talk')
-}
 </script>
 
 <template>
   <div class="bg-white rounded-2xl p-2 sm:p-2.5 border border-slate-200/90 shadow-sm flex items-center space-x-2">
-    <!-- Mic Trigger Button (PTT hold; disabled in text mode) -->
+    <!-- Mic Trigger Button: usable for mute / unmute toggle -->
     <button
       id="micBtn"
       type="button"
-      class="p-3 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition duration-150 relative select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-blue-500"
-      :class="props.isTalking ? 'text-rose-600 bg-rose-50' : ''"
+      class="p-2.5 rounded-xl transition duration-150 relative select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+      :class="props.isMuted
+        ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
+        : props.isTalking
+        ? 'text-emerald-600 bg-emerald-50'
+        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'"
       :disabled="micDisabled"
-      :aria-pressed="props.isTalking"
-      aria-label="Microphone (hold to talk)"
-      @pointerdown="onMicPointerDown"
-      @pointerup="onMicPointerEnd"
-      @pointercancel="onMicPointerEnd"
+      :aria-pressed="props.isMuted"
+      :aria-label="props.isMuted ? 'Unmute microphone' : 'Mute microphone'"
+      :title="props.isMuted ? 'Unmute microphone' : 'Mute microphone'"
+      @click="emit('toggle-mute')"
     >
       <svg
+        v-if="!props.isMuted"
         class="w-5 h-5"
         viewBox="0 0 24 24"
         fill="none"
@@ -80,6 +72,22 @@ const onMicPointerEnd = () => {
       >
         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
         <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+        <line x1="12" x2="12" y1="19" y2="22"></line>
+      </svg>
+      <svg
+        v-else
+        class="w-5 h-5 text-rose-600"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <line x1="2" x2="22" y1="2" y2="22"></line>
+        <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
+        <path d="M5 5v11a7 7 0 0 0 12.68 4"></path>
+        <path d="M9 5a3 3 0 0 1 6 0v7"></path>
         <line x1="12" x2="12" y1="19" y2="22"></line>
       </svg>
     </button>

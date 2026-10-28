@@ -15,7 +15,7 @@ const props = withDefaults(
   }
 )
 
-const { isMuted, toggleMute, endCall, targetLanguage, userLevel } = useLiveSession()
+const { endCall, targetLanguage, userLevel } = useLiveSession()
 
 const canHangUp = computed(
   () =>
@@ -96,38 +96,13 @@ const avatarInitial = computed(() => (props.persona || 'Kai').charAt(0).toUpperC
 
     <!-- Right: In-Call Action Bar -->
     <div v-if="canHangUp" class="flex items-center space-x-2">
-      <!-- Mute Button -->
-      <button
-        id="muteBtn"
-        type="button"
-        class="p-2 rounded-xl text-xs font-semibold transition border shadow-xs"
-        :class="isMuted ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-        :aria-pressed="isMuted"
-        :aria-label="isMuted ? 'Unmute microphone' : 'Mute microphone'"
-        :title="isMuted ? 'Unmute' : 'Mute'"
-        @click="toggleMute"
-      >
-        <svg v-if="!isMuted" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-          <line x1="12" x2="12" y1="19" y2="22"></line>
-        </svg>
-        <svg v-else class="w-4 h-4 text-rose-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="2" x2="22" y1="2" y2="22"></line>
-          <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
-          <path d="M5 5v11a7 7 0 0 0 12.68 4"></path>
-          <path d="M9 5a3 3 0 0 1 6 0v7"></path>
-          <line x1="12" x2="12" y1="19" y2="22"></line>
-        </svg>
-      </button>
-
       <!-- End Call Button -->
       <button
         id="hangUpBtn"
         type="button"
-        class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition shadow-xs flex items-center space-x-1.5"
-        aria-label="End call (keep history)"
-        title="End call (keep history)"
+        class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition shadow-xs flex items-center space-x-1.5 cursor-pointer"
+        aria-label="End session"
+        title="End session"
         @click="endCall"
       >
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">

@@ -12,7 +12,7 @@ import { useLiveSession } from '~/composables/useLiveSession'
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
 // Task 1 names used verbatim.
-const { messages, status, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, allowInterruption, sendText, startCall, targetLanguage, userLevel } =
+const { messages, status, statusMessage, errorMessage, isTalking, isMuted, toggleMute, userVolume, aiVolume, micMode, allowInterruption, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
@@ -129,28 +129,13 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
       @start="startCall"
     />
 
-    <!-- Active or History Chat Interface -->
+    <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
       <TutorHeader :status="status" :status-message="statusMessage" :persona="props.persona" />
       <ChatStream :messages="messages" :persona="props.persona" :status="status" />
 
-      <!-- Post-session: clean restart CTA when call is ended with history -->
-      <div v-if="status === 'idle' && messages.length > 0" class="w-full flex justify-center py-2.5">
-        <button
-          id="startCallBtn"
-          type="button"
-          class="px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs sm:text-sm flex items-center gap-2 shadow-md shadow-emerald-900/20 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          @click="startCall"
-        >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-          </svg>
-          Start New Practice
-        </button>
-      </div>
-
       <div
-        v-else-if="status === 'error'"
+        v-if="status === 'error'"
         class="w-full flex flex-col items-center gap-3 py-3"
       >
         <div
@@ -187,7 +172,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             v-if="micMode === 'open_mic'"
             class="bg-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm"
           >
-            <span class="text-slate-600 font-medium">Listening continuously… just speak!</span>
+            <span class="text-slate-600 font-medium">Listening continuously - just speak</span>
             <span class="text-[11px] font-semibold tracking-wide uppercase text-emerald-600">Open mic</span>
           </div>
           <div
@@ -200,11 +185,11 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           <InputBar
             :mic-mode="micMode"
             :is-talking="isTalking"
+            :is-muted="isMuted"
             :displayed-volume="displayedVolume"
             :disabled="status === 'idle' || status === 'error'"
             @send-text="onSendText"
-            @press-talk="pressTalk"
-            @release-talk="releaseTalk"
+            @toggle-mute="toggleMute"
           />
           <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
             <ModeSwitcher v-model:micMode="micMode" />
