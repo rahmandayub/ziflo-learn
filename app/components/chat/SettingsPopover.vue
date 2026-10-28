@@ -38,12 +38,12 @@ const onKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocumentClick)
+  document.addEventListener('click', onDocumentClick)
   document.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('mousedown', onDocumentClick)
+  document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('keydown', onKeydown)
 })
 

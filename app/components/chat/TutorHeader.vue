@@ -16,7 +16,7 @@ const props = withDefaults(
 
 const statusText = computed(() => {
   if (props.status === 'idle') return 'Ready to talk'
-  if (props.status === 'speaking') return 'Kai Speaking…'
+  if (props.status === 'speaking') return `${props.persona || 'Kai'} Speaking…`
   if (props.status === 'listening') return 'Listening…'
   if (props.status === 'connecting') return props.statusMessage || 'Connecting…'
   if (props.status === 'error') return props.statusMessage || 'Connection error'
