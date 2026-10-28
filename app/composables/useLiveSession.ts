@@ -384,6 +384,15 @@ export function useLiveSession() {
               } else if (msg.status === 'connecting') {
                 status.value = 'connecting'
                 statusMessage.value = msg.message || 'Menghubungkan ke Gemini Live...'
+              } else if (msg.status === 'reconnecting') {
+                // Resume transparan: server me-reset koneksi Gemini (~10 mnt).
+                // Pertahankan mic/speaker tetap jalan, jangan lempar error.
+                // Tahan status logis terakhir agar orb tidak flicker ke idle.
+                if (status.value !== 'listening' && status.value !== 'error') {
+                  status.value = 'connecting'
+                }
+                statusMessage.value = msg.message || 'Menyambung ulang ke Kai...'
+                console.log('[LIVE] Gemini reconnecting (context preserved):', statusMessage.value)
               }
               break
 

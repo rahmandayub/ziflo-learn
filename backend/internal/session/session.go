@@ -22,6 +22,16 @@ type Session struct {
 	closeMu       sync.Mutex
 	inChunkCount  int
 	outChunkCount int
+
+	// Resumption state: token terakhir dari SessionResumptionUpdate.
+	// Dipakai untuk reconnect transparan saat Google me-reset koneksi
+	// (~10 menit) tanpa mengulang konteks dari awal.
+	resumeMu     sync.RWMutex
+	resumeHandle string
+
+	geminiMu       sync.Mutex
+	firstSetupDone bool
+	reconnectGen   int
 }
 
 func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel string) *Session {
@@ -39,6 +49,126 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 	}
 }
 
+func (s *Session) getResumeHandle() string {
+	s.resumeMu.RLock()
+	defer s.resumeMu.RUnlock()
+	return s.resumeHandle
+}
+
+func (s *Session) setResumeHandle(h string) {
+	if h == "" {
+		return
+	}
+	s.resumeMu.Lock()
+	s.resumeHandle = h
+	s.resumeMu.Unlock()
+}
+
+func (s *Session) getGeminiClient() *gemini.Client {
+	s.geminiMu.Lock()
+	defer s.geminiMu.Unlock()
+	return s.geminiClient
+}
+
+func (s *Session) isSessionClosed() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.isClosed
+}
+
+// connectGemini membuka koneksi baru ke Gemini dan mengirim setup.
+// resumeHandle kosong = sesi baru (tetap opt-in resumption agar dapat token);
+// terisi = lanjutkan konteks percakapan sebelumnya.
+func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle string) (*gemini.Client, error) {
+	client := gemini.NewClient(
+		s.cfg.GeminiAPIKey,
+		s.cfg.GeminiModel,
+		s.cfg.VoiceName,
+		callbacks,
+	)
+	if err := client.Connect(); err != nil {
+		return nil, err
+	}
+	setupLang, setupLevel := s.targetLang, s.userLevel
+	if err := client.SendSetupWithResume(setupLang, setupLevel, "", resumeHandle); err != nil {
+		client.CloseSilently()
+		return nil, err
+	}
+	return client, nil
+}
+
+// reconnectLoop dipanggil saat koneksi Gemini putus di luar kendali user
+// (reset periodik server ~10 menit, GoAway, blip jaringan). Browser WS tetap
+// dibuka; konteks dipulihkan via token terakhir. Gagal total -> error ke FE.
+func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
+	backoffs := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+	for attempt, wait := range backoffs {
+		if s.isSessionClosed() {
+			return
+		}
+		// Jangan reconnect jika sudah ada koneksi baru yang menang (mis. GoAway proaktif).
+		s.geminiMu.Lock()
+		currentGen := s.reconnectGen
+		s.geminiMu.Unlock()
+		if gen != currentGen {
+			return
+		}
+		if attempt > 0 {
+			time.Sleep(wait)
+		} else {
+			time.Sleep(time.Second)
+		}
+		if s.isSessionClosed() {
+			return
+		}
+		s.geminiMu.Lock()
+		if gen != s.reconnectGen {
+			s.geminiMu.Unlock()
+			return
+		}
+		s.geminiMu.Unlock()
+		handle := s.getResumeHandle()
+		if handle == "" {
+			log.Println("[SESSION] No resumption handle — cannot resume, ending call")
+			s.sendClientMessage(gemini.ServerMessage{Type: "error", Message: "Koneksi ke Gemini terputus dan tidak ada token resume. Silakan mulai ulang panggilan."})
+			s.Close()
+			return
+		}
+		s.sendClientMessage(gemini.ServerMessage{
+			Type:    "status",
+			Status:  "reconnecting",
+			Message: "Menyambung ulang ke Kai tanpa mengulang dari awal...",
+		})
+		log.Printf("[SESSION] Reconnect attempt %d with resumption handle (len=%d)", attempt+1, len(handle))
+		client, err := s.connectGemini(callbacks, handle)
+		if err != nil {
+			log.Printf("[SESSION] Reconnect attempt %d failed: %v", attempt+1, err)
+			continue
+		}
+		s.geminiMu.Lock()
+		// Generasi sudah berganti saat kami menunggu -> buang koneksi basi.
+		stale := gen != s.reconnectGen
+		s.geminiMu.Unlock()
+		if stale || s.isSessionClosed() {
+			client.CloseSilently()
+			return
+		}
+		s.geminiMu.Lock()
+		if gen != s.reconnectGen {
+			s.geminiMu.Unlock()
+			client.CloseSilently()
+			return
+		}
+		s.geminiClient = client
+		s.geminiMu.Unlock()
+		log.Printf("[SESSION] Gemini reconnected (attempt %d), context resumed", attempt+1)
+		return
+	}
+	log.Println("[SESSION] Gemini reconnect exhausted, ending call")
+	s.sendClientMessage(gemini.ServerMessage{Type: "error", Message: "Gagal menyambung ulang ke Gemini setelah beberapa percobaan. Silakan mulai ulang panggilan."})
+	s.Close()
+}
+
 func (s *Session) Start() {
 	defer s.Close()
 
@@ -54,8 +184,24 @@ func (s *Session) Start() {
 	connectedAt := time.Now()
 
 	// Initialize Gemini Live client with callbacks
-	callbacks := gemini.ClientCallbacks{
+	// NOTE: var + assignment (bukan :=) agar closure OnClose/OnGoAway
+	// bisa mereferensikan `callbacks` untuk reconnect.
+	var callbacks gemini.ClientCallbacks
+	callbacks = gemini.ClientCallbacks{
 		OnSetupComplete: func() {
+			s.geminiMu.Lock()
+			isResume := s.firstSetupDone
+			s.firstSetupDone = true
+			s.geminiMu.Unlock()
+			if isResume {
+				log.Println("[SESSION] Gemini re-setup complete (context resumed, greeting skipped)")
+				s.sendClientMessage(gemini.ServerMessage{
+					Type:    "status",
+					Status:  "listening",
+					Message: "Kai tersambung kembali — lanjutkan percakapan...",
+				})
+				return
+			}
 			connectedAt = time.Now()
 			log.Printf("[SESSION] Gemini ready. Target: %s (%s). Kicking off conversation...", s.targetLang, s.userLevel)
 			s.sendClientMessage(gemini.ServerMessage{
@@ -64,10 +210,13 @@ func (s *Session) Start() {
 				Message: "Ready! Kai is listening...",
 			})
 
-			// Prompt Kai to initiate greeting in target language
+			// Prompt Kai to initiate greeting in target language (hanya sesi baru,
+			// bukan hasil resume — agar konteks tidak mengulang dari awal).
 			greetPrompt := "Greet me warmly in " + s.targetLang + " in one concise sentence to start our conversation practice."
-			if err := s.geminiClient.SendRealtimeText(greetPrompt); err != nil {
-				log.Printf("[SESSION] Error sending kickoff greeting: %v", err)
+			if client := s.getGeminiClient(); client != nil {
+				if err := client.SendRealtimeText(greetPrompt); err != nil {
+					log.Printf("[SESSION] Error sending kickoff greeting: %v", err)
+				}
 			}
 		},
 		OnAudioChunk: func(data string) {
@@ -101,22 +250,99 @@ func (s *Session) Start() {
 		},
 		OnError: func(err error) {
 			log.Printf("[SESSION] Gemini error: %v", err)
+			// Transport read-error / disconnect akan diikuti OnClose yang memicu
+			// reconnect transparan — jangan kirim error fatal ke FE di sini.
+			if s.getResumeHandle() == "" {
+				s.sendClientMessage(gemini.ServerMessage{
+					Type:    "error",
+					Message: err.Error(),
+				})
+			}
+		},
+		OnApiError: func(err error) {
+			log.Printf("[SESSION] Gemini API error: %v", err)
 			s.sendClientMessage(gemini.ServerMessage{
 				Type:    "error",
 				Message: err.Error(),
 			})
 		},
 		OnClose: func() {
-			s.Close()
+			if s.isSessionClosed() {
+				return
+			}
+			// Koneksi Gemini putus (reset periodik ~10 mnt / jaringan),
+			// tapi browser masih tersambung -> resume, bukan tutup sesi.
+			s.geminiMu.Lock()
+			s.reconnectGen++
+			gen := s.reconnectGen
+			s.geminiMu.Unlock()
+			log.Printf("[SESSION] Gemini connection closed, starting transparent resume (gen=%d)", gen)
+			go s.reconnectLoop(callbacks, gen)
+		},
+		OnResumptionUpdate: func(newHandle string) {
+			s.setResumeHandle(newHandle)
+		},
+		OnGoAway: func(timeLeft string) {
+			log.Printf("[SESSION] GoAway warning (timeLeft=%s) — server akan reset, siapkan resume", timeLeft)
+			s.sendClientMessage(gemini.ServerMessage{
+				Type:    "status",
+				Status:  "reconnecting",
+				Message: "Kai menyiapkan sambungan baru (sesi hampir di-reset Google)...",
+			})
+			// Proaktif reconnect sebelum server memutus, agar gap audio minimal.
+			// Naikkan generasi agar OnClose dari koneksi lama tidak double-reconnect.
+			if s.isSessionClosed() || s.getResumeHandle() == "" {
+				return
+			}
+			s.geminiMu.Lock()
+			s.reconnectGen++
+			gen := s.reconnectGen
+			old := s.geminiClient
+			s.geminiMu.Unlock()
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				if s.isSessionClosed() {
+					return
+				}
+				s.geminiMu.Lock()
+				if gen != s.reconnectGen {
+					s.geminiMu.Unlock()
+					return
+				}
+				s.geminiMu.Unlock()
+				handle := s.getResumeHandle()
+				if handle == "" {
+					return
+				}
+				log.Println("[SESSION] Proactive GoAway resume: dialing new connection")
+				client, err := s.connectGemini(callbacks, handle)
+				if err != nil {
+					log.Printf("[SESSION] Proactive GoAway resume failed: %v (fallback ke reconnectLoop)", err)
+					go s.reconnectLoop(callbacks, gen)
+					return
+				}
+				s.geminiMu.Lock()
+				stale := gen != s.reconnectGen
+				s.geminiMu.Unlock()
+				if stale || s.isSessionClosed() {
+					client.CloseSilently()
+					return
+				}
+				s.geminiMu.Lock()
+				if gen != s.reconnectGen {
+					s.geminiMu.Unlock()
+					client.CloseSilently()
+					return
+				}
+				if old != nil {
+					old.CloseSilently()
+				}
+				s.geminiClient = client
+				s.geminiMu.Unlock()
+				log.Println("[SESSION] Proactive GoAway resume connected, context preserved")
+			}()
 		},
 	}
-
-	s.geminiClient = gemini.NewClient(
-		s.cfg.GeminiAPIKey,
-		s.cfg.GeminiModel,
-		s.cfg.VoiceName,
-		callbacks,
-	)
 
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:    "status",
@@ -124,7 +350,8 @@ func (s *Session) Start() {
 		Message: "Connecting to Gemini Live...",
 	})
 
-	if err := s.geminiClient.Connect(); err != nil {
+	client, err := s.connectGemini(callbacks, "")
+	if err != nil {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", err)
 		s.sendClientMessage(gemini.ServerMessage{
 			Type:    "error",
@@ -132,22 +359,15 @@ func (s *Session) Start() {
 		})
 		return
 	}
-
-	// Send single setup message with configured language and proficiency level
-	if err := s.geminiClient.SendSetup(s.targetLang, s.userLevel, ""); err != nil {
-		log.Printf("[SESSION] Failed to send setup: %v", err)
-		s.sendClientMessage(gemini.ServerMessage{
-			Type:    "error",
-			Message: "Failed to configure Gemini session: " + err.Error(),
-		})
-		return
-	}
+	s.geminiMu.Lock()
+	s.geminiClient = client
+	s.geminiMu.Unlock()
 
 	// Read loop from client
 	for {
 		msgType, message, err := s.clientConn.ReadMessage()
 		if err != nil {
-			if !s.isClosed {
+			if !s.isSessionClosed() {
 				log.Printf("[SESSION] Client disconnected or read error: %v", err)
 			}
 			break
@@ -173,8 +393,8 @@ func (s *Session) Start() {
 			if s.inChunkCount%20 == 1 || s.inChunkCount <= 3 {
 				log.Printf("[SESSION] Incoming mic chunk #%d (%d bytes, %.1fs since setup) forwarded to Gemini", s.inChunkCount, len(message), time.Since(connectedAt).Seconds())
 			}
-			if s.geminiClient != nil {
-				if err := s.geminiClient.SendAudioChunkBytes(message); err != nil {
+			if gc := s.getGeminiClient(); gc != nil {
+				if err := gc.SendAudioChunkBytes(message); err != nil {
 					log.Printf("[SESSION] Error forwarding audio bytes: %v", err)
 				}
 			}
@@ -193,7 +413,9 @@ func (s *Session) Start() {
 							break
 						}
 						log.Printf("[SESSION] Client sent text input: %s", text)
-						_ = s.geminiClient.SendRealtimeText(text)
+						if gc := s.getGeminiClient(); gc != nil {
+							_ = gc.SendRealtimeText(text)
+						}
 					}
 				case "audio_chunk":
 					if base64Str, ok := clientMsg.Data["data"].(string); ok && base64Str != "" {
@@ -201,12 +423,14 @@ func (s *Session) Start() {
 							log.Printf("[SESSION] Dropped oversize base64 audio (%d chars)", len(base64Str))
 							break
 						}
-						_ = s.geminiClient.SendAudioChunk(base64Str)
+						if gc := s.getGeminiClient(); gc != nil {
+							_ = gc.SendAudioChunk(base64Str)
+						}
 					}
 				case "turn_complete":
 					log.Printf("[SESSION] PTT release after %d audio chunks (%.1fs since setup) -> audioStreamEnd", s.inChunkCount, time.Since(connectedAt).Seconds())
-					if s.geminiClient != nil {
-						if err := s.geminiClient.SendTurnComplete(); err != nil {
+					if gc := s.getGeminiClient(); gc != nil {
+						if err := gc.SendTurnComplete(); err != nil {
 							log.Printf("[SESSION] Error sending audioStreamEnd: %v", err)
 						}
 					}
@@ -235,7 +459,7 @@ func (s *Session) Start() {
 func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	s.clientMu.Lock()
 	defer s.clientMu.Unlock()
-	if s.isClosed || s.clientConn == nil {
+	if s.isSessionClosed() || s.clientConn == nil {
 		return
 	}
 	if err := s.clientConn.WriteJSON(msg); err != nil {
@@ -248,8 +472,13 @@ func (s *Session) Close() {
 	defer s.closeMu.Unlock()
 	if !s.isClosed {
 		s.isClosed = true
-		if s.geminiClient != nil {
-			s.geminiClient.Close()
+		s.geminiMu.Lock()
+		gc := s.geminiClient
+		s.geminiClient = nil
+		s.reconnectGen++
+		s.geminiMu.Unlock()
+		if gc != nil {
+			gc.CloseSilently()
 		}
 		if s.clientConn != nil {
 			_ = s.clientConn.Close()

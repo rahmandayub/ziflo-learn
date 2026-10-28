@@ -6,10 +6,21 @@ type BidiSetupMessage struct {
 }
 
 type SetupConfig struct {
-	Model             string               `json:"model"`
-	GenerationConfig  *GenerationConfig    `json:"generationConfig,omitempty"`
-	SystemInstruction *SystemInstruction   `json:"systemInstruction,omitempty"`
+	Model               string               `json:"model"`
+	GenerationConfig    *GenerationConfig    `json:"generationConfig,omitempty"`
+	SystemInstruction   *SystemInstruction   `json:"systemInstruction,omitempty"`
 	RealtimeInputConfig *RealtimeInputConfig `json:"realtimeInputConfig,omitempty"`
+	// Opt-in agar server mengirim SessionResumptionUpdate.
+	// Untuk sesi baru kirim objek kosong {}; untuk resume isi Handle
+	// dengan token terakhir. Lihat:
+	// https://ai.google.dev/gemini-api/docs/live-api/session-management
+	SessionResumption *SessionResumptionConfig `json:"sessionResumption,omitempty"`
+}
+
+type SessionResumptionConfig struct {
+	// Handle dari SessionResumptionUpdate sebelumnya.
+	// Kosong/nil = mulai sesi baru tapi tetap menerima update token.
+	Handle string `json:"handle,omitempty"`
 }
 
 type GenerationConfig struct {
@@ -70,9 +81,23 @@ type Blob struct {
 
 // Gemini Live Response types
 type BidiServerResponse struct {
-	SetupComplete *struct{}      `json:"setupComplete,omitempty"`
-	ServerContent *ServerContent `json:"serverContent,omitempty"`
-	Error         *GeminiError   `json:"error,omitempty"`
+	SetupComplete           *struct{}                `json:"setupComplete,omitempty"`
+	ServerContent           *ServerContent           `json:"serverContent,omitempty"`
+	Error                   *GeminiError             `json:"error,omitempty"`
+	SessionResumptionUpdate *SessionResumptionUpdate `json:"sessionResumptionUpdate,omitempty"`
+	GoAway                  *GoAway                  `json:"goAway,omitempty"`
+}
+
+type SessionResumptionUpdate struct {
+	NewHandle string `json:"newHandle,omitempty"`
+	Resumable bool   `json:"resumable,omitempty"`
+}
+
+// GoAway dikirim server sebelum koneksi diputus (default sesi ~10 menit,
+// notifikasi ~60 detik sebelumnya). timeLeft format Duration proto JSON,
+// mis. "60s" atau {"seconds":"60"}.
+type GoAway struct {
+	TimeLeft interface{} `json:"timeLeft,omitempty"`
 }
 
 type GeminiError struct {
@@ -82,11 +107,11 @@ type GeminiError struct {
 }
 
 type ServerContent struct {
-	ModelTurn            *ModelTurn           `json:"modelTurn,omitempty"`
-	OutputTranscription  *OutputTranscription `json:"outputTranscription,omitempty"`
-	InputTranscription   *OutputTranscription `json:"inputTranscription,omitempty"`
-	Interrupted          bool                 `json:"interrupted,omitempty"`
-	TurnComplete         bool                 `json:"turnComplete,omitempty"`
+	ModelTurn           *ModelTurn           `json:"modelTurn,omitempty"`
+	OutputTranscription *OutputTranscription `json:"outputTranscription,omitempty"`
+	InputTranscription  *OutputTranscription `json:"inputTranscription,omitempty"`
+	Interrupted         bool                 `json:"interrupted,omitempty"`
+	TurnComplete        bool                 `json:"turnComplete,omitempty"`
 }
 
 type OutputTranscription struct {
@@ -107,7 +132,6 @@ type ServerMessage struct {
 	Type    string `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong"
 	Status  string `json:"status,omitempty"`
 	Message string `json:"message,omitempty"`
-	Data    string `json:"data,omitempty"` // base64 audio chunk
+	Data    string `json:"data,omitempty"`    // base64 audio chunk
 	Speaker string `json:"speaker,omitempty"` // "kai" | "user" for transcript messages
 }
-

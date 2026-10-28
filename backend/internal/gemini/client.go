@@ -7,18 +7,22 @@ import (
 	"log"
 	"net/url"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gorilla/websocket"
 )
 
 type ClientCallbacks struct {
-	OnSetupComplete func()
-	OnAudioChunk    func(data string)
-	OnTranscription func(speaker, text string)
-	OnInterrupted   func()
-	OnTurnComplete  func()
-	OnError         func(err error)
-	OnClose         func()
+	OnSetupComplete    func()
+	OnAudioChunk       func(data string)
+	OnTranscription    func(speaker, text string)
+	OnInterrupted      func()
+	OnTurnComplete     func()
+	OnError            func(err error)
+	OnApiError         func(err error)
+	OnClose            func()
+	OnResumptionUpdate func(newHandle string)
+	OnGoAway           func(timeLeft string)
 }
 
 type Client struct {
@@ -30,6 +34,8 @@ type Client struct {
 	callbacks ClientCallbacks
 	isClosed  bool
 	closeMu   sync.Mutex
+
+	suppressOnClose atomic.Bool
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -66,6 +72,10 @@ func (c *Client) Connect() error {
 }
 
 func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error {
+	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "")
+}
+
+func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, resumeHandle string) error {
 	systemPrompt := "You are Kai, a warm, patient, and encouraging native language tutor. " +
 		"Your primary goal is to help the user practice speaking through natural conversation.\n" +
 		"Rules:\n" +
@@ -87,6 +97,13 @@ func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error
 	setupMsg := BidiSetupMessage{
 		Setup: SetupConfig{
 			Model: c.model,
+			// Selalu opt-in session resumption agar server mengirim
+			// SessionResumptionUpdate. Objek kosong = sesi baru,
+			// Handle terisi = resume konteks percakapan sebelumnya.
+			// Token valid ~2 jam setelah terminasi sesi terakhir.
+			SessionResumption: &SessionResumptionConfig{
+				Handle: resumeHandle,
+			},
 			GenerationConfig: &GenerationConfig{
 				ResponseModalities: []string{"AUDIO"},
 				SpeechConfig: &SpeechConfig{
@@ -176,7 +193,7 @@ func (c *Client) SendTurnComplete() error {
 func (c *Client) readLoop() {
 	defer func() {
 		c.Close()
-		if c.callbacks.OnClose != nil {
+		if !c.suppressOnClose.Load() && c.callbacks.OnClose != nil {
 			c.callbacks.OnClose()
 		}
 	}()
@@ -201,8 +218,11 @@ func (c *Client) readLoop() {
 
 		if resp.Error != nil {
 			log.Printf("[GEMINI ERROR] Code: %d, Message: %s, Status: %s", resp.Error.Code, resp.Error.Message, resp.Error.Status)
-			if c.callbacks.OnError != nil {
-				c.callbacks.OnError(fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message))
+			apiErr := fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message)
+			if c.callbacks.OnApiError != nil {
+				c.callbacks.OnApiError(apiErr)
+			} else if c.callbacks.OnError != nil {
+				c.callbacks.OnError(apiErr)
 			}
 			continue
 		}
@@ -211,6 +231,29 @@ func (c *Client) readLoop() {
 			log.Println("[GEMINI] Setup completed successfully")
 			if c.callbacks.OnSetupComplete != nil {
 				c.callbacks.OnSetupComplete()
+			}
+		}
+
+		// Token resume: forward terbaru yang resumable ke Session (single source).
+		// Token valid ~2 jam setelah terminasi sesi terakhir.
+		if resp.SessionResumptionUpdate != nil {
+			upd := resp.SessionResumptionUpdate
+			if upd.Resumable && upd.NewHandle != "" {
+				log.Printf("[GEMINI] SessionResumptionUpdate stored (len=%d)", len(upd.NewHandle))
+				if c.callbacks.OnResumptionUpdate != nil {
+					c.callbacks.OnResumptionUpdate(upd.NewHandle)
+				}
+			} else {
+				log.Printf("[GEMINI] SessionResumptionUpdate ignored (resumable=%v, hasHandle=%v)",
+					upd.Resumable, upd.NewHandle != "")
+			}
+		}
+
+		if resp.GoAway != nil {
+			timeLeft := formatTimeLeft(resp.GoAway.TimeLeft)
+			log.Printf("[GEMINI] GoAway received, timeLeft=%s — reconnect segera dengan handle tersimpan", timeLeft)
+			if c.callbacks.OnGoAway != nil {
+				c.callbacks.OnGoAway(timeLeft)
 			}
 		}
 
@@ -260,9 +303,35 @@ func (c *Client) readLoop() {
 					c.callbacks.OnTurnComplete()
 				}
 			}
-		} else if resp.SetupComplete == nil {
+		} else if resp.SetupComplete == nil && resp.SessionResumptionUpdate == nil && resp.GoAway == nil {
 			log.Printf("[GEMINI RAW] %s", string(message))
 		}
+	}
+}
+
+func formatTimeLeft(v interface{}) string {
+	if v == nil {
+		return "unknown"
+	}
+	switch t := v.(type) {
+	case string:
+		if t == "" {
+			return "unknown"
+		}
+		return t
+	case map[string]interface{}:
+		// Protobuf Duration JSON: {"seconds":"60","nanos":0}
+		if s, ok := t["seconds"].(string); ok {
+			return s + "s"
+		}
+		if f, ok := t["seconds"].(float64); ok {
+			return fmt.Sprintf("%.0fs", f)
+		}
+		b, _ := json.Marshal(t)
+		return string(b)
+	default:
+		b, _ := json.Marshal(v)
+		return string(b)
 	}
 }
 
@@ -277,3 +346,10 @@ func (c *Client) Close() {
 	}
 }
 
+// CloseSilently closes without triggering OnClose — for intentional
+// replacements (proactive GoAway swap, stale discards, failed probes)
+// where Session already owns the generation.
+func (c *Client) CloseSilently() {
+	c.suppressOnClose.Store(true)
+	c.Close()
+}
