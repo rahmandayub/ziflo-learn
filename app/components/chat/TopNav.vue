@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-type NavStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error'
+type NavStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 const props = defineProps<{
   status: NavStatus | string

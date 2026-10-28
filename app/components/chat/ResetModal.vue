@@ -1,13 +1,24 @@
 <script setup lang="ts">
+import { nextTick, onMounted, ref } from 'vue'
+
 const emit = defineEmits<{
   (e: 'cancel'): void
   (e: 'confirm'): void
 }>()
+
+const cancelBtnRef = ref<HTMLButtonElement | null>(null)
+
+onMounted(() => {
+  nextTick(() => cancelBtnRef.value?.focus())
+})
 </script>
 
 <template>
   <div
     id="resetConfirmModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="resetTitle"
     class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
     @click.self="emit('cancel')"
   >
@@ -31,16 +42,17 @@ const emit = defineEmits<{
         </svg>
       </div>
       <div>
-        <h3 class="text-lg font-bold text-slate-900">Reset Conversation?</h3>
-        <p class="text-xs text-slate-500 mt-1">
-          This will clear the current dialogue history and return Kai to the initial greeting.
+        <h3 id="resetTitle" class="text-lg font-bold text-slate-900">Reset Conversation?</h3>
+        <p class="text-xs text-slate-600 mt-1">
+          This will end the call and clear the current dialogue history back to the initial greeting.
         </p>
       </div>
       <div class="flex items-center space-x-2 pt-2">
         <button
           id="cancelResetBtn"
+          ref="cancelBtnRef"
           type="button"
-          class="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+          class="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500"
           @click="emit('cancel')"
         >
           Cancel
@@ -48,7 +60,7 @@ const emit = defineEmits<{
         <button
           id="confirmResetBtn"
           type="button"
-          class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white shadow-md shadow-rose-600/20"
+          class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white shadow-md shadow-rose-600/20 focus-visible:ring-2 focus-visible:ring-rose-400"
           @click="emit('confirm')"
         >
           Reset Now

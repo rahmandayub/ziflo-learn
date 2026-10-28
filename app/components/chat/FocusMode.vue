@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
-import { useLiveSession } from '~/composables/useLiveSession'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { greetingFor, useLiveSession } from '~/composables/useLiveSession'
 
 export interface FocusVolumes {
   user: number
@@ -8,20 +8,25 @@ export interface FocusVolumes {
   talking: boolean
 }
 
-const props = defineProps<{
-  open: boolean
-  timerSeconds: number
-  focusSpeaker: string
-  focusText: string
-  volumes: FocusVolumes
-  status: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    timerSeconds: number
+    focusSpeaker: string
+    focusText: string
+    volumes: FocusVolumes
+    status: string
+    persona?: string
+  }>(),
+  { persona: 'Kai' }
+)
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'press-talk'): void
   (e: 'release-talk'): void
   (e: 'start'): void
+  (e: 'hang-up'): void
 }>()
 
 // Text mode disables the mic: same triple-gate as the footer mic button.
@@ -29,22 +34,33 @@ const emit = defineEmits<{
 const { micMode } = useLiveSession()
 const micDisabled = computed(() => micMode.value === 'text')
 
+const tutorName = computed(() => (props.persona || 'Kai').trim() || 'Kai')
+
 // Idle (no live call): show an inline Start CTA over a flat waveform line.
 const showStartCta = computed(() => props.status === 'idle' || props.status === 'error')
+const showHangUp = computed(
+  () => props.status === 'listening' || props.status === 'speaking' || props.status === 'connecting' || props.status === 'reconnecting'
+)
 
 const formattedTimer = computed(() => {
-  const s = Math.max(0, props.timerSeconds)
-  const mins = String(Math.floor(s / 60)).padStart(2, '0')
+  const s = Math.max(0, Math.floor(props.timerSeconds))
+  const hrs = String(Math.floor(s / 3600)).padStart(2, '0')
+  const mins = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
   const secs = String(s % 60).padStart(2, '0')
-  return `00:${mins}:${secs}`
+  return `${hrs}:${mins}:${secs}`
+})
+
+const presenceDot = computed(() => {
+  if (props.status === 'error') return 'bg-rose-400'
+  if (props.status === 'idle') return 'bg-slate-400'
+  if (props.status === 'connecting' || props.status === 'reconnecting') return 'bg-amber-400 animate-pulse'
+  return 'bg-emerald-400 animate-pulse'
 })
 
 // Transcript mirrors the live streaming bubble; falls back to the idle
 // greeting when nothing is streaming (idle / pre-greeting).
-const displaySpeaker = computed(() => props.focusSpeaker || 'Kai')
-const displayText = computed(
-  () => props.focusText || "Hi! I'm Kai. 👋 What would you like to talk about today?"
-)
+const displaySpeaker = computed(() => props.focusSpeaker || tutorName.value)
+const displayText = computed(() => props.focusText || greetingFor(tutorName.value))
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let rafId = 0
@@ -151,6 +167,7 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onResize)
   }
+  if (typeof document !== 'undefined' && props.open) document.body.style.overflow = ''
 })
 
 const onMicPointerDown = (e: PointerEvent) => {
@@ -166,24 +183,63 @@ const onMicPointerEnd = () => {
   if (micDisabled.value) return
   emit('release-talk')
 }
+
+// Keyboard parity for the focus mic: Enter/Space press-and-hold, same as footer.
+const onMicKeyDown = (e: KeyboardEvent) => {
+  if (micDisabled.value) return
+  if (e.code !== 'Space' && e.code !== 'Enter') return
+  if (e.repeat) return
+  e.preventDefault()
+  emit('press-talk')
+}
+
+const onMicKeyUp = (e: KeyboardEvent) => {
+  if (micDisabled.value) return
+  if (e.code !== 'Space' && e.code !== 'Enter') return
+  e.preventDefault()
+  emit('release-talk')
+}
+
+const micBtnRef = ref<HTMLButtonElement | null>(null)
+const closeBtnRef = ref<HTMLButtonElement | null>(null)
+
+// Autofocus close on open; keep background scroll locked while open.
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (typeof document === 'undefined') return
+    document.body.style.overflow = isOpen ? 'hidden' : ''
+    if (isOpen) {
+      nextTick(() => {
+        if (showStartCta.value) return
+        if (!micDisabled.value) micBtnRef.value?.focus()
+        else closeBtnRef.value?.focus()
+      })
+    }
+  }
+)
 </script>
 
 <template>
   <div
     v-if="open"
     id="focusModeView"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Focus Mode"
     class="fixed inset-0 z-50 bg-[#060b17] text-white flex flex-col justify-between p-6 sm:p-10 select-none"
   >
     <!-- Ambient glowing background -->
-    <div class="absolute inset-0 pointer-events-none focus-glow-orb"></div>
+    <div class="absolute inset-0 pointer-events-none focus-glow-orb" aria-hidden="true"></div>
 
     <!-- Focus Header -->
     <header class="relative z-10 flex items-center justify-between">
       <div class="flex items-center space-x-3">
         <button
           id="closeFocusModeBtn"
+          ref="closeBtnRef"
           type="button"
-          class="p-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white backdrop-blur transition"
+          class="p-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white backdrop-blur transition focus-visible:ring-2 focus-visible:ring-sky-400"
           aria-label="Exit Focus Mode"
           @click="emit('close')"
         >
@@ -201,15 +257,25 @@ const onMicPointerEnd = () => {
         </button>
         <div>
           <span class="text-xs tracking-wider uppercase font-semibold text-sky-400">Focus Mode</span>
-          <p class="text-sm font-medium text-slate-300">Kai AI Tutor</p>
+          <p class="text-sm font-medium text-slate-300">{{ tutorName }} AI Tutor</p>
         </div>
       </div>
 
       <div class="flex items-center space-x-2">
+        <button
+          v-if="showHangUp"
+          id="focusHangUpBtn"
+          type="button"
+          class="px-3 py-1.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-semibold transition"
+          aria-label="End call (keep history)"
+          @click="emit('hang-up')"
+        >
+          End
+        </button>
         <div
           class="px-3 py-1 bg-white/10 rounded-full text-xs font-mono text-sky-300 flex items-center space-x-2 backdrop-blur"
         >
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="w-2 h-2 rounded-full" :class="presenceDot"></span>
           <span id="focusTimer">{{ formattedTimer }}</span>
         </div>
       </div>
@@ -264,19 +330,25 @@ const onMicPointerEnd = () => {
 
     <!-- Focus Bottom Interaction Bar -->
     <footer class="relative z-10 flex flex-col items-center space-y-4">
-      <p id="focusPttHint" class="text-xs text-slate-400">Hold the button to speak or tap to activate</p>
+      <p id="focusPttHint" class="text-xs text-slate-400">
+        {{ micDisabled ? 'Text mode — mic is off. Exit Focus Mode to switch modes.' : 'Hold the mic button (or hold Space) to speak, release to send' }}
+      </p>
 
       <div class="flex items-center space-x-8">
         <button
           id="focusMicBtn"
+          ref="micBtnRef"
           type="button"
-          class="w-20 h-20 rounded-full bg-sky-600 hover:bg-sky-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-sky-500/50 ring-4 ring-sky-400/20 transition duration-200 select-none disabled:opacity-40 disabled:pointer-events-none"
+          class="w-20 h-20 rounded-full bg-sky-600 hover:bg-sky-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-sky-500/50 ring-4 ring-sky-400/20 transition duration-200 select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-4 focus-visible:ring-sky-300"
           :class="volumes.talking ? 'bg-rose-600 ring-rose-500' : ''"
           :disabled="micDisabled"
-          aria-label="Push to Talk"
+          :aria-label="micDisabled ? 'Microphone off in text mode' : 'Hold to talk'"
+          :aria-pressed="volumes.talking"
           @pointerdown="onMicPointerDown"
           @pointerup="onMicPointerEnd"
           @pointercancel="onMicPointerEnd"
+          @keydown="onMicKeyDown"
+          @keyup="onMicKeyUp"
           @contextmenu.prevent
         >
           <svg

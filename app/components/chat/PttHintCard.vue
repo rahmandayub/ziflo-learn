@@ -17,17 +17,18 @@ const props = defineProps<{
   >
     <!-- Left: keycap hint (desktop) / touch hint (mobile) -->
     <div class="flex items-center space-x-3">
-      <!-- Interactive 3D Spacebar Keycap for Desktop -->
+      <!-- Non-interactive 3D Spacebar Keycap for Desktop (PTT is Space key, not click) -->
       <div class="hidden md:flex items-center space-x-2.5">
-        <div class="relative group">
+        <div class="relative">
           <kbd
             id="spaceKeycap"
-            class="keycap-3d inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-300/80 font-mono text-[11px] font-bold text-slate-700 select-none cursor-pointer"
+            class="keycap-3d inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-300/80 font-mono text-[11px] font-bold text-slate-700 select-none"
             :class="props.isTalking ? 'keycap-pressed' : ''"
+            aria-hidden="true"
           >
             <!-- Key glyph -->
             <svg
-              class="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-500 transition-colors"
+              class="w-3.5 h-3.5 text-slate-500"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -58,10 +59,10 @@ const props = defineProps<{
       <div
         v-if="!props.isTalking"
         id="pttIdleBadge"
-        class="flex items-center space-x-1.5 text-slate-400"
+        class="flex items-center space-x-1.5 text-slate-500"
       >
         <svg
-          class="w-3.5 h-3.5 text-slate-400"
+          class="w-3.5 h-3.5 text-slate-500"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"

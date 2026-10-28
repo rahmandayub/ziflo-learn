@@ -12,11 +12,13 @@ const IDLE = 'text-slate-600 hover:text-slate-900'
 </script>
 
 <template>
-  <div class="w-full sm:w-auto bg-slate-200/80 p-1 rounded-2xl flex items-center space-x-1 text-xs font-semibold">
+  <div class="w-full sm:w-auto bg-slate-200/80 p-1 rounded-2xl flex items-center space-x-1 text-xs font-semibold" role="radiogroup" aria-label="Microphone mode">
     <!-- Push-to-talk (default) -->
     <button
       id="modePtt"
       type="button"
+      role="radio"
+      :aria-checked="micMode === 'push_to_talk'"
       :class="[SEG_BASE, micMode === 'push_to_talk' ? ACTIVE : IDLE]"
       @click="micMode = 'push_to_talk'"
     >
@@ -40,6 +42,8 @@ const IDLE = 'text-slate-600 hover:text-slate-900'
     <button
       id="modeOpenMic"
       type="button"
+      role="radio"
+      :aria-checked="micMode === 'open_mic'"
       :class="[SEG_BASE, micMode === 'open_mic' ? ACTIVE : IDLE]"
       @click="micMode = 'open_mic'"
     >
@@ -63,6 +67,8 @@ const IDLE = 'text-slate-600 hover:text-slate-900'
     <button
       id="modeText"
       type="button"
+      role="radio"
+      :aria-checked="micMode === 'text'"
       :class="[SEG_BASE, micMode === 'text' ? ACTIVE : IDLE]"
       @click="micMode = 'text'"
     >

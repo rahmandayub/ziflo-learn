@@ -11,6 +11,8 @@ const {
   status,
   targetLanguage,
   userLevel,
+  persona,
+  voice,
   noiseThreshold,
   micMode,
   clearMessages,
@@ -26,8 +28,6 @@ const {
 const showSettings = ref(false)
 const showReset = ref(false)
 const focusOpen = ref(false)
-const persona = ref('Kai')
-const voice = ref('Alloy')
 
 // ChatPage owns pressTalk/releaseTalk (PTT key/pointer guards); the shell
 // forwards FocusMode mic events to the same handlers so both mics share one
@@ -58,7 +58,7 @@ const startTimer = () => {
 }
 
 watch(status, (s, prev) => {
-  if (s === 'connecting' && prev !== 'connecting') startTimer()
+  if ((s === 'connecting' || s === 'reconnecting') && prev !== 'connecting' && prev !== 'reconnecting') startTimer()
   if (s === 'idle' || s === 'error') stopTimer()
 })
 
@@ -74,6 +74,14 @@ const confirmReset = () => {
   focusOpen.value = false
 }
 
+// Hang Up: end media + socket but KEEP history (unlike Reset).
+const hangUp = () => {
+  endCall()
+  stopTimer()
+  callBase = null
+  focusOpen.value = false
+}
+
 const volumes = computed(() => ({
   user: userVolume.value,
   ai: aiVolume.value,
@@ -81,7 +89,7 @@ const volumes = computed(() => ({
 }))
 
 const settingsDisabled = computed(
-  () => status.value === 'connecting' || status.value === 'listening' || status.value === 'speaking' || status.value === 'reconnecting'
+  () => status.value === 'connecting' || status.value === 'reconnecting' || status.value === 'listening' || status.value === 'speaking'
 )
 
 const onShellKeydown = (e: KeyboardEvent) => {
@@ -91,6 +99,13 @@ const onShellKeydown = (e: KeyboardEvent) => {
     focusOpen.value = false
   }
 }
+
+// Lock background scroll while the Reset modal is open (FocusMode locks itself).
+watch(showReset, (open) => {
+  if (typeof document === 'undefined') return
+  if (open) document.body.style.overflow = 'hidden'
+  else if (!focusOpen.value) document.body.style.overflow = ''
+})
 
 onMounted(() => {
   window.addEventListener('keydown', onShellKeydown)
@@ -138,10 +153,12 @@ onUnmounted(() => {
       :focus-text="focusText"
       :volumes="volumes"
       :status="status"
+      :persona="persona"
       @close="focusOpen = false"
       @press-talk="chatPageRef?.pressTalk()"
       @release-talk="chatPageRef?.releaseTalk()"
       @start="startCall"
+      @hang-up="hangUp"
     />
   </div>
 </template>
@@ -177,6 +194,10 @@ onUnmounted(() => {
 /* Soundwave bars animation */
 .audio-bar {
   animation: bounceWave 1.2s ease-in-out infinite alternate;
+  transform-origin: center;
+}
+.audio-bar-paused {
+  animation-play-state: paused;
 }
 .audio-bar:nth-child(1) {
   animation-delay: 0.1s;
@@ -235,5 +256,14 @@ onUnmounted(() => {
 .chat-scroll-mask {
   mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent 100%);
+}
+
+/* Respect users who prefer reduced motion: freeze decorative pulses/waves */
+@media (prefers-reduced-motion: reduce) {
+  .audio-bar,
+  .animate-ping,
+  .animate-pulse {
+    animation: none !important;
+  }
 }
 </style>

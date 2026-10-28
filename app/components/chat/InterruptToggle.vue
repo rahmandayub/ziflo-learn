@@ -5,8 +5,9 @@ const allowInterruption = defineModel<boolean>('allowInterruption', { required: 
 </script>
 
 <template>
-  <div
-    class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-sm"
+  <label
+    for="interruptToggle"
+    class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-sm cursor-pointer"
   >
     <div class="flex items-center space-x-2">
       <svg
@@ -21,15 +22,16 @@ const allowInterruption = defineModel<boolean>('allowInterruption', { required: 
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
       </svg>
       <div>
-        <p class="font-semibold text-slate-800 leading-tight">Interrupt Kai</p>
-        <p class="text-[10px] text-slate-400">Cut in while tutor is speaking</p>
+        <p class="font-semibold text-slate-800 leading-tight">Interrupt tutor</p>
+        <p class="text-[11px] text-slate-500">Cut in while tutor is speaking</p>
       </div>
     </div>
-    <label class="relative inline-flex items-center cursor-pointer">
+    <span class="relative inline-flex items-center">
       <input id="interruptToggle" v-model="allowInterruption" type="checkbox" class="sr-only peer" />
-      <div
-        class="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"
-      ></div>
-    </label>
-  </div>
+      <span
+        class="block w-9 h-5 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 rounded-full peer-checked:bg-blue-600 relative transition after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"
+        aria-hidden="true"
+      ></span>
+    </span>
+  </label>
 </template>

@@ -20,7 +20,15 @@ const targetLanguage = defineModel<string>('targetLanguage', { default: 'English
 const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 const noiseThreshold = defineModel<number>('noiseThreshold', { default: 0.01 })
 const persona = defineModel<string>('persona', { default: 'Kai' })
-const voice = defineModel<string>('voice', { default: 'Alloy' })
+const voice = defineModel<string>('voice', { default: 'Aoede' })
+
+const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
+const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
+
+// All five settings are next-call-only (sent as WS query params on startCall).
+// Normalize legacy stored values (e.g. OpenAI voice names from older builds).
+if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
+if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
 
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -55,7 +63,10 @@ const selectClass =
   <div
     id="settingsPopover"
     ref="rootEl"
-    class="absolute right-0 top-14 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 z-50 transition-all duration-200"
+    role="dialog"
+    aria-modal="false"
+    aria-label="Session Settings"
+    class="absolute right-0 top-14 w-80 sm:w-96 max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 z-50 transition-all duration-200"
   >
     <div class="flex items-center justify-between pb-4 border-b border-slate-100">
       <h3 class="text-base font-bold text-slate-800">Session Settings</h3>
@@ -81,7 +92,10 @@ const selectClass =
     </div>
 
     <div class="space-y-4 py-4 text-sm">
-      <!-- AI Tutor Persona (UI-only) -->
+      <p v-if="props.disabled" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+        Call in progress — changes apply to your next call.
+      </p>
+      <!-- AI Tutor Persona (wired, next-call-only) -->
       <div class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
           <div class="p-2 bg-blue-50 text-blue-600 rounded-lg">
@@ -100,13 +114,11 @@ const selectClass =
           </div>
           <div>
             <p class="font-medium text-slate-700">AI Tutor</p>
-            <p class="text-xs text-slate-400">Choose persona</p>
+            <p class="text-xs text-slate-500">Choose persona · next call</p>
           </div>
         </div>
-        <select v-model="persona" :class="selectClass">
-          <option>Kai</option>
-          <option>Elena</option>
-          <option>Kenji</option>
+        <select v-model="persona" :class="[selectClass, { 'opacity-50': props.disabled }]" :disabled="props.disabled" title="Applies on next call">
+          <option v-for="p in PERSONAS" :key="p" :value="p">{{ p }}</option>
         </select>
       </div>
 
@@ -130,7 +142,7 @@ const selectClass =
           </div>
           <div>
             <p class="font-medium text-slate-700">Language</p>
-            <p class="text-xs text-slate-400">Target language</p>
+            <p class="text-xs text-slate-500">Target language · next call</p>
           </div>
         </div>
         <select
@@ -168,7 +180,7 @@ const selectClass =
           </div>
           <div>
             <p class="font-medium text-slate-700">Difficulty</p>
-            <p class="text-xs text-slate-400">Target proficiency</p>
+            <p class="text-xs text-slate-500">Target proficiency · next call</p>
           </div>
         </div>
         <select
@@ -183,7 +195,7 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Voice (UI-only) -->
+      <!-- Voice (wired, next-call-only; Gemini Live prebuilt voices) -->
       <div class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
           <div class="p-2 bg-teal-50 text-teal-600 rounded-lg">
@@ -203,14 +215,11 @@ const selectClass =
           </div>
           <div>
             <p class="font-medium text-slate-700">Voice</p>
-            <p class="text-xs text-slate-400">Speech synthesizer</p>
+            <p class="text-xs text-slate-500">Gemini voice · next call</p>
           </div>
         </div>
-        <select v-model="voice" :class="selectClass">
-          <option value="Alloy">Alloy (Natural)</option>
-          <option value="Echo">Echo</option>
-          <option value="Fable">Fable</option>
-          <option value="Nova">Nova</option>
+        <select v-model="voice" :class="[selectClass, { 'opacity-50': props.disabled }]" :disabled="props.disabled" title="Applies on next call">
+          <option v-for="v in GEMINI_VOICES" :key="v" :value="v">{{ v }}</option>
         </select>
       </div>
 

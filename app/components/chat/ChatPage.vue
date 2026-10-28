@@ -51,15 +51,33 @@ const isTypingTarget = (t: EventTarget | null) => {
   const el = t as HTMLElement | null
   if (!el || !('tagName' in el)) return false
   const tag = (el.tagName || '').toUpperCase()
-  return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true) return true
+  // Space on buttons/selects/links activates the control — never hijack it for PTT.
+  if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || el.getAttribute?.('role') === 'button') return true
+  return false
 }
+
+const isInteractiveFocused = () => {
+  const el = document.activeElement as HTMLElement | null
+  if (!el || !('tagName' in el)) return false
+  const tag = (el.tagName || '').toUpperCase()
+  return tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true
+}
+
+// Mic-permission guidance: MediaDevices errors are cryptic; point users at the fix.
+const isMicDenied = computed(() => {
+  const m = (errorMessage.value || '').toLowerCase()
+  return m.includes('denied') || m.includes('permission') || m.includes('notallowed') || m.includes('microphone')
+})
 
 // Space keydown/up: PTT only, never while typing in the input
 // (Space-in-input is a no-op) so typing spaces never keys the mic.
+// Also never hijacks Space on focused buttons/selects/links.
 const onKeyDown = (e: KeyboardEvent) => {
   if (e.code !== 'Space') return
   if (micMode.value !== 'push_to_talk') return
   if (isTypingTarget(e.target)) return
+  if (isInteractiveFocused()) return
   if (e.repeat) return
   e.preventDefault()
   pressTalk()
@@ -100,7 +118,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 <template>
   <main class="w-full max-w-4xl mx-auto flex-1 flex flex-col overflow-hidden px-4 pt-3 pb-0">
     <TutorHeader :status="status" :status-message="statusMessage" :persona="props.persona" />
-    <ChatStream :messages="messages" />
+    <ChatStream :messages="messages" :persona="props.persona" :status="status" />
 
     <!-- Idle: centered Start CTA (owns the user gesture for initContext/mic).
          Error: rose banner + Try Again (keeps history, re-calls startCall). -->
@@ -124,6 +142,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     >
       <div
         class="w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5"
+        role="alert"
       >
         <svg class="w-4 h-4 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
           <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
@@ -131,6 +150,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
         <div class="leading-relaxed">
           <p class="font-semibold mb-0.5">Connection Failed</p>
           <p>{{ errorMessage || 'Something went wrong starting the call.' }}</p>
+          <p v-if="isMicDenied" class="mt-1.5 text-rose-600">
+            Microphone access was blocked. Allow mic access in your browser's site settings, then try again.
+          </p>
         </div>
       </div>
       <button
@@ -143,10 +165,25 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
       </button>
     </div>
 
-    <!-- Sticky footer: PTT hint + input bar + mode/interrupt row -->
+    <!-- Sticky footer: mode hint + input bar + mode/interrupt row -->
     <footer class="w-full shrink-0 bg-gradient-to-t from-[#f0f4f9] via-[#f0f4f9]/95 to-[#f0f4f9]/0 pt-2 pb-4">
       <div class="space-y-2.5">
         <PttHintCard :is-talking="isTalking" :mic-mode="micMode" />
+        <!-- Non-PTT guidance so open-mic / text modes are not silent -->
+        <div
+          v-if="micMode === 'open_mic'"
+          class="bg-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm"
+        >
+          <span class="text-slate-600 font-medium">Listening continuously… just speak!</span>
+          <span class="text-[11px] font-semibold tracking-wide uppercase text-emerald-600">Open mic</span>
+        </div>
+        <div
+          v-if="micMode === 'text'"
+          class="bg-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm"
+        >
+          <span class="text-slate-600 font-medium">Text mode — mic is off, type to chat.</span>
+          <span class="text-[11px] font-semibold tracking-wide uppercase text-blue-600">Text only</span>
+        </div>
         <InputBar
           :mic-mode="micMode"
           :is-talking="isTalking"

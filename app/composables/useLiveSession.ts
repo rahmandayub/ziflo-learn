@@ -2,7 +2,7 @@ import { ref, computed, watch } from 'vue'
 import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
 
-export type SessionStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error'
+export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
 export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean }
@@ -12,6 +12,14 @@ export const VOICE_PLACEHOLDER = '🎤 Voice message…'
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
 
+export const PERSONA_OPTIONS = ['Kai', 'Elena', 'Kenji'] as const
+export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
+
+export function greetingFor(persona: string) {
+  const name = (persona || 'Kai').trim() || 'Kai'
+  return `Hi! I'm ${name}. 👋 What would you like to talk about today?`
+}
+
 function createLiveSession() {
   const status = ref<SessionStatus>('idle')
   const statusMessage = ref('')
@@ -19,6 +27,8 @@ function createLiveSession() {
   const transcript = ref('')
   const targetLanguage = ref('English')
   const userLevel = ref('Intermediate')
+  const persona = ref<string>('Kai')
+  const voice = ref<string>('Aoede')
   const micMode = ref<MicMode>('push_to_talk')
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
@@ -27,7 +37,8 @@ function createLiveSession() {
   // Turn-aware chat history (Task 1). Legacy `transcript` ref is kept in sync
   // as last-bubble text for compat with the old UI during migration.
   let nextMsgId = 1
-  const messages = ref<ChatMsg[]>([{ id: nextMsgId++, role: 'system', text: GREETING_TEXT, streaming: false }])
+  const greetingText = () => greetingFor(persona.value)
+  const messages = ref<ChatMsg[]>([{ id: nextMsgId++, role: 'system', text: greetingText(), streaming: false }])
 
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
@@ -58,7 +69,7 @@ function createLiveSession() {
   }
 
   const clearMessages = () => {
-    messages.value = [{ id: nextMsgId++, role: 'system', text: GREETING_TEXT, streaming: false }]
+    messages.value = [{ id: nextMsgId++, role: 'system', text: greetingText(), streaming: false }]
     syncTranscript()
   }
 
@@ -274,8 +285,10 @@ function createLiveSession() {
 
   // Computed state to show whether AI is currently speaking or listening.
   // aiTurnActive bridges inter-chunk gaps where the playout queue briefly drains.
+  // 'reconnecting' is a real UI state (not derived speaking/listening) so the
+  // orb/timer do not flicker back to idle mid-resume.
   const currentStatus = computed(() => {
-    if (status.value === 'idle' || status.value === 'connecting' || status.value === 'error') {
+    if (status.value === 'idle' || status.value === 'connecting' || status.value === 'reconnecting' || status.value === 'error') {
       return status.value
     }
     return player.isPlaying.value || aiTurnActive ? 'speaking' : 'listening'
@@ -440,6 +453,8 @@ function createLiveSession() {
       const params = new URLSearchParams({
         lang: targetLanguage.value,
         level: userLevel.value,
+        voice: voice.value,
+        persona: persona.value,
       })
       const wsUrl = resolveWsUrl(params)
       console.log(`[LIVE] Connecting to ${wsUrl}`)
@@ -490,6 +505,8 @@ function createLiveSession() {
           switch (msg.type) {
             case 'status':
               if (msg.status === 'listening') {
+                // Resume path: explicit listening after reconnect.
+                aiTurnActive = false
                 status.value = 'listening'
                 statusMessage.value = msg.message || 'Kai is listening...'
               } else if (msg.status === 'connecting') {
@@ -498,10 +515,7 @@ function createLiveSession() {
               } else if (msg.status === 'reconnecting') {
                 // Transparent resume: the server reset the Gemini connection (~10 min).
                 // Keep mic/speaker running, do not throw an error.
-                // Hold the last logical status so the orb does not flicker to idle.
-                if (status.value !== 'listening' && status.value !== 'error') {
-                  status.value = 'connecting'
-                }
+                status.value = 'reconnecting'
                 statusMessage.value = msg.message || 'Reconnecting to Kai...'
                 console.log('[LIVE] Gemini reconnecting (context preserved):', statusMessage.value)
               }
@@ -572,9 +586,9 @@ function createLiveSession() {
         isTalking.value = false
         if (prev === 'idle') return
         if (prev === 'error') return
-        // Internal status is only idle/connecting/listening/error ('speaking'
-        // exists solely on derived currentStatus), so check the real states.
-        const wasActive = prev === 'connecting' || prev === 'listening'
+    // Internal status is only idle/connecting/reconnecting/listening/error ('speaking'
+    // exists solely on derived currentStatus), so check the real states.
+        const wasActive = prev === 'connecting' || prev === 'reconnecting' || prev === 'listening'
         if (wasActive || sockWasOurs) {
           // Unexpected drop (not user hangup via endCall which nulls ws first).
           status.value = 'error'
@@ -670,11 +684,14 @@ function createLiveSession() {
 
   return {
     status: currentStatus,
+    rawStatus: status,
     statusMessage,
     errorMessage,
     transcript,
     targetLanguage,
     userLevel,
+    persona,
+    voice,
     micMode,
     isTalking,
     noiseThreshold,

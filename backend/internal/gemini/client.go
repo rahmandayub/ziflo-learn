@@ -72,11 +72,15 @@ func (c *Client) Connect() error {
 }
 
 func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error {
-	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "")
+	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "", "")
 }
 
-func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, resumeHandle string) error {
-	systemPrompt := "You are Kai, a warm, patient, and encouraging native language tutor. " +
+func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle string) error {
+	tutorName := personaName
+	if tutorName == "" {
+		tutorName = "Kai"
+	}
+	systemPrompt := "You are " + tutorName + ", a warm, patient, and encouraging native language tutor. " +
 		"Your primary goal is to help the user practice speaking through natural conversation.\n" +
 		"Rules:\n" +
 		"1. Speak naturally with clear pronunciation and realistic conversational pacing.\n" +

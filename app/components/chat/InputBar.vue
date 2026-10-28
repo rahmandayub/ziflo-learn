@@ -54,11 +54,13 @@ const onMicPointerEnd = () => {
 }
 
 // 5 preview bars; idle floor so the control never fully collapses.
+// Bars are frozen (no bounce) when volume is silent — see barPaused.
 const BAR_BASE = [35, 85, 50, 100, 60]
 const barHeight = (base: number) => {
   const v = Math.min(1, Math.max(0, props.displayedVolume))
   return Math.max(12, Math.round(base * (0.3 + v * 1.2)))
 }
+const barPaused = computed(() => props.displayedVolume < 0.02)
 </script>
 
 <template>
@@ -67,10 +69,11 @@ const barHeight = (base: number) => {
     <button
       id="micBtn"
       type="button"
-      class="p-3 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition duration-150 relative select-none disabled:opacity-40 disabled:pointer-events-none"
+      class="p-3 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition duration-150 relative select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-blue-500"
       :class="props.isTalking ? 'text-rose-600 bg-rose-50' : ''"
       :disabled="micDisabled"
-      aria-label="Microphone"
+      :aria-pressed="props.isTalking"
+      aria-label="Microphone (hold to talk)"
       @pointerdown="onMicPointerDown"
       @pointerup="onMicPointerEnd"
       @pointercancel="onMicPointerEnd"
@@ -97,16 +100,19 @@ const barHeight = (base: number) => {
       type="text"
       :placeholder="placeholder"
       :disabled="props.disabled"
-      class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none disabled:opacity-50"
+      class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-500 focus:outline-none disabled:opacity-50"
       @keydown.enter="send"
     />
 
-    <!-- Dynamic Waveform Preview (5 bars scaled by displayedVolume) -->
-    <div id="soundWavePreview" class="hidden sm:flex items-center space-x-1 h-6 px-2" aria-hidden="true">
+    <!-- Dynamic Waveform Preview (5 bars scaled by displayedVolume).
+         Always in DOM (incl. mobile, compact) so level feedback is not desktop-only.
+         Frozen when silent to avoid fake activity. -->
+    <div id="soundWavePreview" class="flex items-center space-x-1 h-6 px-2" aria-hidden="true">
       <div
         v-for="(base, i) in BAR_BASE"
         :key="i"
         class="audio-bar w-1 bg-blue-500 rounded-full"
+        :class="{ 'audio-bar-paused': barPaused }"
         :style="{ height: barHeight(base) + '%' }"
       ></div>
     </div>

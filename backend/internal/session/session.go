@@ -17,6 +17,8 @@ type Session struct {
 	cfg           *config.Config
 	targetLang    string
 	userLevel     string
+	voiceName     string
+	personaName   string
 	clientMu      sync.Mutex
 	isClosed      bool
 	closeMu       sync.Mutex
@@ -34,18 +36,26 @@ type Session struct {
 	reconnectGen   int
 }
 
-func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel string) *Session {
+func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, voiceName, personaName string) *Session {
 	if targetLang == "" {
 		targetLang = "English"
 	}
 	if userLevel == "" {
 		userLevel = "Intermediate"
 	}
+	if !validVoice(voiceName) {
+		voiceName = cfg.VoiceName
+	}
+	if !validPersona(personaName) {
+		personaName = "Kai"
+	}
 	return &Session{
 		clientConn: clientConn,
 		cfg:        cfg,
 		targetLang: targetLang,
 		userLevel:  userLevel,
+		voiceName:  voiceName,
+		personaName: personaName,
 	}
 }
 
@@ -70,6 +80,26 @@ func (s *Session) getGeminiClient() *gemini.Client {
 	return s.geminiClient
 }
 
+// Allowlist UI-facing options so a crafted ?voice=/persona= query cannot push
+// an invalid prebuilt voice to Gemini or inject prompt text via persona.
+func validVoice(v string) bool {
+	switch v {
+	case "Aoede", "Charon", "Fenrir", "Kore", "Puck":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPersona(p string) bool {
+	switch p {
+	case "Kai", "Elena", "Kenji":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Session) isSessionClosed() bool {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
@@ -80,17 +110,21 @@ func (s *Session) isSessionClosed() bool {
 // Empty resumeHandle = new session (still opt-in to resumption to receive a token);
 // filled = continue the previous conversation context.
 func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle string) (*gemini.Client, error) {
+	voice := s.voiceName
+	if voice == "" {
+		voice = s.cfg.VoiceName
+	}
 	client := gemini.NewClient(
 		s.cfg.GeminiAPIKey,
 		s.cfg.GeminiModel,
-		s.cfg.VoiceName,
+		voice,
 		callbacks,
 	)
 	if err := client.Connect(); err != nil {
 		return nil, err
 	}
 	setupLang, setupLevel := s.targetLang, s.userLevel
-	if err := client.SendSetupWithResume(setupLang, setupLevel, "", resumeHandle); err != nil {
+	if err := client.SendSetupWithResume(setupLang, setupLevel, "", s.personaName, resumeHandle); err != nil {
 		client.CloseSilently()
 		return nil, err
 	}

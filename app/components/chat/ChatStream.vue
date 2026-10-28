@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
-import { GREETING_TEXT } from '~/composables/useLiveSession'
+import { greetingFor } from '~/composables/useLiveSession'
 
-const props = defineProps<{ messages: ChatMsg[] }>()
+const props = withDefaults(
+  defineProps<{ messages: ChatMsg[]; persona?: string; status?: string }>(),
+  { persona: 'Kai', status: 'idle' }
+)
 
 const scrollEl = ref<HTMLElement | null>(null)
 const showJump = ref(false)
@@ -66,17 +69,29 @@ onMounted(() => {
       class="flex-1 overflow-y-auto py-4 space-y-4 pr-1 chat-scroll-mask"
       @scroll="onScroll"
     >
-      <!-- Empty state: static system greeting (§7.9 idle / cleared list) -->
-      <div v-if="messages.length === 0" class="flex items-start space-x-3">
+      <!-- Connecting / reconnecting skeleton while the first Kai bubble streams in -->
+      <div v-if="(status === 'connecting' || status === 'reconnecting') && messages.length === 0" class="flex items-start space-x-3" aria-label="Connecting">
+        <div class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm">
+          {{ (persona || 'Kai').charAt(0).toUpperCase() }}
+        </div>
+        <div class="bg-white px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] shadow-sm border border-slate-200/60 flex items-center space-x-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" style="animation-delay: 0.2s"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" style="animation-delay: 0.4s"></span>
+          <span class="sr-only">Connecting…</span>
+        </div>
+      </div>
+      <!-- Empty state: static system greeting (idle / cleared list) -->
+      <div v-else-if="messages.length === 0" class="flex items-start space-x-3">
         <div
           class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm"
         >
-          K
+          {{ (persona || 'Kai').charAt(0).toUpperCase() }}
         </div>
         <div
           class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border border-slate-200/60 break-words"
         >
-          {{ GREETING_TEXT }}
+          {{ greetingFor(persona) }}
         </div>
       </div>
 
@@ -87,7 +102,7 @@ onMounted(() => {
             <div
               class="w-8 h-8 rounded-full bg-teal-100 flex items-center justify-center shrink-0 text-teal-800 font-bold text-xs mt-1 shadow-sm"
             >
-              K
+              {{ (persona || 'Kai').charAt(0).toUpperCase() }}
             </div>
             <div
               class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border border-slate-200/60 break-words"

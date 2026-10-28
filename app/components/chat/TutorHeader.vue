@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useLiveSession } from '~/composables/useLiveSession'
 
 const props = withDefaults(
   defineProps<{
@@ -14,11 +15,24 @@ const props = withDefaults(
   }
 )
 
+// Shared session: Hang Up ends media + socket but keeps history;
+// Mute gates mic chunks (see useLiveSession mute-mid-turn guard).
+const { isMuted, toggleMute, endCall } = useLiveSession()
+
+const canHangUp = computed(
+  () =>
+    props.status === 'connecting' ||
+    props.status === 'reconnecting' ||
+    props.status === 'listening' ||
+    props.status === 'speaking'
+)
+
 const statusText = computed(() => {
   if (props.status === 'idle') return 'Ready to talk'
   if (props.status === 'speaking') return `${props.persona || 'Kai'} Speaking…`
   if (props.status === 'listening') return 'Listening…'
   if (props.status === 'connecting') return props.statusMessage || 'Connecting…'
+  if (props.status === 'reconnecting') return props.statusMessage || 'Reconnecting…'
   if (props.status === 'error') return props.statusMessage || 'Connection error'
   return props.statusMessage || 'Ready to talk'
 })
@@ -26,14 +40,14 @@ const statusText = computed(() => {
 const dotClass = computed(() => {
   if (props.status === 'speaking') return 'bg-sky-500 animate-pulse'
   if (props.status === 'listening') return 'bg-emerald-500 animate-pulse'
-  if (props.status === 'connecting') return 'bg-amber-500 animate-pulse'
+  if (props.status === 'connecting' || props.status === 'reconnecting') return 'bg-amber-500 animate-pulse'
   if (props.status === 'error') return 'bg-rose-500'
   return 'bg-emerald-500'
 })
 
 const textClass = computed(() => {
   if (props.status === 'speaking') return 'text-sky-600'
-  if (props.status === 'connecting') return 'text-amber-600'
+  if (props.status === 'connecting' || props.status === 'reconnecting') return 'text-amber-600'
   if (props.status === 'error') return 'text-rose-600'
   return 'text-emerald-600'
 })
@@ -82,6 +96,42 @@ const isKai = computed(() => (props.persona || 'Kai').toLowerCase() === 'kai')
         <h2 class="text-lg sm:text-xl font-bold text-slate-800">
           {{ persona }}
         </h2>
+        <!-- In-call controls: Mute + Hang Up (history-preserving, unlike Reset) -->
+        <div v-if="canHangUp" class="flex items-center space-x-1.5 pl-1">
+          <button
+            id="muteBtn"
+            type="button"
+            class="p-1.5 rounded-lg text-xs font-semibold transition"
+            :class="isMuted ? 'bg-rose-100 text-rose-700 hover:bg-rose-200' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+            :aria-pressed="isMuted"
+            :aria-label="isMuted ? 'Unmute microphone' : 'Mute microphone'"
+            :title="isMuted ? 'Unmute' : 'Mute'"
+            @click="toggleMute"
+          >
+            <svg v-if="!isMuted" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
+            <svg v-else class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="2" x2="22" y1="2" y2="22"></line>
+              <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
+              <path d="M5 5v11a7 7 0 0 0 12.68 4"></path>
+              <path d="M9 5a3 3 0 0 1 6 0v7"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
+          </button>
+          <button
+            id="hangUpBtn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition shadow-sm"
+            aria-label="End call (keep history)"
+            title="End call (keep history)"
+            @click="endCall"
+          >
+            End
+          </button>
+        </div>
       </div>
       <p class="text-xs text-slate-500 font-medium">AI Language Tutor</p>
       <div class="flex items-center space-x-1.5 mt-0.5">
