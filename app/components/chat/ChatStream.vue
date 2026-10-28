@@ -118,17 +118,19 @@ onMounted(() => {
             <div
               class="bg-blue-100/80 text-blue-900 border border-blue-200/60 px-4 py-3 rounded-2xl rounded-br-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm break-words"
             >
-              <!-- Minimalist Flat Audio Meter while recording before transcription arrives -->
+              <!-- Minimalist Flat Audio Meter while recording / finalized voice without transcription -->
               <div
                 v-if="msg.isVoice && !msg.text"
                 class="flex items-center space-x-1 py-1 px-0.5"
-                aria-label="Recording voice"
+                :aria-label="msg.streaming ? 'Recording voice' : 'Voice message'"
               >
-                <span class="w-1 h-3 bg-blue-600 rounded-full animate-pulse"></span>
-                <span class="w-1 h-4.5 bg-blue-600 rounded-full animate-pulse [animation-delay:150ms]"></span>
-                <span class="w-1 h-2 bg-blue-600 rounded-full animate-pulse [animation-delay:300ms]"></span>
-                <span class="w-1 h-3.5 bg-blue-600 rounded-full animate-pulse [animation-delay:75ms]"></span>
-                <span class="text-xs font-medium text-blue-700 ml-2 tracking-tight">Listening</span>
+                <span class="w-1 h-3 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse' : 'opacity-70'"></span>
+                <span class="w-1 h-4.5 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:150ms]' : 'opacity-70'"></span>
+                <span class="w-1 h-2 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:300ms]' : 'opacity-70'"></span>
+                <span class="w-1 h-3.5 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:75ms]' : 'opacity-70'"></span>
+                <span class="text-xs font-medium text-blue-700 ml-2 tracking-tight">
+                  {{ msg.streaming ? 'Listening' : 'Audio' }}
+                </span>
               </div>
               <!-- Text content (typed or transcribed) -->
               <template v-else>
