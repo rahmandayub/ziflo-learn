@@ -59,3 +59,34 @@ test('TutorHeader and ChatStream use monogram avatars and no cartoon clip-art', 
     'ChatStream must display the persona monogram initial'
   )
 })
+
+test('WelcomeView component renders monogram avatar, persona greeting, and start button', () => {
+  const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
+
+  // Computes monogram initial
+  assert.match(
+    welcomeContent,
+    /avatarInitial = computed\(\(\) => \(props\.persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\)/,
+    'WelcomeView must compute uppercase avatarInitial from persona'
+  )
+
+  // Has start button emitting start event
+  assert.match(
+    welcomeContent,
+    /id="startSessionBtn"/,
+    'WelcomeView must have #startSessionBtn'
+  )
+
+  assert.match(
+    welcomeContent,
+    /emit\('start'\)/,
+    'WelcomeView must emit start when button clicked'
+  )
+
+  // Displays practice context pill
+  assert.match(
+    welcomeContent,
+    /\{\{\s*targetLanguage\s*\}\}\s*·\s*\{\{\s*userLevel\s*\}\}/,
+    'WelcomeView must show targetLanguage · userLevel'
+  )
+})
