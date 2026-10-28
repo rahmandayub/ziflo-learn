@@ -76,15 +76,17 @@ These introduce visual clutter and look like generic "AI slop". The user require
      ```
    - If `msg.text` is present: Display the clean text. If `msg.streaming` is still true, show a flat minimal cursor.
 2. **AI Bubble (`msg.role !== 'user'`):**
-   - Remove `<span v-if="msg.streaming" ...>` with the 3 pulsating dots.
-   - Replace with a minimalist flat cursor:
+   - Remove inline text cursor completely to ensure 100% clean, uninterrupted typography.
+   - Apply active bubble container effect while streaming:
      ```html
-     {{ msg.text }}<span
-       v-if="msg.streaming"
-       class="inline-block w-1 h-3.5 bg-slate-400 ml-1 align-middle animate-pulse"
-       aria-hidden="true"
-     ></span>
+     <div
+       class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border transition-all duration-300 break-words"
+       :class="msg.streaming ? 'border-teal-400/80 ring-2 ring-teal-500/10' : 'border-slate-200/60'"
+     >
+       {{ msg.text }}
+     </div>
      ```
+   - When turn finishes, it smoothly transitions back to resting neutral border (`border-slate-200/60`).
 3. **Connecting / Empty State:**
    - Clean up the connecting skeleton in `ChatStream.vue` to use a flat bar skeleton rather than pulsating dots.
 

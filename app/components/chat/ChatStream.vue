@@ -104,19 +104,17 @@ onMounted(() => {
               {{ (persona || 'Kai').charAt(0).toUpperCase() }}
             </div>
             <div
-              class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border border-slate-200/60 break-words"
+              class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border transition-all duration-300 break-words"
+              :class="msg.streaming ? 'border-teal-400/80 ring-2 ring-teal-500/10' : 'border-slate-200/60'"
             >
-              {{ msg.text }}<span
-                v-if="msg.streaming"
-                class="inline-block w-1 h-3.5 bg-slate-400 ml-1 align-middle animate-pulse"
-                aria-hidden="true"
-              ></span>
+              {{ msg.text }}
             </div>
           </div>
           <!-- User bubble -->
           <div v-else class="flex items-end justify-end space-x-3">
             <div
-              class="bg-blue-100/80 text-blue-900 border border-blue-200/60 px-4 py-3 rounded-2xl rounded-br-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm break-words"
+              class="bg-blue-100/80 text-blue-900 border px-4 py-3 rounded-2xl rounded-br-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm transition-all duration-300 break-words"
+              :class="msg.streaming ? 'border-blue-400/80 ring-2 ring-blue-500/10' : 'border-blue-200/60'"
             >
               <!-- Minimalist Flat Audio Meter while recording / finalized voice without transcription -->
               <div
@@ -134,11 +132,7 @@ onMounted(() => {
               </div>
               <!-- Text content (typed or transcribed) -->
               <template v-else>
-                {{ msg.text }}<span
-                  v-if="msg.streaming"
-                  class="inline-block w-1 h-3.5 bg-blue-400 ml-1 align-middle animate-pulse"
-                  aria-hidden="true"
-                ></span>
+                {{ msg.text }}
               </template>
             </div>
           </div>
