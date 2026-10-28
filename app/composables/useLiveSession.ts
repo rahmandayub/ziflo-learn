@@ -38,7 +38,7 @@ function createLiveSession() {
   // as last-bubble text for compat with the old UI during migration.
   let nextMsgId = 1
   const greetingText = () => greetingFor(persona.value)
-  const messages = ref<ChatMsg[]>([{ id: nextMsgId++, role: 'system', text: greetingText(), streaming: false }])
+  const messages = ref<ChatMsg[]>([])
 
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
@@ -69,7 +69,7 @@ function createLiveSession() {
   }
 
   const clearMessages = () => {
-    messages.value = [{ id: nextMsgId++, role: 'system', text: greetingText(), streaming: false }]
+    messages.value = []
     syncTranscript()
   }
 

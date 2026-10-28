@@ -122,3 +122,21 @@ test('ChatPage renders WelcomeView when idle with no messages, gating chat UI an
     'ChatPage must gate TutorHeader, ChatStream, and footer on !isInitialWelcome'
   )
 })
+
+test('useLiveSession initializes messages to empty array for initial WelcomeView', () => {
+  const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  // Verify initial messages is empty array
+  assert.match(
+    composableContent,
+    /const messages = ref<ChatMsg\[\]>\(\[\]\)/,
+    'useLiveSession must initialize messages to empty array'
+  )
+
+  // Verify clearMessages resets to empty array
+  assert.match(
+    composableContent,
+    /const clearMessages = \(\) => \{\s*messages\.value = \[\]/,
+    'clearMessages must reset messages to empty array'
+  )
+})
