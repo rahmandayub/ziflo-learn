@@ -84,15 +84,19 @@ function createLiveSession() {
   }
 
   const ensureUserPlaceholder = () => {
+    // Approach B: Deferred user bubble.
+    // We do not inject premature empty bubbles into the chat feed while speaking.
+    // User voice bubbles are committed once the speech turn completes or transcription arrives.
+  }
+
+  const finalizeUserVoiceTurn = () => {
     const last = messages.value[messages.value.length - 1]
-    if (!last || !(last.role === 'user' && last.streaming)) {
-      // Do NOT finalize a streaming Kai bubble here. The Kai turn is still
-      // live until the server confirms `interrupted` (which freezes it with
-      // `…` via finalizeInterruptedKai) or `turn_complete`. Finalizing here
-      // would drop the ellipsis and split the Kai bubble on false triggers.
-      pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true })
-      syncTranscript()
+    if (last && last.role === 'user') {
+      last.streaming = false
+    } else {
+      pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: false, isVoice: true })
     }
+    syncTranscript()
   }
 
   // §7.7 reducer: incremental space-concat per bubble, speaker-change split,
@@ -156,6 +160,7 @@ function createLiveSession() {
   // buffer per send — reusing the same ArrayBuffer across ws.send() is unreliable.
   const sendTurnEnd = (reason: string) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
+    finalizeUserVoiceTurn()
     // 3 separate 80ms silence chunks (1280 Int16 samples each).
     for (let i = 0; i < 3; i++) {
       ws.send(new Int16Array(1280).buffer as ArrayBuffer)
@@ -215,9 +220,6 @@ function createLiveSession() {
       console.log('[LIVE] PTT pressed. Sending turn_start...')
       pttChunkCount = 0
       droppedChunkCount = 0
-      // Voice placeholder so the turn is visible even when InputTranscription
-      // never arrives (transcription unsupported on some live models).
-      ensureUserPlaceholder()
       ws.send(JSON.stringify({ type: 'turn_start' }))
     }
     if (oldVal && !newVal) {
@@ -226,12 +228,6 @@ function createLiveSession() {
       if (micMode.value !== 'push_to_talk') return
       if (pttChunkCount === 0) {
         console.log('[LIVE] PTT released with 0 voice chunks (blocked/empty tap) — skipping turn end')
-        // Drop the placeholder added on press so empty taps leave no litter.
-        const last = messages.value[messages.value.length - 1]
-        if (last && last.role === 'user' && last.streaming && (last.text === '' || last.isVoice)) {
-          messages.value.pop()
-          syncTranscript()
-        }
         resetInterruptState()
         return
       }

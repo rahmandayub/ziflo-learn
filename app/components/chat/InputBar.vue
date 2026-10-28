@@ -52,15 +52,6 @@ const onMicPointerEnd = () => {
   if (micDisabled.value) return
   emit('release-talk')
 }
-
-// 5 preview bars; idle floor so the control never fully collapses.
-// Bars are frozen (no bounce) when volume is silent — see barPaused.
-const BAR_BASE = [35, 85, 50, 100, 60]
-const barHeight = (base: number) => {
-  const v = Math.min(1, Math.max(0, props.displayedVolume))
-  return Math.max(12, Math.round(base * (0.3 + v * 1.2)))
-}
-const barPaused = computed(() => props.displayedVolume < 0.02)
 </script>
 
 <template>
@@ -103,19 +94,6 @@ const barPaused = computed(() => props.displayedVolume < 0.02)
       class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-500 focus:outline-none disabled:opacity-50"
       @keydown.enter="send"
     />
-
-    <!-- Dynamic Waveform Preview (5 bars scaled by displayedVolume).
-         Always in DOM (incl. mobile, compact) so level feedback is not desktop-only.
-         Frozen when silent to avoid fake activity. -->
-    <div id="soundWavePreview" class="flex items-center space-x-1 h-6 px-2" aria-hidden="true">
-      <div
-        v-for="(base, i) in BAR_BASE"
-        :key="i"
-        class="audio-bar w-1 bg-blue-500 rounded-full"
-        :class="{ 'audio-bar-paused': barPaused }"
-        :style="{ height: barHeight(base) + '%' }"
-      ></div>
-    </div>
 
     <!-- Send Button (visible only in text mode) -->
     <button

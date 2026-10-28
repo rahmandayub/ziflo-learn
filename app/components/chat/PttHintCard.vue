@@ -76,7 +76,7 @@ const props = defineProps<{
         <span class="text-[11px] font-semibold tracking-wide uppercase">Voice Ready</span>
       </div>
 
-      <!-- Active recording pulse badge with mini live bars -->
+      <!-- Active recording badge -->
       <div
         v-else
         id="recordingBadge"
@@ -87,11 +87,6 @@ const props = defineProps<{
           <span class="relative inline-flex rounded-full h-2 w-2 bg-rose-600"></span>
         </span>
         <span class="text-[11px] tracking-wide uppercase">Listening</span>
-        <div class="flex items-center space-x-0.5 h-3 pl-1">
-          <span class="w-0.5 bg-rose-500 rounded-full audio-bar"></span>
-          <span class="w-0.5 bg-rose-500 rounded-full audio-bar"></span>
-          <span class="w-0.5 bg-rose-500 rounded-full audio-bar"></span>
-        </div>
       </div>
     </div>
   </div>

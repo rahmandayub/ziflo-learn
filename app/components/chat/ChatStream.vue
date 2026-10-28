@@ -116,19 +116,18 @@ onMounted(() => {
               class="bg-blue-100/80 text-blue-900 border px-4 py-3 rounded-2xl rounded-br-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm transition-all duration-300 break-words"
               :class="msg.streaming ? 'border-blue-400/80 ring-2 ring-blue-500/10' : 'border-blue-200/60'"
             >
-              <!-- Minimalist Flat Audio Meter while recording / finalized voice without transcription -->
+              <!-- Voice message without text transcription -->
               <div
                 v-if="msg.isVoice && !msg.text"
-                class="flex items-center space-x-1 py-1 px-0.5"
-                :aria-label="msg.streaming ? 'Recording voice' : 'Voice message'"
+                class="flex items-center space-x-2 py-0.5 px-0.5 text-xs font-medium text-blue-900"
+                aria-label="Voice note"
               >
-                <span class="w-1 h-3 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse' : 'opacity-70'"></span>
-                <span class="w-1 h-4.5 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:150ms]' : 'opacity-70'"></span>
-                <span class="w-1 h-2 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:300ms]' : 'opacity-70'"></span>
-                <span class="w-1 h-3.5 bg-blue-600 rounded-full" :class="msg.streaming ? 'animate-pulse [animation-delay:75ms]' : 'opacity-70'"></span>
-                <span class="text-xs font-medium text-blue-700 ml-2 tracking-tight">
-                  {{ msg.streaming ? 'Listening' : 'Audio' }}
-                </span>
+                <svg class="w-3.5 h-3.5 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                  <line x1="12" x2="12" y1="19" y2="22"></line>
+                </svg>
+                <span>Voice note</span>
               </div>
               <!-- Text content (typed or transcribed) -->
               <template v-else>
