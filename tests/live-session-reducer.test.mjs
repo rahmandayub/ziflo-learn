@@ -275,4 +275,30 @@ test('TopNav fuses tutor session identity and in-call hang up button', () => {
   )
 })
 
+test('ChatPage eliminates secondary TutorHeader for header-less chat flow', () => {
+  const chatPageContent = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
+
+  // ChatPage must not import TutorHeader
+  assert.equal(
+    chatPageContent.includes("import TutorHeader from './TutorHeader.vue'"),
+    false,
+    'ChatPage must not import TutorHeader'
+  )
+
+  // ChatPage must not render TutorHeader component tag
+  assert.equal(
+    chatPageContent.includes('<TutorHeader'),
+    false,
+    'ChatPage must not render <TutorHeader'
+  )
+
+  // ChatPage renders ChatStream directly under active view
+  assert.match(
+    chatPageContent,
+    /<template v-if="!isInitialWelcome">[\s\S]*<ChatStream/,
+    'ChatPage must render ChatStream directly when !isInitialWelcome'
+  )
+})
+
+
 

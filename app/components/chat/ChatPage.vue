@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import WelcomeView from './WelcomeView.vue'
-import TutorHeader from './TutorHeader.vue'
 import ChatStream from './ChatStream.vue'
 import PttHintCard from './PttHintCard.vue'
 import InputBar from './InputBar.vue'
@@ -131,7 +130,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
     <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
-      <TutorHeader :status="status" :status-message="statusMessage" :persona="props.persona" />
       <ChatStream :messages="messages" :persona="props.persona" :status="status" />
 
       <div
