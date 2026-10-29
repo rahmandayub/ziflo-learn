@@ -34,6 +34,25 @@ const jumpToLatest = () => {
   showJump.value = false
 }
 
+const splitCorrection = (text: string, original: string) => {
+  const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const regex = new RegExp(`\\b(${escaped})\\b`, 'g')
+  const parts: { text: string; isMatch: boolean }[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ text: text.slice(lastIndex, match.index), isMatch: false })
+    }
+    parts.push({ text: match[1], isMatch: true })
+    lastIndex = regex.lastIndex
+  }
+  if (lastIndex < text.length) {
+    parts.push({ text: text.slice(lastIndex), isMatch: false })
+  }
+  return parts
+}
+
 watch(
   () => props.messages,
   () => {
@@ -148,15 +167,16 @@ onMounted(() => {
 
               <!-- Message with inline grammar correction annotation -->
               <template v-else-if="msg.correction">
-                <template v-for="(part, pIdx) in msg.text.split(msg.correction.original)" :key="pIdx">
-                  <span>{{ part }}</span>
+                <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="pIdx">
+                  <span v-if="!part.isMatch">{{ part.text }}</span>
                   <span
-                    v-if="pIdx < msg.text.split(msg.correction.original).length - 1"
-                    class="relative inline-block mx-1"
+                    v-else
+                    class="relative inline-block mx-1 mt-2"
                   >
                     <!-- Floating coral annotated correction with downward arrow -->
                     <span
                       class="absolute -top-6 sm:-top-7 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none"
+                      aria-hidden="true"
                     >
                       <span class="text-coral text-xs sm:text-[13px] font-sans font-medium tracking-tight whitespace-nowrap rotate-[-3deg]">
                         {{ msg.correction.replacement }}
@@ -176,9 +196,9 @@ onMounted(() => {
 
                     <!-- Strikethrough superseded original word -->
                     <span class="line-through text-correction-muted decoration-coral decoration-1">
-                      {{ msg.correction.original }}
+                      {{ part.text }}
                     </span>
-                    <span class="sr-only">({{ msg.correction.original }} corrected to {{ msg.correction.replacement }})</span>
+                    <span class="sr-only">({{ part.text }} corrected to {{ msg.correction.replacement }})</span>
                   </span>
                 </template>
               </template>

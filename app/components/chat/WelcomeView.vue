@@ -136,8 +136,8 @@ const onSelectTopic = (topic: string) => {
         <span class="block font-bold mt-0.5">What do you want to talk about?</span>
       </h1>
 
-      <!-- 6 Conversation Starter Chips (3 columns x 2 rows on desktop) -->
-      <div class="grid grid-cols-3 gap-2.5 sm:gap-3 w-full max-w-xl px-2 mb-4">
+      <!-- 6 Conversation Starter Chips (3 columns x 2 rows on desktop, 2 columns on mobile) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 w-full max-w-xl px-2 mb-4">
         <button
           v-for="starter in starters"
           :key="starter.label"

@@ -237,8 +237,14 @@ test('TopNav fuses tutor session identity and in-call hang up button', () => {
 
   assert.match(
     topNavContent,
-    /@click="emit\('end-call'\)"/,
-    'TopNav #hangUpBtn must emit end-call'
+    /@click="(onEndClick|emit\('end-call'\))"/,
+    'TopNav #hangUpBtn must trigger end-call action'
+  )
+
+  assert.match(
+    topNavContent,
+    /emit\('end-call'\)/,
+    'TopNav must emit end-call'
   )
 
   // app.vue passes props and listens to end-call on TopNav

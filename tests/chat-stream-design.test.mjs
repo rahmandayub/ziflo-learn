@@ -18,3 +18,4 @@ test('ChatStream matches conversation reference specifications', () => {
   // Speaker icon on Kai message
   assert.match(content, /speaker|audio|replay/i, 'Must support speaker icon on Kai message')
 })
+

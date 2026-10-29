@@ -17,3 +17,4 @@ test('TopNav header matches conversation design specification', () => {
   assert.equal(content.includes('id="openFocusModeBtn"'), false, 'Focus button must be removed from header')
   assert.equal(content.includes('id="topResetBtn"'), false, 'Reset button must be removed from header')
 })
+

@@ -135,21 +135,7 @@ onUnmounted(() => {
       @toggle-settings="showSettings = !showSettings"
       @request-reset="showReset = true"
       @end-call="hangUp"
-    >
-      <template #popover>
-        <SettingsPopover
-          v-if="showSettings"
-          :disabled="settingsDisabled"
-          :mic-mode="micMode"
-          v-model:targetLanguage="targetLanguage"
-          v-model:userLevel="userLevel"
-          v-model:noiseThreshold="noiseThreshold"
-          v-model:persona="persona"
-          v-model:voice="voice"
-          @close="showSettings = false"
-        />
-      </template>
-    </TopNav>
+    />
 
     <ChatPage
       ref="chatPageRef"
@@ -157,9 +143,9 @@ onUnmounted(() => {
       @toggle-settings="showSettings = !showSettings"
     />
 
-    <!-- Settings Dialog for Welcome View (Centered modal overlay) -->
+    <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views) -->
     <div
-      v-if="isInitialWelcome && showSettings"
+      v-if="showSettings"
       class="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4"
       @click.self="showSettings = false"
     >

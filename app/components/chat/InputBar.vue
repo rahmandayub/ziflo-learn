@@ -26,15 +26,16 @@ const emit = defineEmits<{
 }>()
 
 const draft = ref('')
-const isKeyboardMode = ref(false)
+const isKeyboardMode = computed(() => props.micMode === 'text')
 
 const toggleKeyboardMode = () => {
   if (isKeyboardMode.value) {
-    isKeyboardMode.value = false
     emit('update:micMode', 'push_to_talk')
   } else {
-    isKeyboardMode.value = true
     emit('update:micMode', 'text')
+    setTimeout(() => {
+      document.getElementById('messageInput')?.focus()
+    }, 50)
   }
 }
 
@@ -117,6 +118,10 @@ const barScale = (base: number) => {
               @pointerdown="emit('press-talk')"
               @pointerup="emit('release-talk')"
               @pointerleave="emit('release-talk')"
+              @keydown.space.prevent="emit('press-talk')"
+              @keyup.space.prevent="emit('release-talk')"
+              @keydown.enter.prevent="emit('press-talk')"
+              @keyup.enter.prevent="emit('release-talk')"
             >
               <svg
                 class="w-9 h-9 sm:w-10 sm:h-10 text-white stroke-[2]"

@@ -17,10 +17,12 @@ const { messages, status, statusMessage, errorMessage, isTalking, isMuted, toggl
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 
 // Single volume source for footer/focus visuals.
-// Text mode forces 0; speaking follows aiVolume; PTT idle/muted follows 0.
+// Text mode forces 0; speaking forces 0 for mic waveform (DESIGN.md §5:
+// "Do not use the user's mic waveform to imply that Kai is speaking").
+// PTT idle/muted follows 0. Otherwise follows userVolume.
 const displayedVolume = computed(() => {
   if (micMode.value === 'text') return 0
-  if (status.value === 'speaking') return aiVolume.value
+  if (status.value === 'speaking') return 0
   if (isMuted.value) return 0
   if (micMode.value === 'push_to_talk' && !isTalking.value) return 0
   return userVolume.value
@@ -52,6 +54,7 @@ const onSendText = (text: string) => {
 const isTypingTarget = (t: EventTarget | null) => {
   const el = t as HTMLElement | null
   if (!el || !('tagName' in el)) return false
+  if (el.id === 'micBtn') return false
   const tag = (el.tagName || '').toUpperCase()
   if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true) return true
   // Space on buttons/selects/links activates the control — never hijack it for PTT.
@@ -62,6 +65,7 @@ const isTypingTarget = (t: EventTarget | null) => {
 const isInteractiveFocused = () => {
   const el = document.activeElement as HTMLElement | null
   if (!el || !('tagName' in el)) return false
+  if (el.id === 'micBtn') return false
   const tag = (el.tagName || '').toUpperCase()
   return tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true
 }

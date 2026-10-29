@@ -13,3 +13,4 @@ test('Design assets and Tailwind tokens are properly configured', () => {
   assert.match(tailwindCfg, /#FFE58A/, 'Tailwind config must include yellow color #FFE58A')
   assert.match(tailwindCfg, /Georgia/, 'Tailwind config must include display serif font')
 })
+
