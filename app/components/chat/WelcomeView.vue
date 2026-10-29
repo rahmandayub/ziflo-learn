@@ -34,8 +34,8 @@ const onSelectTopic = (topic: string) => {
 
 <template>
   <div class="h-full flex-1 flex flex-col justify-between w-full select-none px-6 py-5 sm:px-12 sm:py-6 overflow-hidden">
-    <!-- Top Navigation Row: Ziflo Brand Logo & Settings Gear -->
-    <header class="w-full flex items-center justify-between shrink-0">
+    <!-- Top Navigation Row: Ziflo Brand Logo -->
+    <header class="w-full flex items-center justify-start shrink-0">
       <div class="flex items-center space-x-2.5">
         <img
           src="/ziflo-mark.svg"
@@ -44,29 +44,6 @@ const onSelectTopic = (topic: string) => {
         />
         <span class="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">Ziflo</span>
       </div>
-
-      <button
-        id="welcomeSettingsBtn"
-        type="button"
-        class="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-border/80 bg-white/60 hover:bg-white text-ink/75 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
-        aria-label="Settings"
-        title="Settings"
-        @click="emit('toggle-settings')"
-      >
-        <svg
-          class="w-4 h-4 sm:w-5 sm:h-5 stroke-[1.75]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path
-            d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-          ></path>
-          <circle cx="12" cy="12" r="3"></circle>
-        </svg>
-      </button>
     </header>
 
     <!-- Center Hero Section -->
