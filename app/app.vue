@@ -122,9 +122,9 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="bg-[#f0f4f9] text-slate-800 h-screen h-[100dvh] flex flex-col justify-between selection:bg-blue-100 overflow-hidden"
+    class="bg-canvas text-ink h-screen h-[100dvh] flex flex-col justify-between selection:bg-coral/20 overflow-hidden"
   >
-    <!-- Top Nav: Rendered only during active sessions (constrained to max-w-4xl column) -->
+    <!-- Top Nav: Rendered only during active sessions -->
     <TopNav
       v-if="!isInitialWelcome"
       :status="status"
