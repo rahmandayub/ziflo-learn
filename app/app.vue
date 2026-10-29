@@ -198,15 +198,14 @@ onUnmounted(() => {
 </template>
 
 <style>
+:root {
+  --font-display: "Georgia", "Iowan Old Style", "Baskerville", serif;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
 * {
   box-sizing: border-box;
-  font-family:
-    'Inter',
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  font-family: var(--font-ui);
 }
 
 /* Custom scrollbar for clean UI */
