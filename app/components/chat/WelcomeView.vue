@@ -4,21 +4,35 @@ import { computed } from 'vue'
 const props = withDefaults(
   defineProps<{
     persona?: string
-    targetLanguage?: string
-    userLevel?: string
   }>(),
   {
     persona: 'Kai',
-    targetLanguage: 'English',
-    userLevel: 'Intermediate',
   }
 )
+
+const targetLanguage = defineModel<string>('targetLanguage', { default: 'English' })
+const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 
 const emit = defineEmits<{
   (e: 'start'): void
 }>()
 
 const avatarInitial = computed(() => (props.persona || 'Kai').charAt(0).toUpperCase())
+
+const LANGUAGES = [
+  'English',
+  'Japanese',
+  'Spanish',
+  'French',
+  'German',
+  'Mandarin Chinese',
+] as const
+
+const LEVELS = [
+  { value: 'Beginner', label: 'Beginner (A1 - A2)' },
+  { value: 'Intermediate', label: 'Intermediate (B1 - B2)' },
+  { value: 'Advanced', label: 'Advanced (C1 - C2)' },
+] as const
 </script>
 
 <template>
@@ -40,13 +54,61 @@ const avatarInitial = computed(() => (props.persona || 'Kai').charAt(0).toUpperC
     <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mb-2">
       Practice with {{ persona }}
     </h1>
-    <p class="text-sm sm:text-base text-slate-500 font-normal max-w-sm mb-4">
+    <p class="text-sm sm:text-base text-slate-500 font-normal max-w-sm mb-6">
       Real-time AI voice partner for conversational fluency
     </p>
 
-    <!-- Context Badge -->
-    <div class="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 mb-8">
-      <span>{{ targetLanguage }} · {{ userLevel }}</span>
+    <!-- Interactive Selectors for Target Language & Level -->
+    <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 mb-8">
+      <!-- Language Selector Capsule -->
+      <div class="relative inline-flex items-center">
+        <select
+          id="welcomeLanguageSelect"
+          v-model="targetLanguage"
+          class="appearance-none bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-medium py-2 pl-3.5 pr-8 rounded-full shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
+          title="Select Target Language"
+        >
+          <option v-for="lang in LANGUAGES" :key="lang" :value="lang">
+            {{ lang }}
+          </option>
+        </select>
+        <svg
+          class="w-3.5 h-3.5 text-slate-400 absolute right-3 pointer-events-none"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </div>
+
+      <!-- Level Selector Capsule -->
+      <div class="relative inline-flex items-center">
+        <select
+          id="welcomeLevelSelect"
+          v-model="userLevel"
+          class="appearance-none bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-medium py-2 pl-3.5 pr-8 rounded-full shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
+          title="Select Proficiency Level"
+        >
+          <option v-for="lvl in LEVELS" :key="lvl.value" :value="lvl.value">
+            {{ lvl.label }}
+          </option>
+        </select>
+        <svg
+          class="w-3.5 h-3.5 text-slate-400 absolute right-3 pointer-events-none"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </div>
     </div>
 
     <!-- Start Call Button -->

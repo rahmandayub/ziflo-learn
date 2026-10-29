@@ -83,11 +83,17 @@ test('WelcomeView component renders monogram avatar, persona greeting, and start
     'WelcomeView must emit start when button clicked'
   )
 
-  // Displays practice context pill
+  // Displays interactive language and level selectors
   assert.match(
     welcomeContent,
-    /\{\{\s*targetLanguage\s*\}\}\s*·\s*\{\{\s*userLevel\s*\}\}/,
-    'WelcomeView must show targetLanguage · userLevel'
+    /id="welcomeLanguageSelect"/,
+    'WelcomeView must have #welcomeLanguageSelect'
+  )
+
+  assert.match(
+    welcomeContent,
+    /id="welcomeLevelSelect"/,
+    'WelcomeView must have #welcomeLevelSelect'
   )
 })
 

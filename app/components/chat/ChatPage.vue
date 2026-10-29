@@ -123,9 +123,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     <!-- Initial Welcome State: zero chat UI until user starts -->
     <WelcomeView
       v-if="isInitialWelcome"
+      v-model:target-language="targetLanguage"
+      v-model:user-level="userLevel"
       :persona="props.persona"
-      :target-language="targetLanguage"
-      :user-level="userLevel"
       @start="startCall"
     />
 
