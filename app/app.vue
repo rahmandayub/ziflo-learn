@@ -123,9 +123,13 @@ onUnmounted(() => {
   >
     <TopNav
       :status="status"
+      :persona="persona"
+      :target-language="targetLanguage"
+      :user-level="userLevel"
       @open-focus="focusOpen = true"
       @toggle-settings="showSettings = !showSettings"
       @request-reset="showReset = true"
+      @end-call="hangUp"
     >
       <template #popover>
         <SettingsPopover

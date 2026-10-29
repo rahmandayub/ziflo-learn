@@ -185,3 +185,94 @@ test('Mic icon is consolidated to InputBar as mute toggle and removed from Tutor
     'InputBar must define toggle-mute emit'
   )
 })
+
+test('ChatStream eliminates placeholder greeting text before streaming, relying on skeleton load', () => {
+  const streamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+
+  // ChatStream must NOT render greetingFor placeholder text
+  assert.equal(
+    streamContent.includes('greetingFor'),
+    false,
+    'ChatStream must not use greetingFor placeholder text'
+  )
+
+  // ChatStream retains skeleton loader when messages array is empty
+  assert.match(
+    streamContent,
+    /v-if="messages\.length === 0"/,
+    'ChatStream must show skeleton when messages.length === 0'
+  )
+})
+
+test('useLiveSession ensures voice bubble on mic open and removes untranscribed voice bubble on Kai response', () => {
+  const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  // ensureUserPlaceholder creates streaming user voice bubble
+  assert.match(
+    composableContent,
+    /const ensureUserPlaceholder = \(\) => \{[\s\S]*pushCapped\(\{\s*id:\s*nextMsgId\+\+,\s*role:\s*'user',\s*text:\s*'',\s*streaming:\s*true,\s*isVoice:\s*true\s*\}\)/,
+    'ensureUserPlaceholder must push streaming voice bubble'
+  )
+
+  // PTT press triggers ensureUserPlaceholder
+  assert.match(
+    composableContent,
+    /console\.log\('\[LIVE\] PTT pressed\. Sending turn_start\.\.\.'\)[\s\S]*ensureUserPlaceholder\(\)/,
+    'PTT press must call ensureUserPlaceholder'
+  )
+
+  // Kai response removes preceding untranscribed voice bubbles
+  assert.match(
+    composableContent,
+    /if \(role === 'kai'\) \{[\s\S]*lastMsg\.role === 'user' && lastMsg\.isVoice && !lastMsg\.text[\s\S]*messages\.value\.pop\(\)/,
+    'appendChatMessage must remove untranscribed voice bubbles when Kai streams response'
+  )
+})
+
+test('TopNav fuses tutor session identity and in-call hang up button', () => {
+  const topNavContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+  const appContent = readFileSync('app/app.vue', 'utf8')
+
+  // TopNav defines in-call props
+  assert.match(
+    topNavContent,
+    /persona\?: string/,
+    'TopNav must accept persona prop'
+  )
+
+  // TopNav defines end-call emit
+  assert.match(
+    topNavContent,
+    /\(e: 'end-call'\): void/,
+    'TopNav must define end-call emit'
+  )
+
+  // TopNav renders #hangUpBtn when in-call
+  assert.match(
+    topNavContent,
+    /id="hangUpBtn"/,
+    'TopNav must include #hangUpBtn for ending call'
+  )
+
+  assert.match(
+    topNavContent,
+    /@click="emit\('end-call'\)"/,
+    'TopNav #hangUpBtn must emit end-call'
+  )
+
+  // TopNav renders tutor monogram avatar initial in active session
+  assert.match(
+    topNavContent,
+    /avatarInitial/,
+    'TopNav must compute avatarInitial'
+  )
+
+  // app.vue passes props and listens to end-call on TopNav
+  assert.match(
+    appContent,
+    /<TopNav[\s\S]*:persona="persona"[\s\S]*@end-call="hangUp"/,
+    'app.vue must pass persona and bind @end-call="hangUp" on TopNav'
+  )
+})
+
+
