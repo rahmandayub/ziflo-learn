@@ -36,15 +36,6 @@ const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
 if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
 if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
 
-const rootEl = ref<HTMLElement | null>(null)
-
-const onDocumentClick = (e: MouseEvent) => {
-  if (!rootEl.value) return
-  if (!rootEl.value.contains(e.target as Node)) {
-    emit('close')
-  }
-}
-
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     emit('close')
@@ -52,12 +43,10 @@ const onKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  document.addEventListener('click', onDocumentClick)
   document.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('keydown', onKeydown)
 })
 
@@ -68,7 +57,6 @@ const selectClass =
 <template>
   <div
     id="settingsPopover"
-    ref="rootEl"
     role="dialog"
     aria-modal="false"
     aria-label="Session Settings"

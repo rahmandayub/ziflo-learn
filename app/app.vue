@@ -146,9 +146,9 @@ onUnmounted(() => {
     <div
       v-if="showSettings"
       class="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4"
-      @click.self="closeSettings"
+      @click="closeSettings"
     >
-      <div class="relative w-80 sm:w-96">
+      <div class="relative w-80 sm:w-96" @click.stop>
         <SettingsPopover
           class="!static !w-full !max-h-[85vh] shadow-2xl"
           :disabled="settingsDisabled"

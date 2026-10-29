@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 
 const props = withDefaults(
@@ -18,23 +17,7 @@ const emit = defineEmits<{
   (e: 'start', topic?: string): void
 }>()
 
-// Settings row calls the shared store DIRECTLY via a native listener (bound
-// below) — same guarantee as the chat footer gears: the tap always reaches
-// the single showSettings ref regardless of template event wiring state.
 const { toggleSettings } = useLiveSession()
-const settingsRowBtn = ref<HTMLButtonElement | null>(null)
-
-const onSettingsTap = () => {
-  toggleSettings()
-}
-
-onMounted(() => {
-  settingsRowBtn.value?.addEventListener('click', onSettingsTap)
-})
-
-onUnmounted(() => {
-  settingsRowBtn.value?.removeEventListener('click', onSettingsTap)
-})
 
 const starters = [
   { label: 'Order coffee', emoji: '☕', highlight: false },
@@ -157,9 +140,9 @@ const onSelectTopic = (topic: string) => {
       <!-- Current Practice Language and Level Row -->
       <button
         id="languageLevelBtn"
-        ref="settingsRowBtn"
         type="button"
         class="inline-flex items-center space-x-1.5 text-ink-muted hover:text-ink text-xs font-medium transition cursor-pointer py-1 px-3 rounded-full hover:bg-black/5"
+        @click="toggleSettings"
       >
         <svg
           class="w-3.5 h-3.5 stroke-[2]"

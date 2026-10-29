@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useLiveSession, type MicMode } from '~/composables/useLiveSession'
 
 const props = withDefaults(
@@ -24,27 +24,7 @@ const emit = defineEmits<{
   (e: 'update:micMode', mode: MicMode): void
 }>()
 
-// Settings entry points call the shared store DIRECTLY via native listeners
-// (bound below). This guarantees the tap always reaches the single
-// showSettings ref — independent of template event wiring, which can go stale
-// across hot updates while the button element itself stays hittable.
 const { toggleSettings } = useLiveSession()
-const voiceSettingsBtn = ref<HTMLButtonElement | null>(null)
-const textSettingsBtn = ref<HTMLButtonElement | null>(null)
-
-const onSettingsTap = () => {
-  toggleSettings()
-}
-
-onMounted(() => {
-  voiceSettingsBtn.value?.addEventListener('click', onSettingsTap)
-  textSettingsBtn.value?.addEventListener('click', onSettingsTap)
-})
-
-onUnmounted(() => {
-  voiceSettingsBtn.value?.removeEventListener('click', onSettingsTap)
-  textSettingsBtn.value?.removeEventListener('click', onSettingsTap)
-})
 
 const draft = ref('')
 const isKeyboardMode = computed(() => props.micMode === 'text')
@@ -179,14 +159,14 @@ const barScale = (base: number) => {
         </p>
       </div>
 
-      <!-- Right: Settings Gear Button (native-bound, see script) -->
+      <!-- Right: Settings Gear Button -->
       <button
         id="bottomSettingsBtn"
-        ref="voiceSettingsBtn"
         type="button"
         class="w-10 h-10 rounded-full border border-border/80 bg-white/70 hover:bg-white text-ink/70 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
         aria-label="Conversation settings"
         title="Conversation settings"
+        @click="toggleSettings"
       >
         <svg
           class="w-5 h-5 stroke-[1.75]"
@@ -243,14 +223,14 @@ const barScale = (base: number) => {
         </svg>
       </button>
 
-      <!-- Settings: same single entry point as the voice-mode gear (native-bound) -->
+      <!-- Settings: same single entry point as the voice-mode gear -->
       <button
         id="textSettingsBtn"
-        ref="textSettingsBtn"
         type="button"
         class="w-10 h-10 rounded-full border border-border bg-white text-ink/70 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
         aria-label="Conversation settings"
         title="Conversation settings"
+        @click="toggleSettings"
       >
         <svg
           class="w-5 h-5 stroke-[1.75]"
