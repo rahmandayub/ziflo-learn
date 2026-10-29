@@ -19,20 +19,25 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'send-text', text: string): void
   (e: 'toggle-mute'): void
+  (e: 'press-talk'): void
+  (e: 'release-talk'): void
+  (e: 'update:micMode', mode: MicMode): void
+  (e: 'toggle-settings'): void
 }>()
 
 const draft = ref('')
+const isKeyboardMode = ref(false)
 
-// Per-mode input placeholder (ChatPage owns the mode; bar renders it).
-const placeholder = computed(() => {
-  if (props.micMode === 'text') return 'Type your response here...'
-  if (props.micMode === 'open_mic') return 'Listening continuously... Say something!'
-  return 'Type a message or press Spacebar to speak...'
-})
+const toggleKeyboardMode = () => {
+  if (isKeyboardMode.value) {
+    isKeyboardMode.value = false
+    emit('update:micMode', 'push_to_talk')
+  } else {
+    isKeyboardMode.value = true
+    emit('update:micMode', 'text')
+  }
+}
 
-const micDisabled = computed(() => props.micMode === 'text' || props.disabled)
-
-// Empty tap sends nothing: trim + drop empties before emitting.
 const send = () => {
   if (props.disabled) return
   const text = draft.value.trim()
@@ -40,91 +45,177 @@ const send = () => {
   emit('send-text', text)
   draft.value = ''
 }
+
+// Waveform bar heights computed based on volume
+const leftBars = [0.35, 0.65, 0.45, 0.9, 0.55]
+const rightBars = [0.55, 0.9, 0.45, 0.65, 0.35]
+
+const barScale = (base: number) => {
+  if (!props.isTalking && props.displayedVolume < 0.02) return base
+  const boost = Math.min(props.displayedVolume * 3, 1.2)
+  return Math.min(Math.max(base * (1 + boost), 0.25), 1.5)
+}
 </script>
 
 <template>
-  <div class="bg-white rounded-2xl p-2 sm:p-2.5 border border-slate-200/90 shadow-sm flex items-center space-x-2">
-    <!-- Mic Trigger Button: usable for mute / unmute toggle -->
-    <button
-      id="micBtn"
-      type="button"
-      class="p-2.5 rounded-xl transition duration-150 relative select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
-      :class="props.isMuted
-        ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
-        : props.isTalking
-        ? 'text-emerald-600 bg-emerald-50'
-        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'"
-      :disabled="micDisabled"
-      :aria-pressed="props.isMuted"
-      :aria-label="props.isMuted ? 'Unmute microphone' : 'Mute microphone'"
-      :title="props.isMuted ? 'Unmute microphone' : 'Mute microphone'"
-      @click="emit('toggle-mute')"
-    >
-      <svg
-        v-if="!props.isMuted"
-        class="w-5 h-5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
+  <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-6">
+    <!-- Voice-First Mode (Default) -->
+    <div v-if="!isKeyboardMode" class="w-full max-w-xl mx-auto flex items-center justify-between px-6 sm:px-8">
+      <!-- Left: Keyboard Button (Switch to text mode) -->
+      <button
+        id="switchKeyboardBtn"
+        type="button"
+        class="w-10 h-10 rounded-full border border-border/80 bg-white/70 hover:bg-white text-ink/70 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
+        aria-label="Switch to typing"
+        title="Switch to typing"
+        @click="toggleKeyboardMode"
       >
-        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-        <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-        <line x1="12" x2="12" y1="19" y2="22"></line>
-      </svg>
-      <svg
-        v-else
-        class="w-5 h-5 text-rose-600"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <line x1="2" x2="22" y1="2" y2="22"></line>
-        <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
-        <path d="M5 5v11a7 7 0 0 0 12.68 4"></path>
-        <path d="M9 5a3 3 0 0 1 6 0v7"></path>
-        <line x1="12" x2="12" y1="19" y2="22"></line>
-      </svg>
-    </button>
+        <svg
+          class="w-5 h-5 stroke-[1.75]"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect width="20" height="16" x="2" y="4" rx="2" />
+          <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10" />
+        </svg>
+      </button>
 
-    <!-- Text Input Field -->
-    <input
-      id="messageInput"
-      v-model="draft"
-      type="text"
-      :placeholder="placeholder"
-      :disabled="props.disabled"
-      class="flex-1 bg-transparent border-0 py-2 text-sm text-slate-800 placeholder-slate-500 focus:outline-none disabled:opacity-50"
-      @keydown.enter="send"
-    />
+      <!-- Center: Mic Button flanked by coral waveform bars -->
+      <div class="flex flex-col items-center justify-center">
+        <div class="flex items-center space-x-3 sm:space-x-4">
+          <!-- Left Waveform Bars -->
+          <div class="flex items-center space-x-1 sm:space-x-1.5 h-12">
+            <span
+              v-for="(bar, i) in leftBars"
+              :key="'l-' + i"
+              class="w-1 sm:w-1.5 rounded-full bg-coral/60 transition-transform duration-150"
+              :style="{
+                height: `${28 * bar}px`,
+                transform: `scaleY(${barScale(bar)})`,
+              }"
+            ></span>
+          </div>
 
-    <!-- Send Button (visible only in text mode) -->
-    <button
-      v-if="props.micMode === 'text'"
-      id="sendBtn"
-      type="button"
-      class="w-10 h-10 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-full flex items-center justify-center transition shadow-md shadow-blue-500/20 disabled:opacity-40 disabled:pointer-events-none"
-      aria-label="Send Message"
-      :disabled="props.disabled"
-      @click="send"
-    >
-      <svg
-        class="w-5 h-5 ml-0.5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
+          <!-- Central 88px Coral Microphone Button -->
+          <div class="relative flex items-center justify-center">
+            <!-- Concentric active ring -->
+            <div
+              class="absolute -inset-2.5 sm:-inset-3 rounded-full border border-coral/30 pointer-events-none transition-opacity"
+              :class="props.isTalking ? 'opacity-100 scale-105 animate-pulse' : 'opacity-40'"
+            ></div>
+
+            <button
+              id="micBtn"
+              type="button"
+              class="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full bg-coral hover:bg-[#ff5538] active:scale-95 text-white flex items-center justify-center shadow-lg shadow-coral/30 transition transform cursor-pointer focus:outline-none focus:ring-4 focus:ring-coral/25 select-none"
+              :class="{ 'ring-4 ring-coral/40': props.isTalking }"
+              :disabled="props.disabled"
+              aria-label="Hold Space or tap to talk"
+              @pointerdown="emit('press-talk')"
+              @pointerup="emit('release-talk')"
+              @pointerleave="emit('release-talk')"
+            >
+              <svg
+                class="w-9 h-9 sm:w-10 sm:h-10 text-white stroke-[2]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" x2="12" y1="19" y2="22"></line>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Right Waveform Bars -->
+          <div class="flex items-center space-x-1 sm:space-x-1.5 h-12">
+            <span
+              v-for="(bar, i) in rightBars"
+              :key="'r-' + i"
+              class="w-1 sm:w-1.5 rounded-full bg-coral/60 transition-transform duration-150"
+              :style="{
+                height: `${28 * bar}px`,
+                transform: `scaleY(${barScale(bar)})`,
+              }"
+            ></span>
+          </div>
+        </div>
+
+        <!-- Helper Text -->
+        <p class="text-xs sm:text-sm text-ink-muted font-medium mt-3.5 tracking-normal">
+          Hold Space or tap to talk
+        </p>
+      </div>
+
+      <!-- Right: Settings Gear Button -->
+      <button
+        id="bottomSettingsBtn"
+        type="button"
+        class="w-10 h-10 rounded-full border border-border/80 bg-white/70 hover:bg-white text-ink/70 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
+        aria-label="Conversation settings"
+        title="Conversation settings"
+        @click="emit('toggle-settings')"
       >
-        <path d="m22 2-7 20-4-9-9-4Z"></path>
-        <path d="M22 2 11 13"></path>
-      </svg>
-    </button>
+        <svg
+          class="w-5 h-5 stroke-[1.75]"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+          ></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Text Input Mode (When keyboard icon clicked) -->
+    <div v-else class="w-full max-w-xl mx-auto flex items-center space-x-2 px-4">
+      <button
+        type="button"
+        class="p-2.5 rounded-full border border-border bg-white text-coral hover:bg-slate-50 transition cursor-pointer"
+        title="Switch back to voice"
+        aria-label="Switch back to voice"
+        @click="toggleKeyboardMode"
+      >
+        <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" x2="12" y1="19" y2="22"></line>
+        </svg>
+      </button>
+
+      <input
+        id="messageInput"
+        v-model="draft"
+        type="text"
+        placeholder="Type your response here..."
+        class="flex-1 bg-white border border-border rounded-full py-2.5 px-4 text-sm text-ink placeholder-ink-muted focus:outline-none focus:ring-2 focus:ring-coral/20 focus:border-coral"
+        @keydown.enter="send"
+      />
+
+      <button
+        id="sendBtn"
+        type="button"
+        class="w-10 h-10 rounded-full bg-coral hover:bg-[#ff5538] text-white flex items-center justify-center transition shadow-xs cursor-pointer disabled:opacity-40"
+        :disabled="!draft.trim() || props.disabled"
+        aria-label="Send message"
+        @click="send"
+      >
+        <svg class="w-4 h-4 ml-0.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="m22 2-7 20-4-9-9-4Z"></path>
+          <path d="M22 2 11 13"></path>
+        </svg>
+      </button>
+    </div>
   </div>
 </template>

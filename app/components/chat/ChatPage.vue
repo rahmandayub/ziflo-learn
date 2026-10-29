@@ -166,39 +166,20 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
         </button>
       </div>
 
-      <!-- Sticky footer: mode hint + input bar + mode/interrupt row -->
-      <footer class="w-full shrink-0 bg-gradient-to-t from-[#f0f4f9] via-[#f0f4f9]/95 to-[#f0f4f9]/0 pt-2 pb-4">
-        <div class="space-y-2.5">
-          <PttHintCard :is-talking="isTalking" :mic-mode="micMode" />
-          <!-- Non-PTT guidance so open-mic / text modes are not silent -->
-          <div
-            v-if="micMode === 'open_mic'"
-            class="bg-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm"
-          >
-            <span class="text-slate-600 font-medium">Listening continuously - just speak</span>
-            <span class="text-[11px] font-semibold tracking-wide uppercase text-emerald-600">Open mic</span>
-          </div>
-          <div
-            v-if="micMode === 'text'"
-            class="bg-white border border-slate-200/90 rounded-2xl px-4 py-2 flex items-center justify-between text-xs shadow-sm"
-          >
-            <span class="text-slate-600 font-medium">Text mode — mic is off, type to chat.</span>
-            <span class="text-[11px] font-semibold tracking-wide uppercase text-blue-600">Text only</span>
-          </div>
-          <InputBar
-            :mic-mode="micMode"
-            :is-talking="isTalking"
-            :is-muted="isMuted"
-            :displayed-volume="displayedVolume"
-            :disabled="status === 'idle' || status === 'error'"
-            @send-text="onSendText"
-            @toggle-mute="toggleMute"
-          />
-          <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-            <ModeSwitcher v-model:micMode="micMode" />
-            <InterruptToggle v-model:allowInterruption="allowInterruption" />
-          </div>
-        </div>
+      <!-- Voice-First Bottom Controls Footer -->
+      <footer class="w-full shrink-0 bg-canvas pt-1 pb-4">
+        <InputBar
+          v-model:mic-mode="micMode"
+          :is-talking="isTalking"
+          :is-muted="isMuted"
+          :displayed-volume="displayedVolume"
+          :disabled="status === 'idle' || status === 'error'"
+          @press-talk="pressTalk"
+          @release-talk="releaseTalk"
+          @send-text="onSendText"
+          @toggle-mute="toggleMute"
+          @toggle-settings="emit('toggle-settings')"
+        />
       </footer>
     </template>
   </main>
