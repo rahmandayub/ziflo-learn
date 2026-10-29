@@ -190,3 +190,4 @@ Remove `app/components/chat/TutorHeader.vue` if completely replaced.
 git add -A
 git commit -m "chore(ui): complete header-less chat and welcome UI migration"
 ```
+

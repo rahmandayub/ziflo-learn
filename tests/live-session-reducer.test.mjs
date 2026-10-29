@@ -27,29 +27,29 @@ test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
   )
 })
 
-test('TutorHeader and ChatStream use monogram avatars and no cartoon clip-art', () => {
-  const headerContent = readFileSync('app/components/chat/TutorHeader.vue', 'utf8')
+test('TopNav and ChatStream use monogram avatars and no cartoon clip-art', () => {
+  const headerContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const streamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
   // Verify cartoon bearded man SVG paths are eliminated
   assert.equal(
     headerContent.includes('d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"'),
     false,
-    'Generic cartoon SVG avatar must not exist in TutorHeader'
+    'Generic cartoon SVG avatar must not exist in TopNav'
   )
 
   // Verify monogram initial calculation is present
   assert.match(
     headerContent,
     /avatarInitial = computed\(\(\) => \(props\.persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\)/,
-    'TutorHeader must compute uppercase avatarInitial from persona'
+    'TopNav must compute uppercase avatarInitial from persona'
   )
 
   // Verify monogram squircle avatar element is present in header
   assert.match(
     headerContent,
     /\{\{\s*avatarInitial\s*\}\}/,
-    'TutorHeader must display the avatarInitial'
+    'TopNav must display the avatarInitial'
   )
 
   // Verify monogram squircle avatar element is present in stream
@@ -161,15 +161,15 @@ test('useLiveSession initializes messages to empty array for initial WelcomeView
   )
 })
 
-test('Mic icon is consolidated to InputBar as mute toggle and removed from TutorHeader', () => {
-  const headerContent = readFileSync('app/components/chat/TutorHeader.vue', 'utf8')
+test('Mic icon is consolidated to InputBar as mute toggle and removed from top header', () => {
+  const headerContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
 
-  // Header no longer has redundant muteBtn
+  // TopNav no longer has redundant muteBtn
   assert.equal(
     headerContent.includes('id="muteBtn"'),
     false,
-    'TutorHeader must not contain redundant #muteBtn'
+    'TopNav must not contain redundant #muteBtn'
   )
 
   // InputBar micBtn acts as mute/unmute toggle

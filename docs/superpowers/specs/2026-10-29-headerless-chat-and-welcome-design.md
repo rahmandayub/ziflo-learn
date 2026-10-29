@@ -81,3 +81,4 @@ This consumes significant vertical space and creates visual clutter. The goal is
   - `TopNav.vue` contains tutor identity and `#hangUpBtn` when session is active.
   - `WelcomeView.vue` retains required IDs (`#startSessionBtn`, `#welcomeLanguageSelect`, `#welcomeLevelSelect`).
 - `npm run build` production build verification.
+
