@@ -91,8 +91,9 @@ func main() {
 		level := r.URL.Query().Get("level")
 		voice := r.URL.Query().Get("voice")
 		persona := r.URL.Query().Get("persona")
-		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s)", conn.RemoteAddr().String(), lang, level, voice, persona)
-		sess := session.NewSession(conn, cfg, lang, level, voice, persona)
+		topic := r.URL.Query().Get("topic")
+		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic: %q)", conn.RemoteAddr().String(), lang, level, voice, persona, topic)
+		sess := session.NewSession(conn, cfg, lang, level, voice, persona, topic)
 		// Run session in background goroutine
 		go sess.Start()
 	})

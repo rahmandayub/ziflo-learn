@@ -19,6 +19,7 @@ type Session struct {
 	userLevel     string
 	voiceName     string
 	personaName   string
+	topic         string
 	clientMu      sync.Mutex
 	isClosed      bool
 	closeMu       sync.Mutex
@@ -36,7 +37,7 @@ type Session struct {
 	reconnectGen   int
 }
 
-func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, voiceName, personaName string) *Session {
+func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, voiceName, personaName, topic string) *Session {
 	if targetLang == "" {
 		targetLang = "English"
 	}
@@ -50,13 +51,57 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		personaName = "Kai"
 	}
 	return &Session{
-		clientConn: clientConn,
-		cfg:        cfg,
-		targetLang: targetLang,
-		userLevel:  userLevel,
-		voiceName:  voiceName,
+		clientConn:  clientConn,
+		cfg:         cfg,
+		targetLang:  targetLang,
+		userLevel:   userLevel,
+		voiceName:   voiceName,
 		personaName: personaName,
+		topic:       normalizeTopic(topic),
 	}
+}
+
+// normalizeTopic maps empty / "surprise me" to surprise mode ("") and bounds length.
+func normalizeTopic(topic string) string {
+	trimmed := topic
+	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t' || trimmed[0] == '\n' || trimmed[0] == '\r') {
+		trimmed = trimmed[1:]
+	}
+	for len(trimmed) > 0 {
+		last := trimmed[len(trimmed)-1]
+		if last == ' ' || last == '\t' || last == '\n' || last == '\r' {
+			trimmed = trimmed[:len(trimmed)-1]
+		} else {
+			break
+		}
+	}
+	if trimmed == "" {
+		return ""
+	}
+	lowered := ""
+	for _, r := range trimmed {
+		if r >= 'A' && r <= 'Z' {
+			lowered += string(r + ('a' - 'A'))
+		} else {
+			lowered += string(r)
+		}
+	}
+	if lowered == "surprise me" {
+		return ""
+	}
+	cleaned := ""
+	for _, r := range trimmed {
+		if r == '\n' || r == '\r' {
+			cleaned += " "
+		} else {
+			cleaned += string(r)
+		}
+	}
+	runes := []rune(cleaned)
+	if len(runes) > 120 {
+		cleaned = string(runes[:120])
+	}
+	return cleaned
 }
 
 func (s *Session) getResumeHandle() string {
@@ -124,7 +169,7 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 		return nil, err
 	}
 	setupLang, setupLevel := s.targetLang, s.userLevel
-	if err := client.SendSetupWithResume(setupLang, setupLevel, "", s.personaName, resumeHandle); err != nil {
+	if err := client.SendSetupWithResume(setupLang, setupLevel, "", s.personaName, resumeHandle, s.topic); err != nil {
 		client.CloseSilently()
 		return nil, err
 	}
@@ -237,7 +282,7 @@ func (s *Session) Start() {
 				return
 			}
 			connectedAt = time.Now()
-			log.Printf("[SESSION] Gemini ready. Target: %s (%s). Kicking off conversation...", s.targetLang, s.userLevel)
+			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic: %q. Kicking off conversation...", s.targetLang, s.userLevel, s.topic)
 			s.sendClientMessage(gemini.ServerMessage{
 				Type:    "status",
 				Status:  "listening",
@@ -246,7 +291,14 @@ func (s *Session) Start() {
 
 			// Prompt Kai to initiate the greeting in the target language (new sessions only,
 			// not resumed ones — so context does not restart from scratch).
-			greetPrompt := "Greet me warmly in " + s.targetLang + " in one concise sentence to start our conversation practice."
+			// Topic-aware: a preset welcome-view choice steers the opener;
+			// surprise mode hands the topic choice fully to Gemini.
+			var greetPrompt string
+			if s.topic != "" {
+				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about \"" + s.topic + "\". Introduce the topic naturally and invite me to speak about it."
+			} else {
+				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice. Choose yourself one engaging topic suited to a " + s.userLevel + " learner, introduce it enthusiastically, and invite me to speak about it. Do not ask me to pick a topic."
+			}
 			if client := s.getGeminiClient(); client != nil {
 				if err := client.SendRealtimeText(greetPrompt); err != nil {
 					log.Printf("[SESSION] Error sending kickoff greeting: %v", err)

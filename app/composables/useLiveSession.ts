@@ -54,6 +54,18 @@ export const MAX_BUBBLES = 100
 export const PERSONA_OPTIONS = ['Kai', 'Elena', 'Kenji'] as const
 export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
 
+export const SURPRISE_TOPIC_LABEL = 'Surprise me'
+
+/** Normalize a welcome-view topic choice. Returns '' for surprise/empty. */
+export function normalizeTopic(topic?: unknown): string {
+  if (typeof topic !== 'string') return ''
+  const trimmed = topic.trim()
+  if (!trimmed) return ''
+  if (trimmed.toLowerCase() === SURPRISE_TOPIC_LABEL.toLowerCase()) return ''
+  // Guard against accidental event objects / overlong injection via query.
+  return trimmed.length > 120 ? trimmed.slice(0, 120) : trimmed
+}
+
 export function greetingFor(persona: string) {
   const name = (persona || 'Kai').trim() || 'Kai'
   return `Hi! I'm ${name}. What would you like to talk about today?`
@@ -68,10 +80,23 @@ function createLiveSession() {
   const userLevel = ref('Intermediate')
   const persona = ref<string>('Kai')
   const voice = ref<string>('Aoede')
+  // Topic chosen on the welcome view. '' = surprise / no preset (Gemini picks).
+  const selectedTopic = ref('')
   const micMode = ref<MicMode>('push_to_talk')
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
+
+  // Settings dialog visibility. Lives in the shared store (single source of
+  // truth) so every entry point (welcome row, footer gears) toggles the same
+  // ref directly instead of re-emitting events up the component tree.
+  const showSettings = ref(false)
+  const toggleSettings = () => {
+    showSettings.value = !showSettings.value
+  }
+  const closeSettings = () => {
+    showSettings.value = false
+  }
 
   // Turn-aware chat history (Task 1). Legacy `transcript` ref is kept in sync
   // as last-bubble text for compat with the old UI during migration.
@@ -334,7 +359,23 @@ function createLiveSession() {
         )
       }
     } catch {}
-    if (typeof window !== 'undefined' && window.location.host && !window.location.host.startsWith('localhost')) {
+    // Any loopback spelling (localhost, 127.0.0.1, [::1], 0.0.0.0) means local
+    // `make dev`: always talk to the Go backend directly. Same-origin
+    // /ws/live is only for split deploys / explicit NUXT_PUBLIC_WS_URL.
+    // (Opening the dev page via 127.0.0.1/[::1] used to hit Nuxt itself and
+    // fail the WS handshake with HTTP 200.)
+    const hostname = typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+      : ''
+    const isLoopback =
+      hostname === '' ||
+      hostname === 'localhost' ||
+      hostname.endsWith('.localhost') ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '0.0.0.0' ||
+      hostname === '::'
+    if (typeof window !== 'undefined' && window.location?.host && !isLoopback) {
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
       return `${proto}://${window.location.host}/ws/live?${params.toString()}`
     }
@@ -352,8 +393,16 @@ function createLiveSession() {
     return player.isPlaying.value || aiTurnActive ? 'speaking' : 'listening'
   })
 
-  const startCall = async () => {
+  const startCall = async (topic?: unknown) => {
     if (status.value !== 'idle' && status.value !== 'error') return
+
+    // Welcome-view topic choice: explicit string updates the stored topic
+    // (Surprise me / empty normalizes to ''), undefined reuses the last
+    // stored topic so "Try Again" retries with the same prompt.
+    if (topic !== undefined) {
+      selectedTopic.value = normalizeTopic(topic)
+    }
+    const effectiveTopic = selectedTopic.value
 
     isTalking.value = false
     aiTurnActive = false
@@ -367,6 +416,7 @@ function createLiveSession() {
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
     // Seed conversation history with the reference utterances
+    // (placeholder desain chat berkoreksi, dipakai untuk fitur baru nanti).
     messages.value = INITIAL_CONVERSATION_MESSAGES.map((m) => ({ ...m }))
     nextMsgId = 4
     syncTranscript()
@@ -507,13 +557,17 @@ function createLiveSession() {
         }
       })
 
-      // 3. Connect WebSocket to Go backend with target language & level query params
+      // 3. Connect WebSocket to Go backend with target language, level,
+      // voice, persona + dynamic topic query params
       const params = new URLSearchParams({
         lang: targetLanguage.value,
         level: userLevel.value,
         voice: voice.value,
         persona: persona.value,
       })
+      if (effectiveTopic) {
+        params.set('topic', effectiveTopic)
+      }
       const wsUrl = resolveWsUrl(params)
       console.log(`[LIVE] Connecting to ${wsUrl}`)
       ws = new WebSocket(wsUrl)
@@ -764,6 +818,7 @@ function createLiveSession() {
     userLevel,
     persona,
     voice,
+    selectedTopic,
     micMode,
     isTalking,
     noiseThreshold,
@@ -774,6 +829,9 @@ function createLiveSession() {
     startCall,
     endCall,
     sendText,
+    showSettings,
+    toggleSettings,
+    closeSettings,
     toggleMute: recorder.toggleMute,
     messages,
     clearMessages,

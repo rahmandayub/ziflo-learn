@@ -72,10 +72,10 @@ func (c *Client) Connect() error {
 }
 
 func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error {
-	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "", "")
+	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "", "", "")
 }
 
-func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle string) error {
+func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) error {
 	tutorName := personaName
 	if tutorName == "" {
 		tutorName = "Kai"
@@ -93,6 +93,23 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 	}
 	if userLevel != "" {
 		systemPrompt = fmt.Sprintf("%s\nUser Level: %s.", systemPrompt, userLevel)
+	}
+	// Dynamic conversation topic from the welcome view. Empty = Surprise me:
+	// Gemini chooses the topic itself.
+	if cleanTopic := sanitizeTopic(topic); cleanTopic != "" {
+		systemPrompt = fmt.Sprintf("%s\nConversation Topic: \"%s\".\n"+
+			"Topic Rules:\n"+
+			"- Start the conversation about \"%s\". Your opening greeting must introduce this topic naturally and invite the user to speak about it.\n"+
+			"- Stay on this topic at first, but allow natural drift if the user changes subject; gently steer back when appropriate.\n"+
+			"- Adapt vocabulary and complexity to the user's level.",
+			systemPrompt, cleanTopic, cleanTopic)
+	} else {
+		systemPrompt = fmt.Sprintf("%s\nNo preset topic (Surprise me mode).\n"+
+			"Topic Rules:\n"+
+			"- Choose yourself one engaging, level-appropriate conversation topic (everyday life, travel, work, hobbies, current events).\n"+
+			"- Your opening greeting must introduce your chosen topic enthusiastically and invite the user in.\n"+
+			"- Do not ask the user to pick a topic; you decide.",
+			systemPrompt)
 	}
 	if customPrompt != "" {
 		systemPrompt = fmt.Sprintf("%s\nAdditional Instructions: %s", systemPrompt, customPrompt)
@@ -136,6 +153,53 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	return c.conn.WriteJSON(setupMsg)
+}
+
+// sanitizeTopic normalizes the welcome-view choice for prompt use.
+// Empty, whitespace-only, or "surprise me" (any case) means surprise mode.
+// Truncates to 120 chars and strips newlines to bound prompt injection.
+func sanitizeTopic(topic string) string {
+	trimmed := topic
+	// Trim spaces.
+	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t' || trimmed[0] == '\n' || trimmed[0] == '\r') {
+		trimmed = trimmed[1:]
+	}
+	for len(trimmed) > 0 {
+		last := trimmed[len(trimmed)-1]
+		if last == ' ' || last == '\t' || last == '\n' || last == '\r' {
+			trimmed = trimmed[:len(trimmed)-1]
+		} else {
+			break
+		}
+	}
+	if trimmed == "" {
+		return ""
+	}
+	lowered := ""
+	for _, r := range trimmed {
+		if r >= 'A' && r <= 'Z' {
+			lowered += string(r + ('a' - 'A'))
+		} else {
+			lowered += string(r)
+		}
+	}
+	if lowered == "surprise me" {
+		return ""
+	}
+	cleaned := ""
+	for _, r := range trimmed {
+		if r == '\n' || r == '\r' {
+			cleaned += " "
+		} else {
+			cleaned += string(r)
+		}
+	}
+	// Truncate to 120 runes.
+	runes := []rune(cleaned)
+	if len(runes) > 120 {
+		cleaned = string(runes[:120])
+	}
+	return cleaned
 }
 
 func (c *Client) SendAudioChunkBytes(pcmBytes []byte) error {

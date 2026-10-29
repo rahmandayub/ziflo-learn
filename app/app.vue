@@ -15,6 +15,10 @@ const {
   voice,
   noiseThreshold,
   micMode,
+  allowInterruption,
+  isMuted,
+  showSettings,
+  closeSettings,
   clearMessages,
   focusSpeaker,
   focusText,
@@ -28,7 +32,6 @@ const {
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 
-const showSettings = ref(false)
 const showReset = ref(false)
 const focusOpen = ref(false)
 
@@ -97,7 +100,7 @@ const settingsDisabled = computed(
 
 const onShellKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
-    showSettings.value = false
+    closeSettings()
     showReset.value = false
     focusOpen.value = false
   }
@@ -132,34 +135,32 @@ onUnmounted(() => {
       :target-language="targetLanguage"
       :user-level="userLevel"
       @open-focus="focusOpen = true"
-      @toggle-settings="showSettings = !showSettings"
       @request-reset="showReset = true"
       @end-call="hangUp"
     />
 
-    <ChatPage
-      ref="chatPageRef"
-      :persona="persona"
-      @toggle-settings="showSettings = !showSettings"
-    />
+    <ChatPage ref="chatPageRef" :persona="persona" />
 
-    <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views) -->
+    <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views).
+         Visibility lives in the shared store; ChatPage entry points toggle it directly. -->
     <div
       v-if="showSettings"
       class="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4"
-      @click.self="showSettings = false"
+      @click.self="closeSettings"
     >
       <div class="relative w-80 sm:w-96">
         <SettingsPopover
           class="!static !w-full !max-h-[85vh] shadow-2xl"
           :disabled="settingsDisabled"
-          :mic-mode="micMode"
+          v-model:micMode="micMode"
+          v-model:allowInterruption="allowInterruption"
+          v-model:isMuted="isMuted"
           v-model:targetLanguage="targetLanguage"
           v-model:userLevel="userLevel"
           v-model:noiseThreshold="noiseThreshold"
           v-model:persona="persona"
           v-model:voice="voice"
-          @close="showSettings = false"
+          @close="closeSettings"
         />
       </div>
     </div>
@@ -177,7 +178,7 @@ onUnmounted(() => {
       @close="focusOpen = false"
       @press-talk="chatPageRef?.pressTalk()"
       @release-talk="chatPageRef?.releaseTalk()"
-      @start="startCall"
+      @start="() => startCall()"
       @hang-up="hangUp"
     />
   </div>

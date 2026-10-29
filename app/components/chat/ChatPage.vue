@@ -2,17 +2,25 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
-import PttHintCard from './PttHintCard.vue'
 import InputBar from './InputBar.vue'
-import ModeSwitcher from './ModeSwitcher.vue'
-import InterruptToggle from './InterruptToggle.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
 // Task 1 names used verbatim.
-const { messages, status, statusMessage, errorMessage, isTalking, isMuted, toggleMute, userVolume, aiVolume, micMode, allowInterruption, sendText, startCall, targetLanguage, userLevel } =
+// Note: mic mode / interrupt / mute are live-controlled from SettingsPopover
+// (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
+// Settings entry points (WelcomeView row, footer gears) call the shared store
+// directly via native listeners, so ChatPage has no settings wiring at all.
+const { messages, status, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
+
+// Welcome-view topic choice is forwarded to startCall so the backend builds
+// a topic-aware prompt. No arg (avatar tap / Surprise me) = surprise mode;
+// retry reuses the stored topic inside startCall.
+const onStart = (topic?: string) => {
+  startCall(topic)
+}
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 
@@ -117,10 +125,6 @@ onUnmounted(() => {
   window.removeEventListener('blur', onGlobalRelease)
 })
 
-const emit = defineEmits<{
-  (e: 'toggle-settings'): void
-}>()
-
 // Reused by the later Focus task via props/emits.
 defineExpose({ displayedVolume, pressTalk, releaseTalk })
 </script>
@@ -136,8 +140,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
       v-model:target-language="targetLanguage"
       v-model:user-level="userLevel"
       :persona="props.persona"
-      @start="startCall"
-      @toggle-settings="emit('toggle-settings')"
+      @start="onStart"
     />
 
     <!-- Active Chat Interface -->
@@ -167,7 +170,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           id="retryCallBtn"
           type="button"
           class="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-2 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
-          @click="startCall"
+          @click="() => startCall()"
         >
           Try Again
         </button>
@@ -184,8 +187,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           @press-talk="pressTalk"
           @release-talk="releaseTalk"
           @send-text="onSendText"
-          @toggle-mute="toggleMute"
-          @toggle-settings="emit('toggle-settings')"
         />
       </footer>
     </template>

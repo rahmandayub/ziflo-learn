@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import type { MicMode } from '~/composables/useLiveSession'
+import ModeSwitcher from './ModeSwitcher.vue'
+import InterruptToggle from './InterruptToggle.vue'
 
 const props = withDefaults(
   defineProps<{
     disabled?: boolean
-    micMode?: string
   }>(),
   {
     disabled: false,
-    micMode: 'push_to_talk',
   }
 )
 
@@ -21,6 +22,11 @@ const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 const noiseThreshold = defineModel<number>('noiseThreshold', { default: 0.01 })
 const persona = defineModel<string>('persona', { default: 'Kai' })
 const voice = defineModel<string>('voice', { default: 'Aoede' })
+
+// Live controls: applied instantly mid-call (store reads them live per chunk).
+const micMode = defineModel<MicMode>('micMode', { default: 'push_to_talk' })
+const allowInterruption = defineModel<boolean>('allowInterruption', { default: true })
+const isMuted = defineModel<boolean>('isMuted', { default: false })
 
 const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
 const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
@@ -92,6 +98,85 @@ const selectClass =
     </div>
 
     <div class="space-y-4 py-4 text-sm">
+      <!-- Live controls: work mid-call, never disabled -->
+      <p class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
+      <ModeSwitcher v-model:micMode="micMode" />
+      <InterruptToggle v-model:allow-interruption="allowInterruption" />
+
+      <!-- Mute microphone (live) -->
+      <label
+        for="muteToggle"
+        class="w-full bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between space-x-3 text-xs shadow-sm cursor-pointer"
+      >
+        <div class="flex items-center space-x-2">
+          <svg
+            class="w-4 h-4 text-rose-500"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="2" x2="22" y1="2" y2="22"></line>
+            <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
+            <path d="M5 10v2a7 7 0 0 0 12 5"></path>
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 5.74 1.32"></path>
+          </svg>
+          <div>
+            <p class="font-semibold text-slate-800 leading-tight">Mute microphone</p>
+            <p class="text-[11px] text-slate-500">Block mic input · live</p>
+          </div>
+        </div>
+        <span class="relative inline-flex items-center">
+          <input id="muteToggle" v-model="isMuted" type="checkbox" class="sr-only peer" />
+          <span
+            class="block w-9 h-5 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 rounded-full peer-checked:bg-rose-600 relative transition after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"
+            aria-hidden="true"
+          ></span>
+        </span>
+      </label>
+
+      <!-- Mic Sensitivity (live; PTT barge-in + open-mic gate) -->
+      <div v-if="micMode !== 'text'" class="flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+          <div class="p-2 bg-amber-50 text-amber-600 rounded-lg">
+            <svg
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M18 20V10"></path>
+              <path d="M12 20V4"></path>
+              <path d="M6 20v-6"></path>
+            </svg>
+          </div>
+          <div>
+            <p class="font-medium text-slate-700">Mic Sensitivity</p>
+            <p class="text-xs text-slate-400">Noise gate · live</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-2">
+          <input
+            v-model.number="noiseThreshold"
+            type="range"
+            min="0.005"
+            max="0.05"
+            step="0.001"
+            aria-label="Mic sensitivity"
+          />
+          <span class="text-xs font-mono text-slate-500 w-12 text-right">{{
+            Number(noiseThreshold).toFixed(3)
+          }}</span>
+        </div>
+      </div>
+
+      <div class="border-t border-slate-100"></div>
+      <p class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Next call</p>
       <p v-if="props.disabled" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
         Call in progress — changes apply to your next call.
       </p>
@@ -223,45 +308,6 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Mic Sensitivity (open-mic only) -->
-      <div v-if="props.micMode === 'open_mic'" class="flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div class="p-2 bg-amber-50 text-amber-600 rounded-lg">
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M18 20V10"></path>
-              <path d="M12 20V4"></path>
-              <path d="M6 20v-6"></path>
-            </svg>
-          </div>
-          <div>
-            <p class="font-medium text-slate-700">Mic Sensitivity</p>
-            <p class="text-xs text-slate-400">Open-mic noise gate</p>
-          </div>
-        </div>
-        <div class="flex items-center space-x-2">
-          <input
-            v-model.number="noiseThreshold"
-            type="range"
-            min="0.005"
-            max="0.05"
-            step="0.001"
-            :disabled="props.disabled"
-            :class="{ 'opacity-50': props.disabled }"
-            aria-label="Mic sensitivity"
-          />
-          <span class="text-xs font-mono text-slate-500 w-12 text-right">{{
-            Number(noiseThreshold).toFixed(3)
-          }}</span>
-        </div>
-      </div>
     </div>
   </div>
 </template>

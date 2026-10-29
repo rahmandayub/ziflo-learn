@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed } from 'vue'
 
 type NavStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -18,12 +18,9 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'toggle-settings'): void
   (e: 'request-reset'): void
   (e: 'end-call'): void
 }>()
-
-const showMenu = ref(false)
 
 const canHangUp = computed(
   () =>
@@ -51,24 +48,6 @@ const onEndClick = () => {
   }
 }
 
-const onDocClick = (e: MouseEvent) => {
-  const target = e.target as HTMLElement | null
-  if (!target?.closest('#topNavMenuBtn') && !target?.closest('#topNavMenuDropdown')) {
-    showMenu.value = false
-  }
-}
-
-onMounted(() => {
-  if (typeof document !== 'undefined') {
-    document.addEventListener('click', onDocClick)
-  }
-})
-
-onUnmounted(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('click', onDocClick)
-  }
-})
 </script>
 
 <template>
@@ -99,8 +78,8 @@ onUnmounted(() => {
         <span class="text-xs sm:text-sm font-medium text-ink-muted">{{ statusLabel }}</span>
       </div>
 
-      <!-- Right: End Call Pill & More (...) Button -->
-      <div class="flex items-center space-x-2 relative">
+      <!-- Right: End Call Pill (End in-call, Exit to Welcome when idle/error) -->
+      <div class="flex items-center space-x-2">
         <button
           id="hangUpBtn"
           type="button"
@@ -122,49 +101,6 @@ onUnmounted(() => {
           </svg>
           <span>{{ canHangUp ? 'End' : 'Exit' }}</span>
         </button>
-
-        <!-- More (...) button with popup menu -->
-        <div class="relative">
-          <button
-            id="topNavMenuBtn"
-            type="button"
-            class="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-border/80 bg-white/60 hover:bg-white text-ink/70 flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
-            aria-label="More options"
-            title="More options"
-            @click="showMenu = !showMenu"
-          >
-            <svg
-              class="w-5 h-5"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <circle cx="5" cy="12" r="2" />
-              <circle cx="12" cy="12" r="2" />
-              <circle cx="19" cy="12" r="2" />
-            </svg>
-          </button>
-
-          <!-- Dropdown menu -->
-          <div
-            v-if="showMenu"
-            id="topNavMenuDropdown"
-            class="absolute right-0 top-12 z-50 w-48 bg-white border border-border rounded-2xl shadow-xl py-1.5 overflow-hidden"
-          >
-            <button
-              class="w-full text-left px-4 py-2.5 text-xs sm:text-sm text-ink hover:bg-slate-50 flex items-center gap-2 cursor-pointer transition"
-              @click="showMenu = false; emit('toggle-settings')"
-            >
-              <span>Settings</span>
-            </button>
-            <button
-              id="menuResetBtn"
-              class="w-full text-left px-4 py-2.5 text-xs sm:text-sm text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer transition border-t border-border/50"
-              @click="showMenu = false; emit('request-reset')"
-            >
-              <span>Exit to Welcome</span>
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   </header>
