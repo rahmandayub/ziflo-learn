@@ -14,148 +14,50 @@ const targetLanguage = defineModel<string>('targetLanguage', { default: 'English
 const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 
 const emit = defineEmits<{
-  (e: 'start'): void
+  (e: 'start', topic?: string): void
   (e: 'toggle-settings'): void
 }>()
 
-const avatarInitial = computed(() => (props.persona || 'Kai').charAt(0).toUpperCase())
-
-const LANGUAGES = [
-  'English',
-  'Japanese',
-  'Spanish',
-  'French',
-  'German',
-  'Mandarin Chinese',
+const starters = [
+  { label: 'Order coffee', emoji: '☕', highlight: false },
+  { label: 'Job interview', emoji: '💼', highlight: false },
+  { label: 'Weekend story', emoji: '🌴', highlight: false },
+  { label: 'Light debate', emoji: '💡', highlight: false },
+  { label: 'Travel plans', emoji: '✈️', highlight: false },
+  { label: 'Surprise me', emoji: '🎲', highlight: true },
 ] as const
 
-const LEVELS = [
-  { value: 'Beginner', label: 'Beginner (A1 - A2)' },
-  { value: 'Intermediate', label: 'Intermediate (B1 - B2)' },
-  { value: 'Advanced', label: 'Advanced (C1 - C2)' },
-] as const
+const onSelectTopic = (topic: string) => {
+  emit('start', topic)
+}
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 max-w-lg mx-auto select-none">
-    <!-- Centered Brand Identity -->
-    <div class="flex items-center space-x-2.5 mb-5">
-      <svg class="w-8 h-8 rounded-xl shadow-xs shrink-0" viewBox="0 0 36 36" fill="none">
-        <rect width="36" height="36" rx="8" fill="#0284c7" />
-        <path
-          d="M10 12L26 12L12 24L26 24"
-          stroke="white"
-          stroke-width="3.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+  <div class="min-h-full flex-1 flex flex-col justify-between w-full select-none px-6 py-6 sm:px-10 sm:py-8">
+    <!-- Top Navigation Row: Ziflo Brand Logo & Settings Gear -->
+    <header class="w-full flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <img
+          src="/ziflo-mark.svg"
+          alt="Ziflo mark"
+          class="w-8 h-8 sm:w-9 sm:h-9 object-contain"
         />
-        <circle cx="24" cy="18" r="3" fill="#38bdf8" />
-      </svg>
-      <span class="text-2xl font-extrabold tracking-tight text-slate-900">Ziflo</span>
-    </div>
-
-    <!-- Ambient Persona Pill -->
-    <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-white/80 border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-700 mb-5">
-      <span class="w-5 h-5 rounded-lg bg-slate-900 text-white font-bold text-[10px] flex items-center justify-center shadow-xs">
-        {{ avatarInitial }}
-      </span>
-      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-      <span>AI Voice Partner · {{ persona }}</span>
-    </div>
-
-    <!-- Title & Context -->
-    <h1 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-2.5">
-      Practice with {{ persona }}
-    </h1>
-    <p class="text-sm sm:text-base text-slate-500 font-normal max-w-sm mb-7 leading-relaxed">
-      Real-time AI voice partner for conversational fluency
-    </p>
-
-    <!-- Interactive Selectors for Target Language & Level -->
-    <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 mb-8">
-      <!-- Language Selector Capsule -->
-      <div class="relative inline-flex items-center">
-        <select
-          id="welcomeLanguageSelect"
-          v-model="targetLanguage"
-          class="appearance-none bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-medium py-2 pl-3.5 pr-8 rounded-full shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-          title="Select Target Language"
-        >
-          <option v-for="lang in LANGUAGES" :key="lang" :value="lang">
-            {{ lang }}
-          </option>
-        </select>
-        <svg
-          class="w-3.5 h-3.5 text-slate-400 absolute right-3 pointer-events-none"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
+        <span class="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">Ziflo</span>
       </div>
 
-      <!-- Level Selector Capsule -->
-      <div class="relative inline-flex items-center">
-        <select
-          id="welcomeLevelSelect"
-          v-model="userLevel"
-          class="appearance-none bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 text-slate-800 text-xs sm:text-sm font-medium py-2 pl-3.5 pr-8 rounded-full shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-          title="Select Proficiency Level"
-        >
-          <option v-for="lvl in LEVELS" :key="lvl.value" :value="lvl.value">
-            {{ lvl.label }}
-          </option>
-        </select>
-        <svg
-          class="w-3.5 h-3.5 text-slate-400 absolute right-3 pointer-events-none"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </div>
-    </div>
-
-    <!-- Action Row: Start Button + Settings Icon -->
-    <div class="flex items-center space-x-3">
-      <!-- Start Call Button -->
-      <button
-        id="startSessionBtn"
-        type="button"
-        class="px-8 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-sm sm:text-base flex items-center space-x-2.5 shadow-lg shadow-emerald-900/20 transition-all cursor-pointer"
-        @click="emit('start')"
-      >
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-          <line x1="12" x2="12" y1="19" y2="22"></line>
-        </svg>
-        <span>Start Conversation</span>
-      </button>
-
-      <!-- Welcome Settings Trigger -->
       <button
         id="welcomeSettingsBtn"
         type="button"
-        class="p-3.5 rounded-2xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200/90 shadow-xs transition cursor-pointer"
-        aria-label="Session Settings"
-        title="Session Settings"
+        class="w-10 h-10 rounded-full border border-border/80 bg-white/60 hover:bg-white text-ink/75 hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
+        aria-label="Settings"
+        title="Settings"
         @click="emit('toggle-settings')"
       >
         <svg
-          class="w-5 h-5"
+          class="w-5 h-5 stroke-[1.75]"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
         >
@@ -165,6 +67,115 @@ const LEVELS = [
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
       </button>
-    </div>
+    </header>
+
+    <!-- Center Hero Section -->
+    <main class="w-full max-w-3xl mx-auto flex flex-col items-center justify-center text-center my-auto py-4">
+      <!-- Radiating Concentric Rings & Kai Hero Avatar -->
+      <div class="relative flex items-center justify-center mb-6">
+        <!-- Outer Concentric Ring -->
+        <div class="w-64 h-64 sm:w-72 sm:h-72 rounded-full border border-coral/15 flex items-center justify-center absolute pointer-events-none">
+          <!-- Subtle decorative radial aura -->
+          <div class="w-full h-full rounded-full bg-radial from-coral/[0.08] via-coral/[0.03] to-transparent"></div>
+        </div>
+
+        <!-- Inner Concentric Ring -->
+        <div class="w-52 h-52 sm:w-60 sm:h-60 rounded-full border border-coral/20 flex items-center justify-center absolute pointer-events-none"></div>
+
+        <!-- Upper-Right Cheerful Accent Marks (\\\ in coral) -->
+        <div class="absolute -top-1 -right-2 sm:-top-2 sm:right-2 flex space-x-1 pointer-events-none select-none">
+          <span class="w-1.5 h-4 sm:h-5 bg-coral/80 rounded-full rotate-[28deg]"></span>
+          <span class="w-1.5 h-4 sm:h-5 bg-coral/80 rounded-full rotate-[28deg] translate-y-1"></span>
+          <span class="w-1.5 h-4 sm:h-5 bg-coral/80 rounded-full rotate-[28deg] translate-y-2"></span>
+        </div>
+
+        <!-- Kai Avatar Hero Button -->
+        <button
+          type="button"
+          class="relative z-10 w-40 h-40 sm:w-48 sm:h-48 rounded-full overflow-hidden transition transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer focus:outline-none focus:ring-4 focus:ring-coral/25"
+          aria-label="Start talking with Kai"
+          @click="emit('start')"
+        >
+          <img
+            src="/kai-avatar.png"
+            alt="Kai Avatar"
+            class="w-full h-full object-cover select-none pointer-events-none"
+          />
+        </button>
+
+        <!-- Overlaid "Tap Kai to start" Pill -->
+        <div class="absolute -bottom-3.5 z-20">
+          <button
+            id="startSessionBtn"
+            type="button"
+            class="inline-flex items-center space-x-2 px-4 py-1.5 rounded-full bg-white hover:bg-slate-50 text-ink text-xs sm:text-sm font-semibold border border-border shadow-xs transition transform hover:scale-105 active:scale-95 cursor-pointer"
+            @click="emit('start')"
+          >
+            <!-- Coral mic icon -->
+            <svg
+              class="w-4 h-4 text-coral shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
+            <span>Tap Kai to start</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Headline in Editorial Serif Typography -->
+      <h1 class="font-display text-4xl sm:text-5xl md:text-[54px] font-bold text-ink tracking-tight leading-[1.08] mt-6 mb-8">
+        Hey, I'm {{ persona }}.
+        <span class="block font-bold">What do you want to talk about?</span>
+      </h1>
+
+      <!-- 6 Conversation Starter Chips (3 columns x 2 rows on desktop) -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 w-full max-w-2xl px-2 mb-8">
+        <button
+          v-for="starter in starters"
+          :key="starter.label"
+          type="button"
+          class="flex items-center justify-center space-x-2 py-3 px-5 rounded-full text-sm sm:text-base transition transform active:scale-95 cursor-pointer shadow-2xs border"
+          :class="starter.highlight
+            ? 'bg-yellow hover:bg-[#fde073] border-[#fcd958] text-ink font-semibold'
+            : 'bg-white hover:bg-slate-50 border-border text-ink font-medium'"
+          @click="onSelectTopic(starter.label)"
+        >
+          <span class="text-base sm:text-lg select-none">{{ starter.emoji }}</span>
+          <span>{{ starter.label }}</span>
+        </button>
+      </div>
+
+      <!-- Current Practice Language and Level Row -->
+      <button
+        id="languageLevelBtn"
+        type="button"
+        class="inline-flex items-center space-x-1.5 text-ink-muted hover:text-ink text-xs sm:text-sm font-medium transition cursor-pointer py-1 px-3 rounded-full hover:bg-black/5"
+        @click="emit('toggle-settings')"
+      >
+        <svg
+          class="w-3.5 h-3.5 stroke-[2]"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+          <path d="m15 5 4 4"></path>
+        </svg>
+        <span>{{ targetLanguage }} · {{ userLevel }}</span>
+      </button>
+    </main>
+
+    <!-- Empty footer for visual balance -->
+    <footer class="h-4 pointer-events-none"></footer>
   </div>
 </template>
