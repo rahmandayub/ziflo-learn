@@ -7,6 +7,7 @@ test('WelcomeView matches reference design specifications', () => {
 
   // Check exact copy
   assert.match(content, /Tap Kai to start/, 'Must have "Tap Kai to start" pill')
+  assert.match(content, /whitespace-nowrap[\s\S]*Tap Kai to start/, '"Tap Kai to start" must have whitespace-nowrap to prevent line wrapping')
   assert.match(content, /Hey, I'm (Kai|\{\{\s*persona)/, 'Must have "Hey, I\'m Kai." headline')
   assert.match(content, /What do you want to talk about\?/, 'Must have "What do you want to talk about?" subtitle')
 

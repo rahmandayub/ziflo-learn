@@ -104,11 +104,11 @@ const onSelectTopic = (topic: string) => {
         </button>
 
         <!-- Overlaid "Tap Kai to start" Pill -->
-        <div class="absolute -bottom-3 z-20">
+        <div class="absolute -bottom-3 z-20 whitespace-nowrap">
           <button
             id="startSessionBtn"
             type="button"
-            class="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-slate-50 text-ink text-xs sm:text-[13px] font-semibold border border-border shadow-2xs transition transform hover:scale-105 active:scale-95 cursor-pointer"
+            class="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-slate-50 text-ink text-xs sm:text-[13px] font-semibold border border-border shadow-2xs transition transform hover:scale-105 active:scale-95 cursor-pointer whitespace-nowrap select-none"
             @click="emit('start')"
           >
             <!-- Coral mic icon -->
@@ -125,7 +125,7 @@ const onSelectTopic = (topic: string) => {
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
               <line x1="12" x2="12" y1="19" y2="22"></line>
             </svg>
-            <span>Tap Kai to start</span>
+            <span class="whitespace-nowrap inline-block">Tap Kai to start</span>
           </button>
         </div>
       </div>

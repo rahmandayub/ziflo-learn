@@ -90,3 +90,4 @@ test('WelcomeView starter chips use responsive grid for small screens', () => {
     'WelcomeView starters must use grid-cols-2 sm:grid-cols-3'
   )
 })
+
