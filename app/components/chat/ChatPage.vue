@@ -122,7 +122,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 </script>
 
 <template>
-  <main class="w-full max-w-4xl mx-auto flex-1 flex flex-col overflow-hidden px-4 pt-3 pb-0">
+  <main
+    class="w-full flex-1 flex flex-col overflow-hidden"
+    :class="isInitialWelcome ? 'h-full' : 'max-w-5xl mx-auto px-4 pt-2 pb-0'"
+  >
     <!-- Initial Welcome State: zero chat UI until user starts -->
     <WelcomeView
       v-if="isInitialWelcome"

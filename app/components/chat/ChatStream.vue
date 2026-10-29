@@ -62,22 +62,22 @@ onMounted(() => {
     <div
       id="chatStream"
       ref="scrollEl"
-      class="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-6 sm:space-y-8 w-full max-w-[860px] mx-auto chat-scroll-mask"
+      class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 sm:space-y-5 w-full max-w-[860px] mx-auto chat-scroll-mask"
       @scroll="onScroll"
     >
       <!-- Connecting / loading skeleton while the first Kai bubble streams in -->
-      <div v-if="messages.length === 0" class="flex items-start space-x-4" aria-label="Connecting">
+      <div v-if="messages.length === 0" class="flex items-start space-x-3.5" aria-label="Connecting">
         <img
           src="/kai-avatar.png"
           alt="Kai"
-          class="w-12 h-12 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 select-none shadow-2xs mt-1 border border-border/80"
+          class="w-11 h-11 sm:w-13 sm:h-13 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
         />
         <div
-          class="bg-surface-soft px-6 py-5 rounded-[28px] max-w-[85%] sm:max-w-[75%] shadow-2xs border border-border/40 flex items-center space-x-2"
+          class="bg-surface-soft px-5 py-4 rounded-[26px] max-w-[85%] sm:max-w-[75%] shadow-2xs border border-border/40 flex items-center space-x-2"
           aria-label="Connecting"
         >
-          <span class="w-12 h-3 rounded-full bg-border animate-pulse"></span>
-          <span class="w-6 h-3 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
+          <span class="w-12 h-2.5 rounded-full bg-border animate-pulse"></span>
+          <span class="w-6 h-2.5 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
           <span class="sr-only">Connecting…</span>
         </div>
       </div>
@@ -85,14 +85,14 @@ onMounted(() => {
       <template v-else>
         <div v-for="(msg, index) in messages" :key="msg.id">
           <!-- Kai message bubble -->
-          <div v-if="msg.role !== 'user'" class="flex items-start space-x-3.5 sm:space-x-4">
+          <div v-if="msg.role !== 'user'" class="flex items-start space-x-3 sm:space-x-3.5">
             <img
               src="/kai-avatar.png"
               alt="Kai"
-              class="w-12 h-12 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
+              class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
             />
             <div
-              class="bg-surface-soft text-ink px-6 py-5 sm:px-8 sm:py-6 rounded-[28px] sm:rounded-[36px] max-w-[85%] sm:max-w-[78%] font-display text-xl sm:text-2xl md:text-[27px] leading-[1.38] font-normal shadow-2xs border border-border/40 transition-all duration-300 break-words relative"
+              class="bg-surface-soft text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[85%] sm:max-w-[78%] font-display text-lg sm:text-xl md:text-[22px] leading-[1.35] font-normal shadow-2xs border border-border/40 transition-all duration-300 break-words relative"
               :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
             >
               <span>{{ msg.text }}</span>
@@ -106,7 +106,7 @@ onMounted(() => {
                 aria-label="Replay audio"
               >
                 <svg
-                  class="w-5 h-5 sm:w-6 sm:h-6 inline stroke-[2]"
+                  class="w-4 h-4 sm:w-5 sm:h-5 inline stroke-[2]"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -122,9 +122,9 @@ onMounted(() => {
           </div>
 
           <!-- User message bubble -->
-          <div v-else class="flex flex-col items-end space-y-2.5">
+          <div v-else class="flex flex-col items-end space-y-2">
             <div
-              class="bg-surface text-ink border border-border px-6 py-5 sm:px-8 sm:py-6 rounded-[28px] sm:rounded-[36px] max-w-[88%] sm:max-w-[80%] font-display text-xl sm:text-2xl md:text-[27px] leading-[1.4] font-normal shadow-2xs transition-all duration-300 break-words"
+              class="bg-surface text-ink border border-border px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[88%] sm:max-w-[80%] font-display text-lg sm:text-xl md:text-[22px] leading-[1.38] font-normal shadow-2xs transition-all duration-300 break-words"
               :class="msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : ''"
             >
               <!-- Voice message without text transcription -->
@@ -156,13 +156,13 @@ onMounted(() => {
                   >
                     <!-- Floating coral annotated correction with downward arrow -->
                     <span
-                      class="absolute -top-7 sm:-top-8 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none"
+                      class="absolute -top-6 sm:-top-7 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none"
                     >
-                      <span class="text-coral text-xs sm:text-sm font-sans font-medium tracking-tight whitespace-nowrap rotate-[-3deg]">
+                      <span class="text-coral text-xs sm:text-[13px] font-sans font-medium tracking-tight whitespace-nowrap rotate-[-3deg]">
                         {{ msg.correction.replacement }}
                       </span>
                       <svg
-                        class="w-3 h-3 text-coral -mt-0.5"
+                        class="w-2.5 h-2.5 text-coral -mt-0.5"
                         viewBox="0 0 12 12"
                         fill="none"
                         stroke="currentColor"
@@ -192,9 +192,9 @@ onMounted(() => {
             <!-- Supportive Yellow Learning Feedback Chip -->
             <div
               v-if="msg.feedback"
-              class="bg-yellow text-ink px-4 py-2 sm:px-5 sm:py-2.5 rounded-full inline-flex items-center space-x-2 text-xs sm:text-sm font-ui font-medium shadow-2xs self-end border border-[#f5dc82]"
+              class="bg-yellow text-ink px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full inline-flex items-center space-x-1.5 text-xs sm:text-[13px] font-ui font-medium shadow-2xs self-end border border-[#f5dc82]"
             >
-              <span class="text-base select-none">💡</span>
+              <span class="text-sm select-none">💡</span>
               <span>{{ msg.feedback }}</span>
               <span class="text-ink font-bold ml-1">✓</span>
             </div>
@@ -204,17 +204,17 @@ onMounted(() => {
         <!-- Skeleton while Kai is speaking before transcript arrives -->
         <div
           v-if="status === 'speaking' && messages[messages.length - 1]?.role === 'user'"
-          class="flex items-start space-x-4"
+          class="flex items-start space-x-3.5"
           aria-label="Kai is speaking"
         >
           <img
             src="/kai-avatar.png"
             alt="Kai"
-            class="w-12 h-12 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 select-none shadow-2xs mt-1 border border-border/80"
+            class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
           />
-          <div class="bg-surface-soft px-6 py-5 rounded-[28px] max-w-[85%] sm:max-w-[75%] shadow-2xs border border-border/40 flex items-center space-x-2">
-            <span class="w-12 h-3 rounded-full bg-border animate-pulse"></span>
-            <span class="w-6 h-3 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
+          <div class="bg-surface-soft px-5 py-4 rounded-[26px] max-w-[85%] sm:max-w-[75%] shadow-2xs border border-border/40 flex items-center space-x-2">
+            <span class="w-12 h-2.5 rounded-full bg-border animate-pulse"></span>
+            <span class="w-6 h-2.5 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
             <span class="sr-only">Kai is speaking…</span>
           </div>
         </div>

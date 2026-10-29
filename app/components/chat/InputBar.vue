@@ -58,9 +58,9 @@ const barScale = (base: number) => {
 </script>
 
 <template>
-  <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-6">
+  <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-5">
     <!-- Voice-First Mode (Default) -->
-    <div v-if="!isKeyboardMode" class="w-full max-w-xl mx-auto flex items-center justify-between px-6 sm:px-8">
+    <div v-if="!isKeyboardMode" class="w-full max-w-[860px] mx-auto flex items-center justify-between px-6 sm:px-8">
       <!-- Left: Keyboard Button (Switch to text mode) -->
       <button
         id="switchKeyboardBtn"

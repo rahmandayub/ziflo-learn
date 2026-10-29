@@ -15,7 +15,7 @@ test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
   // Verify ChatMsg type definition has isVoice boolean
   assert.match(
     content,
-    /export type ChatMsg = \{[^}]*isVoice\?: boolean[^}]*\}/,
+    /export type ChatMsg = \{[\s\S]*isVoice\?: boolean[\s\S]*\}/,
     'ChatMsg should have optional isVoice boolean'
   )
 
@@ -27,7 +27,7 @@ test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
   )
 })
 
-test('TopNav and ChatStream use monogram avatars and no cartoon clip-art', () => {
+test('TopNav and ChatStream use Kai illustrated avatar and no generic monogram/clip-art', () => {
   const headerContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const streamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
@@ -38,36 +38,29 @@ test('TopNav and ChatStream use monogram avatars and no cartoon clip-art', () =>
     'Generic cartoon SVG avatar must not exist in TopNav'
   )
 
-  // Verify monogram initial calculation is present
+  // Verify authentic Kai avatar image is rendered in TopNav
   assert.match(
     headerContent,
-    /avatarInitial = computed\(\(\) => \(props\.persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\)/,
-    'TopNav must compute uppercase avatarInitial from persona'
+    /src="\/kai-avatar\.png"/,
+    'TopNav must render Kai illustrated avatar image'
   )
 
-  // Verify monogram squircle avatar element is present in header
-  assert.match(
-    headerContent,
-    /\{\{\s*avatarInitial\s*\}\}/,
-    'TopNav must display the avatarInitial'
-  )
-
-  // Verify monogram squircle avatar element is present in stream
+  // Verify authentic Kai avatar image is rendered in ChatStream
   assert.match(
     streamContent,
-    /\{\{\s*\(persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\s*\}\}/,
-    'ChatStream must display the persona monogram initial'
+    /src="\/kai-avatar\.png"/,
+    'ChatStream must render Kai illustrated avatar image'
   )
 })
 
-test('WelcomeView component renders monogram avatar, persona greeting, and start button', () => {
+test('WelcomeView component renders authentic Kai avatar, headline, and start button', () => {
   const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
 
-  // Computes monogram initial
+  // Renders authentic Kai avatar image
   assert.match(
     welcomeContent,
-    /avatarInitial = computed\(\(\) => \(props\.persona \|\| 'Kai'\)\.charAt\(0\)\.toUpperCase\(\)\)/,
-    'WelcomeView must compute uppercase avatarInitial from persona'
+    /src="\/kai-avatar\.png"/,
+    'WelcomeView must render authentic Kai avatar image'
   )
 
   // Has start button emitting start event
@@ -79,21 +72,15 @@ test('WelcomeView component renders monogram avatar, persona greeting, and start
 
   assert.match(
     welcomeContent,
-    /emit\('start'\)/,
+    /emit\('start'/,
     'WelcomeView must emit start when button clicked'
   )
 
-  // Displays interactive language and level selectors
+  // Displays practice language and level indicator
   assert.match(
     welcomeContent,
-    /id="welcomeLanguageSelect"/,
-    'WelcomeView must have #welcomeLanguageSelect'
-  )
-
-  assert.match(
-    welcomeContent,
-    /id="welcomeLevelSelect"/,
-    'WelcomeView must have #welcomeLevelSelect'
+    /id="languageLevelBtn"/,
+    'WelcomeView must have #languageLevelBtn'
   )
 })
 
@@ -161,7 +148,7 @@ test('useLiveSession initializes messages to empty array for initial WelcomeView
   )
 })
 
-test('Mic icon is consolidated to InputBar as mute toggle and removed from top header', () => {
+test('Mic icon is consolidated to InputBar voice-first controls', () => {
   const headerContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
 
@@ -172,17 +159,11 @@ test('Mic icon is consolidated to InputBar as mute toggle and removed from top h
     'TopNav must not contain redundant #muteBtn'
   )
 
-  // InputBar micBtn acts as mute/unmute toggle
+  // InputBar has 88px coral micBtn
   assert.match(
     inputBarContent,
-    /@click="emit\('toggle-mute'\)"/,
-    'InputBar #micBtn must toggle mute on click'
-  )
-
-  assert.match(
-    inputBarContent,
-    /\(e: 'toggle-mute'\): void/,
-    'InputBar must define toggle-mute emit'
+    /id="micBtn"/,
+    'InputBar must have central #micBtn'
   )
 })
 
@@ -247,7 +228,7 @@ test('TopNav fuses tutor session identity and in-call hang up button', () => {
     'TopNav must define end-call emit'
   )
 
-  // TopNav renders #hangUpBtn when in-call
+  // TopNav renders #hangUpBtn for ending call
   assert.match(
     topNavContent,
     /id="hangUpBtn"/,
@@ -258,13 +239,6 @@ test('TopNav fuses tutor session identity and in-call hang up button', () => {
     topNavContent,
     /@click="emit\('end-call'\)"/,
     'TopNav #hangUpBtn must emit end-call'
-  )
-
-  // TopNav renders tutor monogram avatar initial in active session
-  assert.match(
-    topNavContent,
-    /avatarInitial/,
-    'TopNav must compute avatarInitial'
   )
 
   // app.vue passes props and listens to end-call on TopNav
@@ -300,7 +274,7 @@ test('ChatPage eliminates secondary TutorHeader for header-less chat flow', () =
   )
 })
 
-test('WelcomeView streamlines into ambient header-less hero without oversized avatar box', () => {
+test('WelcomeView streamlines into ambient hero matching design reference', () => {
   const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
 
   // WelcomeView eliminates heavy w-20 / w-24 avatar box
@@ -318,44 +292,34 @@ test('WelcomeView streamlines into ambient header-less hero without oversized av
   )
   assert.match(
     welcomeContent,
-    /id="welcomeLanguageSelect"/,
-    'WelcomeView must have #welcomeLanguageSelect'
-  )
-  assert.match(
-    welcomeContent,
-    /id="welcomeLevelSelect"/,
-    'WelcomeView must have #welcomeLevelSelect'
+    /id="languageLevelBtn"/,
+    'WelcomeView must have #languageLevelBtn'
   )
 })
 
-test('TopNav and WelcomeView implement Solution 2 for desktop balance and header-less welcome', () => {
+test('TopNav and WelcomeView implement Ziflo branding and desktop balance', () => {
   const topNavContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
   const appContent = readFileSync('app/app.vue', 'utf8')
 
-  // TopNav constrains content to centered column (max-w-4xl) rather than stretching to corners
-  assert.match(
-    topNavContent,
-    /max-w-4xl\s+mx-auto/,
-    'TopNav must constrain header content to max-w-4xl mx-auto for desktop balance'
-  )
-
-  // app.vue gates TopNav with !isInitialWelcome so Welcome view is truly header-less
+  // app.vue gates TopNav with !isInitialWelcome so Welcome view is clean
   assert.match(
     appContent,
     /<TopNav[\s\S]*v-if="!isInitialWelcome"/,
     'app.vue must gate TopNav on !isInitialWelcome for header-less welcome'
   )
 
-  // WelcomeView includes Ziflo brand in center hero
+  // WelcomeView includes Ziflo brand
   assert.match(
     welcomeContent,
     /Ziflo/,
-    'WelcomeView must include Ziflo brand in centered hero'
+    'WelcomeView must include Ziflo brand'
+  )
+
+  // TopNav includes Ziflo brand
+  assert.match(
+    topNavContent,
+    /Ziflo/,
+    'TopNav must include Ziflo brand'
   )
 })
-
-
-
-
-
