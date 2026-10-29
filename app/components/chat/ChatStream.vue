@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
-import { greetingFor } from '~/composables/useLiveSession'
 
 const props = withDefaults(
   defineProps<{ messages: ChatMsg[]; persona?: string; status?: string }>(),
@@ -69,8 +68,8 @@ onMounted(() => {
       class="flex-1 overflow-y-auto py-4 space-y-4 pr-1 chat-scroll-mask"
       @scroll="onScroll"
     >
-      <!-- Connecting / reconnecting skeleton while the first Kai bubble streams in -->
-      <div v-if="(status === 'connecting' || status === 'reconnecting') && messages.length === 0" class="flex items-start space-x-3" aria-label="Connecting">
+      <!-- Connecting / loading skeleton while the first Kai bubble streams in -->
+      <div v-if="messages.length === 0" class="flex items-start space-x-3" aria-label="Connecting">
         <div class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1">
           {{ (persona || 'Kai').charAt(0).toUpperCase() }}
         </div>
@@ -78,19 +77,6 @@ onMounted(() => {
           <span class="w-12 h-2.5 rounded-full bg-slate-200 animate-pulse"></span>
           <span class="w-6 h-2.5 rounded-full bg-slate-200 animate-pulse [animation-delay:150ms]"></span>
           <span class="sr-only">Connecting…</span>
-        </div>
-      </div>
-      <!-- Empty state: static system greeting (idle / cleared list) -->
-      <div v-else-if="messages.length === 0" class="flex items-start space-x-3">
-        <div
-          class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1"
-        >
-          {{ (persona || 'Kai').charAt(0).toUpperCase() }}
-        </div>
-        <div
-          class="bg-white text-slate-800 px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] text-sm leading-relaxed shadow-sm border border-slate-200/60 break-words"
-        >
-          {{ greetingFor(persona) }}
         </div>
       </div>
 
@@ -128,12 +114,33 @@ onMounted(() => {
                   <line x1="12" x2="12" y1="19" y2="22"></line>
                 </svg>
                 <span>Voice note</span>
+                <span v-if="msg.streaming" class="flex space-x-1 items-center ml-1">
+                  <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse [animation-delay:150ms]"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse [animation-delay:300ms]"></span>
+                </span>
               </div>
               <!-- Text content (typed or transcribed) -->
               <template v-else>
                 {{ msg.text }}
               </template>
             </div>
+          </div>
+        </div>
+
+        <!-- Skeleton while Kai is speaking before transcript arrives -->
+        <div
+          v-if="status === 'speaking' && messages[messages.length - 1]?.role === 'user'"
+          class="flex items-start space-x-3"
+          aria-label="Kai is speaking"
+        >
+          <div class="w-8 h-8 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs border border-slate-700/40 select-none mt-1">
+            {{ (persona || 'Kai').charAt(0).toUpperCase() }}
+          </div>
+          <div class="bg-white px-4 py-3 rounded-2xl rounded-tl-sm max-w-[85%] sm:max-w-[70%] shadow-sm border border-slate-200/60 flex items-center space-x-1.5">
+            <span class="w-12 h-2.5 rounded-full bg-slate-200 animate-pulse"></span>
+            <span class="w-6 h-2.5 rounded-full bg-slate-200 animate-pulse [animation-delay:150ms]"></span>
+            <span class="sr-only">Kai is speaking…</span>
           </div>
         </div>
       </template>

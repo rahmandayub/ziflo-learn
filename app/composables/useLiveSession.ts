@@ -84,9 +84,13 @@ function createLiveSession() {
   }
 
   const ensureUserPlaceholder = () => {
-    // Approach B: Deferred user bubble.
-    // We do not inject premature empty bubbles into the chat feed while speaking.
-    // User voice bubbles are committed once the speech turn completes or transcription arrives.
+    const last = messages.value[messages.value.length - 1]
+    if (last && last.role === 'user' && last.isVoice && !last.text) {
+      last.streaming = true
+      return
+    }
+    pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true })
+    syncTranscript()
   }
 
   const finalizeUserVoiceTurn = () => {
@@ -105,6 +109,19 @@ function createLiveSession() {
   const appendChatMessage = (speaker: string, text: string) => {
     if (!text) return
     const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
+
+    // When Kai responds, remove any untranscribed user voice note bubble
+    if (role === 'kai') {
+      while (messages.value.length > 0) {
+        const lastMsg = messages.value[messages.value.length - 1]
+        if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
+          messages.value.pop()
+        } else {
+          break
+        }
+      }
+    }
+
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === role && last.streaming) {
       if (last.text === '') {
@@ -220,6 +237,7 @@ function createLiveSession() {
       console.log('[LIVE] PTT pressed. Sending turn_start...')
       pttChunkCount = 0
       droppedChunkCount = 0
+      ensureUserPlaceholder()
       ws.send(JSON.stringify({ type: 'turn_start' }))
     }
     if (oldVal && !newVal) {
@@ -228,6 +246,11 @@ function createLiveSession() {
       if (micMode.value !== 'push_to_talk') return
       if (pttChunkCount === 0) {
         console.log('[LIVE] PTT released with 0 voice chunks (blocked/empty tap) — skipping turn end')
+        const last = messages.value[messages.value.length - 1]
+        if (last && last.role === 'user' && last.isVoice && !last.text) {
+          messages.value.pop()
+          syncTranscript()
+        }
         resetInterruptState()
         return
       }
@@ -551,6 +574,14 @@ function createLiveSession() {
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
               aiTurnActive = false
+              while (messages.value.length > 0) {
+                const lastMsg = messages.value[messages.value.length - 1]
+                if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
+                  messages.value.pop()
+                } else {
+                  break
+                }
+              }
               finalizeAllStreaming()
               resetInterruptState()
               break
@@ -663,6 +694,14 @@ function createLiveSession() {
     // the next Kai chunk opens exactly one streaming bubble — no dual
     // Kai-streaming. No `…` here: text is an interjection, audio continues.
     finalizeAllStreaming()
+    while (messages.value.length > 0) {
+      const lastMsg = messages.value[messages.value.length - 1]
+      if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
+        messages.value.pop()
+      } else {
+        break
+      }
+    }
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
     pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false })
     syncTranscript()
