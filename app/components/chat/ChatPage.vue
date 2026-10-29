@@ -113,6 +113,10 @@ onUnmounted(() => {
   window.removeEventListener('blur', onGlobalRelease)
 })
 
+const emit = defineEmits<{
+  (e: 'toggle-settings'): void
+}>()
+
 // Reused by the later Focus task via props/emits.
 defineExpose({ displayedVolume, pressTalk, releaseTalk })
 </script>
@@ -126,6 +130,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
       v-model:user-level="userLevel"
       :persona="props.persona"
       @start="startCall"
+      @toggle-settings="emit('toggle-settings')"
     />
 
     <!-- Active Chat Interface -->

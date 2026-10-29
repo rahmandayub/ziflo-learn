@@ -23,7 +23,10 @@ const {
   userVolume,
   aiVolume,
   isTalking,
+  messages,
 } = useLiveSession()
+
+const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 
 const showSettings = ref(false)
 const showReset = ref(false)
@@ -121,7 +124,9 @@ onUnmounted(() => {
   <div
     class="bg-[#f0f4f9] text-slate-800 h-screen h-[100dvh] flex flex-col justify-between selection:bg-blue-100 overflow-hidden"
   >
+    <!-- Top Nav: Rendered only during active sessions (constrained to max-w-4xl column) -->
     <TopNav
+      v-if="!isInitialWelcome"
       :status="status"
       :persona="persona"
       :target-language="targetLanguage"
@@ -146,7 +151,32 @@ onUnmounted(() => {
       </template>
     </TopNav>
 
-    <ChatPage ref="chatPageRef" :persona="persona" />
+    <ChatPage
+      ref="chatPageRef"
+      :persona="persona"
+      @toggle-settings="showSettings = !showSettings"
+    />
+
+    <!-- Settings Dialog for Welcome View (Centered modal overlay) -->
+    <div
+      v-if="isInitialWelcome && showSettings"
+      class="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4"
+      @click.self="showSettings = false"
+    >
+      <div class="relative w-80 sm:w-96">
+        <SettingsPopover
+          class="!static !w-full !max-h-[85vh] shadow-2xl"
+          :disabled="settingsDisabled"
+          :mic-mode="micMode"
+          v-model:targetLanguage="targetLanguage"
+          v-model:userLevel="userLevel"
+          v-model:noiseThreshold="noiseThreshold"
+          v-model:persona="persona"
+          v-model:voice="voice"
+          @close="showSettings = false"
+        />
+      </div>
+    </div>
 
     <ResetModal v-if="showReset" @cancel="showReset = false" @confirm="confirmReset" />
 

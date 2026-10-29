@@ -328,6 +328,34 @@ test('WelcomeView streamlines into ambient header-less hero without oversized av
   )
 })
 
+test('TopNav and WelcomeView implement Solution 2 for desktop balance and header-less welcome', () => {
+  const topNavContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+  const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
+  const appContent = readFileSync('app/app.vue', 'utf8')
+
+  // TopNav constrains content to centered column (max-w-4xl) rather than stretching to corners
+  assert.match(
+    topNavContent,
+    /max-w-4xl\s+mx-auto/,
+    'TopNav must constrain header content to max-w-4xl mx-auto for desktop balance'
+  )
+
+  // app.vue gates TopNav with !isInitialWelcome so Welcome view is truly header-less
+  assert.match(
+    appContent,
+    /<TopNav[\s\S]*v-if="!isInitialWelcome"/,
+    'app.vue must gate TopNav on !isInitialWelcome for header-less welcome'
+  )
+
+  // WelcomeView includes Ziflo brand in center hero
+  assert.match(
+    welcomeContent,
+    /Ziflo/,
+    'WelcomeView must include Ziflo brand in centered hero'
+  )
+})
+
+
 
 
 
