@@ -36,25 +36,21 @@ const LEVELS = [
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-12 max-w-lg mx-auto">
-    <!-- Monogram Avatar Tile -->
-    <div class="mb-6 relative">
-      <div
-        class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-gradient-to-br from-slate-900 to-slate-800 text-white font-bold text-3xl sm:text-4xl flex items-center justify-center shadow-md border border-slate-700/40 select-none tracking-tight"
-      >
+  <div class="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 max-w-lg mx-auto select-none">
+    <!-- Ambient Badge with Compact Initial -->
+    <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-full bg-white/80 border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-700 mb-5">
+      <span class="w-5 h-5 rounded-lg bg-slate-900 text-white font-bold text-[10px] flex items-center justify-center shadow-xs">
         {{ avatarInitial }}
-      </div>
-      <span
-        class="absolute -bottom-1 -right-1 w-4 h-4 bg-emerald-500 border-2 border-white rounded-full shadow-xs"
-        title="Ready to connect"
-      ></span>
+      </span>
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+      <span>AI Voice Partner</span>
     </div>
 
     <!-- Title & Context -->
-    <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mb-2">
+    <h1 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-2.5">
       Practice with {{ persona }}
     </h1>
-    <p class="text-sm sm:text-base text-slate-500 font-normal max-w-sm mb-6">
+    <p class="text-sm sm:text-base text-slate-500 font-normal max-w-sm mb-7 leading-relaxed">
       Real-time AI voice partner for conversational fluency
     </p>
 

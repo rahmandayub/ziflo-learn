@@ -300,5 +300,34 @@ test('ChatPage eliminates secondary TutorHeader for header-less chat flow', () =
   )
 })
 
+test('WelcomeView streamlines into ambient header-less hero without oversized avatar box', () => {
+  const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
+
+  // WelcomeView eliminates heavy w-20 / w-24 avatar box
+  assert.equal(
+    welcomeContent.includes('w-20 h-20 sm:w-24 sm:h-24'),
+    false,
+    'WelcomeView must not have oversized avatar box w-20 / w-24'
+  )
+
+  // WelcomeView retains essential IDs and emit
+  assert.match(
+    welcomeContent,
+    /id="startSessionBtn"/,
+    'WelcomeView must have #startSessionBtn'
+  )
+  assert.match(
+    welcomeContent,
+    /id="welcomeLanguageSelect"/,
+    'WelcomeView must have #welcomeLanguageSelect'
+  )
+  assert.match(
+    welcomeContent,
+    /id="welcomeLevelSelect"/,
+    'WelcomeView must have #welcomeLevelSelect'
+  )
+})
+
+
 
 
