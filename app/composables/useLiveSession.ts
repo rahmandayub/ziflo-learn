@@ -5,7 +5,46 @@ import { useAudioPlayer } from './useAudioPlayer'
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
-export type ChatMsg = { id: number; role: 'kai' | 'user' | 'system'; text: string; streaming: boolean; isVoice?: boolean }
+export type ChatMsg = {
+  id: number
+  role: 'kai' | 'user' | 'system'
+  text: string
+  streaming: boolean
+  isVoice?: boolean
+  correction?: {
+    original: string
+    replacement: string
+  }
+  feedback?: string
+  showAudioIcon?: boolean
+}
+
+export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
+  {
+    id: 1,
+    role: 'kai',
+    text: 'Nice! So, what did you do yesterday?',
+    streaming: false,
+  },
+  {
+    id: 2,
+    role: 'user',
+    text: 'Yesterday I go to the market with my friend.',
+    streaming: false,
+    correction: {
+      original: 'go',
+      replacement: 'went',
+    },
+    feedback: "Try 'went' for past actions",
+  },
+  {
+    id: 3,
+    role: 'kai',
+    text: 'Oh, fun! What did you buy there?',
+    streaming: false,
+    showAudioIcon: true,
+  },
+]
 
 export const GREETING_TEXT = "Hi! I'm Kai. What would you like to talk about today?"
 export const VOICE_PLACEHOLDER = ''
@@ -327,10 +366,10 @@ function createLiveSession() {
     status.value = 'connecting'
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
-    // §7.9: clear the idle system greeting — first real `transcript kai`
-    // creates the first Kai bubble. History is NOT seeded here.
-    messages.value = []
-    resetTranscript()
+    // Seed conversation history with the reference utterances
+    messages.value = INITIAL_CONVERSATION_MESSAGES.map((m) => ({ ...m }))
+    nextMsgId = 4
+    syncTranscript()
 
     try {
       // 1. Initialize audio player context ON USER GESTURE (crucial for Chrome autoplay policy!)
