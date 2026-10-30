@@ -34,7 +34,7 @@ const jumpToLatest = () => {
   showJump.value = false
 }
 
-const splitCorrection = (text: string, original?: string) => {
+const splitCorrection = (text: string, original?: string): { text: string; isMatch: boolean }[] => {
   if (!original) return [{ text: text || '', isMatch: false }]
   const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const regex = new RegExp(`\\b(${escaped})\\b`, 'g')
@@ -45,11 +45,16 @@ const splitCorrection = (text: string, original?: string) => {
     if (match.index > lastIndex) {
       parts.push({ text: text.slice(lastIndex, match.index), isMatch: false })
     }
-    parts.push({ text: match[1], isMatch: true })
+    // noUncheckedIndexedAccess: match[1] is string | undefined to TS even
+    // though the capture group always participates when exec() matches.
+    parts.push({ text: match[1] ?? match[0], isMatch: true })
     lastIndex = regex.lastIndex
   }
   if (lastIndex < text.length) {
     parts.push({ text: text.slice(lastIndex), isMatch: false })
+  }
+  if (parts.length === 0) {
+    return [{ text: text || '', isMatch: false }]
   }
   return parts
 }
