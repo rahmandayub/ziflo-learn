@@ -15,7 +15,7 @@ test('ChatStream matches conversation reference specifications', () => {
   // Feedback tip chip
   assert.match(content, /bg-yellow|bg-\[#FFE58A\]|bg-\[#FFF3C7\]/, 'Must have yellow feedback chip')
 
-  // Speaker icon on Kai message
-  assert.match(content, /speaker|audio|replay/i, 'Must support speaker icon on Kai message')
+  // No replay/speaker control in Kai bubbles: audio is voice-first and continuous
+  assert.doesNotMatch(content, /speaker|audio|replay/i, 'Kai bubbles must not carry a replay control')
 })
 

@@ -176,7 +176,7 @@ The initial conversation state contains exactly these three utterances, in order
    `Nice! So, what did you do yesterday?`
 2. **User, right aligned** — white bubble with a thin `border` outline, containing the transcript and correction annotation:  
    `Yesterday I go to the market with my friend.`
-3. **Kai, left aligned** — cream-gray bubble, Kai avatar alongside it, with a small speaker/replay icon:  
+3. **Kai, left aligned** — cream-gray bubble, Kai avatar alongside it:  
    `Oh, fun! What did you buy there?`
 
 Bubble styling:
@@ -184,7 +184,7 @@ Bubble styling:
 - Kai bubbles use `surface-soft`, no heavy shadow, and comfortable internal padding (roughly 24–32 px).
 - User transcript bubbles use `surface`, a thin quiet border, and the same generous radius. Keep the user bubble on the right and do not add a separate user avatar unless a later product requirement calls for one.
 - Dialogue uses the display serif so spoken conversation carries the visual personality of the Welcome headline.
-- The speaker/replay icon is a small neutral control inside or near Kai's latest message. It must not compete with the utterance.
+- Keep Kai bubbles to the utterance alone: no speaker/replay control inside or beside them. Audio replays automatically in the live session, and a control that only appears after an utterance ends reads as a layout shift.
 - Do not add message timestamps, read receipts, delivery ticks, reactions, attachment previews, or unnecessary chat metadata.
 
 ### Inline correction and feedback
@@ -216,7 +216,7 @@ The keyboard mode may reveal a separate text-entry state after the user explicit
 - **Ready/listening:** coral status dot; mic remains the dominant action; waveform can be subtle.
 - **User speaking / recording:** mic clearly indicates the active state and waveform responds to audio input. Do not rely on waveform alone; expose a programmatic state label for assistive technology.
 - **Processing:** preserve layout and avoid flashing/loading overlays. Use a restrained progress treatment near the mic or status only if necessary.
-- **Kai speaking:** the small speaker/replay action is available for the latest utterance. Do not use the user's mic waveform to imply that Kai is speaking.
+- **Kai speaking:** show the restrained Kai skeleton/progress bubble until the transcript streams in; the transcript itself is the feedback for the utterance. Do not add a speaker/replay action to the latest bubble, and do not use the user's mic waveform to imply that Kai is speaking.
 - **Correction available:** the corrected word and yellow chip remain visually tied to the user's transcript.
 - **Ended session:** leave the conversation using the End action and handle the next destination deliberately; do not add a large destructive confirmation by default unless ending would lose important unsaved work.
 

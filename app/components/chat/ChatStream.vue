@@ -102,7 +102,7 @@ onMounted(() => {
       </div>
 
       <template v-else>
-        <div v-for="(msg, index) in messages" :key="msg.id">
+        <div v-for="msg in messages" :key="msg.id">
           <!-- Kai message bubble -->
           <div v-if="msg.role !== 'user'" class="flex items-start space-x-3 sm:space-x-3.5">
             <img
@@ -115,28 +115,6 @@ onMounted(() => {
               :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
             >
               <span>{{ msg.text }}</span>
-
-              <!-- Speaker/Replay Audio Icon -->
-              <button
-                v-if="msg.showAudioIcon || (!msg.streaming && index === messages.length - 1 && msg.role === 'kai')"
-                type="button"
-                class="inline-flex items-center ml-2 text-ink/40 hover:text-ink transition cursor-pointer align-middle p-1 rounded-full hover:bg-black/5"
-                title="Replay audio"
-                aria-label="Replay audio"
-              >
-                <svg
-                  class="w-4 h-4 sm:w-5 sm:h-5 inline stroke-[2]"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-                </svg>
-              </button>
             </div>
           </div>
 

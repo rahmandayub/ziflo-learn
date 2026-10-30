@@ -247,11 +247,11 @@ git commit -m "feat(ui): overhaul TopNav header to match reference design"
 
 **Interfaces:**
 - Consumes: `messages: ChatMsg[]`, `status`, `persona`.
-- Produces: Centered 860px chat column with Kai speech bubbles in `surface-soft` (`#F4F0ED`) with display serif font and speaker icon, User speech bubbles in `surface` (`#FFFFFF`) with thin border (`#E2DEDA`), display serif font, inline grammar strikethrough with coral superscript annotated replacement + arrow, and supportive yellow tip chip below.
+- Produces: Centered 860px chat column with Kai speech bubbles in `surface-soft` (`#F4F0ED`) with display serif font, User speech bubbles in `surface` (`#FFFFFF`) with thin border (`#E2DEDA`), display serif font, inline grammar strikethrough with coral superscript annotated replacement + arrow, and supportive yellow tip chip below.
 - Seed initial reference state utterances:
   1. Kai: `Nice! So, what did you do yesterday?`
   2. User: `Yesterday I go to the market with my friend.` (with `go` -> `went` correction and `Try 'went' for past actions ✓` feedback)
-  3. Kai: `Oh, fun! What did you buy there?` (with speaker audio icon).
+  3. Kai: `Oh, fun! What did you buy there?`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -274,8 +274,8 @@ test('ChatStream matches conversation reference specifications', () => {
   // Feedback tip chip
   assert.match(content, /bg-yellow|bg-\[#FFE58A\]|bg-\[#FFF3C7\]/, 'Must have yellow feedback chip')
 
-  // Speaker icon on Kai message
-  assert.match(content, /speaker|audio|replay/i, 'Must support speaker icon on Kai message')
+  // No replay/speaker control in Kai bubbles: audio is voice-first and continuous
+  assert.doesNotMatch(content, /speaker|audio|replay/i, 'Kai bubbles must not carry a replay control')
 })
 ```
 
@@ -296,16 +296,15 @@ Expected: FAIL
      isVoice?: boolean
      correction?: { original: string; replacement: string }
      feedback?: string
-     showAudioIcon?: boolean
    }
    ```
 2. Initialize messages with the 3 canonical reference utterances when entering conversation mode (or support them seamlessly):
    - Kai: "Nice! So, what did you do yesterday?"
    - User: "Yesterday I go to the market with my friend.", with correction `{ original: 'go', replacement: 'went' }` and feedback `"Try 'went' for past actions"`.
-   - Kai: "Oh, fun! What did you buy there?", `showAudioIcon: true`.
+   - Kai: "Oh, fun! What did you buy there?".
 3. In `ChatStream.vue`:
    - Constrain conversation column to `max-w-[860px] mx-auto w-full`.
-   - Kai messages: illustrated avatar (64px) on left, `bg-surface-soft` (`#F4F0ED`), rounded `rounded-[32px]`, generous padding `px-8 py-6`, `font-display` serif font at `text-2xl sm:text-3xl font-normal text-ink`. Small speaker icon for replaying audio.
+   - Kai messages: illustrated avatar (64px) on left, `bg-surface-soft` (`#F4F0ED`), rounded `rounded-[32px]`, generous padding `px-8 py-6`, `font-display` serif font at `text-2xl sm:text-3xl font-normal text-ink`. The bubble holds the utterance only, with no replay control.
    - User messages: right-aligned, `bg-surface` (`#FFFFFF`), border `border-[#E2DEDA]`, rounded `rounded-[32px]`, generous padding `px-8 py-6`, `font-display` serif font at `text-2xl sm:text-3xl font-normal text-ink`.
    - Render inline correction: superseded word `go` in `text-correction-muted line-through` with coral annotated `went` positioned above it with a neat downward arrow SVG.
    - Render soft-yellow feedback pill directly beneath user bubble: yellow bulb icon, `"Try 'went' for past actions"`, checkmark `"✓"`.

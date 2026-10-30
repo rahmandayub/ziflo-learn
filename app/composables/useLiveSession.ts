@@ -16,7 +16,6 @@ export type ChatMsg = {
     replacement: string
   }
   feedback?: string
-  showAudioIcon?: boolean
 }
 
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
@@ -42,7 +41,6 @@ export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
     role: 'kai',
     text: 'Oh, fun! What did you buy there?',
     streaming: false,
-    showAudioIcon: true,
   },
 ]
 
