@@ -10,11 +10,34 @@ type SetupConfig struct {
 	GenerationConfig    *GenerationConfig    `json:"generationConfig,omitempty"`
 	SystemInstruction   *SystemInstruction   `json:"systemInstruction,omitempty"`
 	RealtimeInputConfig *RealtimeInputConfig `json:"realtimeInputConfig,omitempty"`
+	Tools               []Tool               `json:"tools,omitempty"`
 	// Opt-in so the server sends SessionResumptionUpdate.
 	// For a new session send an empty object {}; for resume fill Handle
 	// with the last token. See:
 	// https://ai.google.dev/gemini-api/docs/live-api/session-management
 	SessionResumption *SessionResumptionConfig `json:"sessionResumption,omitempty"`
+}
+
+type Tool struct {
+	FunctionDeclarations []FunctionDeclaration `json:"functionDeclarations"`
+}
+
+type FunctionDeclaration struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Parameters  *SchemaParameters `json:"parameters,omitempty"`
+}
+
+type SchemaParameters struct {
+	Type       string                    `json:"type"` // "OBJECT"
+	Properties map[string]SchemaProperty `json:"properties"`
+	Required   []string                  `json:"required,omitempty"`
+}
+
+type SchemaProperty struct {
+	Type        string   `json:"type"` // "STRING", "BOOLEAN", etc.
+	Description string   `json:"description,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
 }
 
 type SessionResumptionConfig struct {
@@ -79,10 +102,36 @@ type Blob struct {
 	Data     string `json:"data"` // base64 encoded
 }
 
+// Inbound tool call from Gemini Live
+type BidiToolCall struct {
+	FunctionCalls []FunctionCall `json:"functionCalls"`
+}
+
+type FunctionCall struct {
+	ID   string                 `json:"id"`
+	Name string                 `json:"name"`
+	Args map[string]interface{} `json:"args"`
+}
+
+// Outbound tool response to Gemini Live
+type BidiToolResponseMessage struct {
+	ToolResponse ToolResponse `json:"toolResponse"`
+}
+
+type ToolResponse struct {
+	FunctionResponses []FunctionResponse `json:"functionResponses"`
+}
+
+type FunctionResponse struct {
+	ID       string                 `json:"id"`
+	Response map[string]interface{} `json:"response"`
+}
+
 // Gemini Live Response types
 type BidiServerResponse struct {
 	SetupComplete           *struct{}                `json:"setupComplete,omitempty"`
 	ServerContent           *ServerContent           `json:"serverContent,omitempty"`
+	ToolCall                *BidiToolCall            `json:"toolCall,omitempty"`
 	Error                   *GeminiError             `json:"error,omitempty"`
 	SessionResumptionUpdate *SessionResumptionUpdate `json:"sessionResumptionUpdate,omitempty"`
 	GoAway                  *GoAway                  `json:"goAway,omitempty"`
@@ -128,10 +177,17 @@ type ClientMessage struct {
 	Data map[string]interface{} `json:"data,omitempty"`
 }
 
+type CorrectionDetail struct {
+	Original    string `json:"original"`
+	Replacement string `json:"replacement"`
+}
+
 type ServerMessage struct {
-	Type    string `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong"
-	Status  string `json:"status,omitempty"`
-	Message string `json:"message,omitempty"`
-	Data    string `json:"data,omitempty"`    // base64 audio chunk
-	Speaker string `json:"speaker,omitempty"` // "kai" | "user" for transcript messages
+	Type       string            `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
+	Status     string            `json:"status,omitempty"`
+	Message    string            `json:"message,omitempty"`
+	Data       string            `json:"data,omitempty"`       // base64 audio chunk
+	Speaker    string            `json:"speaker,omitempty"`    // "kai" | "user" for transcript messages
+	Correction *CorrectionDetail `json:"correction,omitempty"` // for learning_feedback
+	Feedback   string            `json:"feedback,omitempty"`   // for learning_feedback
 }
