@@ -334,6 +334,9 @@ func (s *Session) Start() {
 				Type: "turn_complete",
 			})
 		},
+		OnLearningFeedback: func(original, replacement, feedback, category string) {
+			s.handleLearningFeedback(original, replacement, feedback, category)
+		},
 		OnError: func(err error) {
 			log.Printf("[SESSION] Gemini error: %v", err)
 			// A transport read error / disconnect is followed by OnClose, which triggers
@@ -540,6 +543,18 @@ func (s *Session) Start() {
 			}
 		}
 	}
+}
+
+func (s *Session) handleLearningFeedback(original, replacement, feedback, category string) {
+	log.Printf("[SESSION] Forwarding learning feedback to client: original=%q replacement=%q feedback=%q category=%q", original, replacement, feedback, category)
+	s.sendClientMessage(gemini.ServerMessage{
+		Type: "learning_feedback",
+		Correction: &gemini.CorrectionDetail{
+			Original:    original,
+			Replacement: replacement,
+		},
+		Feedback: feedback,
+	})
 }
 
 func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
