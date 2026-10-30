@@ -716,6 +716,28 @@ function createLiveSession() {
               }
               break
 
+            case 'learning_feedback': {
+              console.log('[LIVE] Received learning_feedback:', msg)
+              let target: ChatMsg | undefined
+              for (let i = messages.value.length - 1; i >= 0; i--) {
+                if (messages.value[i].role === 'user') {
+                  target = messages.value[i]
+                  break
+                }
+              }
+              if (target && msg.correction) {
+                target.correction = {
+                  original: msg.correction.original,
+                  replacement: msg.correction.replacement,
+                }
+                target.feedback = msg.feedback || ''
+                if (target.hidden) {
+                  target.hidden = false
+                }
+              }
+              break
+            }
+
             case 'interrupted':
               console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
               player.stopAll()
