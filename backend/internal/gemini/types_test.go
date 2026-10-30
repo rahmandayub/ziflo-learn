@@ -48,6 +48,7 @@ func TestBidiToolResponseMarshal(t *testing.T) {
 			FunctionResponses: []FunctionResponse{
 				{
 					ID:       "call-123",
+					Name:     "report_learning_feedback",
 					Response: map[string]interface{}{"status": "ok"},
 				},
 			},
@@ -58,7 +59,7 @@ func TestBidiToolResponseMarshal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to marshal BidiToolResponseMessage: %v", err)
 	}
-	expected := `{"toolResponse":{"functionResponses":[{"id":"call-123","response":{"status":"ok"}}]}}`
+	expected := `{"toolResponse":{"functionResponses":[{"id":"call-123","name":"report_learning_feedback","response":{"status":"ok"}}]}}`
 	if string(b) != expected {
 		t.Errorf("Expected %s, got %s", expected, string(b))
 	}
@@ -87,3 +88,4 @@ func TestServerMessageWithCorrection(t *testing.T) {
 		t.Errorf("Unexpected unmarshaled server message: %+v", parsed)
 	}
 }
+

@@ -40,6 +40,10 @@ func TestSanitizeOriginalPunctuation(t *testing.T) {
 		{"went!", "went"},
 		{" buy ", "buy"},
 		{"don't", "don't"}, // keep apostrophe
+		{"'go'", "go"},     // boundary single quotes
+		{"‘went’", "went"}, // unicode curly single quotes
+		{"“market”", "market"}, // unicode curly double quotes
+		{"\"buy\"", "buy"},
 	}
 
 	for _, c := range cases {
@@ -49,3 +53,4 @@ func TestSanitizeOriginalPunctuation(t *testing.T) {
 		}
 	}
 }
+

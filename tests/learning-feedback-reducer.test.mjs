@@ -25,14 +25,43 @@ test('useLiveSession handles learning_feedback message type', () => {
     /hidden\s*=\s*false/,
     'Reducer must unhide hidden voice capture when feedback arrives'
   )
-})
 
-test('INITIAL_CONVERSATION_MESSAGES does not present mock chat during live conversation', () => {
-  const code = readFileSync('app/composables/useLiveSession.ts', 'utf8')
-  // Initial messages ref must start empty or be cleared upon session start
+  // Must cancel sweeper timer so it is not dropped after TTL
   assert.match(
     code,
-    /const messages = ref<ChatMsg\[\]>\(\[\]\)/,
-    'messages ref must start empty'
+    /cancelEmptyVoiceSweeper\(\)/,
+    'learning_feedback must cancel empty voice sweeper when feedback arrives'
+  )
+})
+
+test('startCall initializes empty conversation array instead of mock chat', () => {
+  const code = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+  
+  // startCall must not seed INITIAL_CONVERSATION_MESSAGES
+  assert.doesNotMatch(
+    code,
+    /messages\.value\s*=\s*INITIAL_CONVERSATION_MESSAGES\.map/,
+    'startCall must not seed INITIAL_CONVERSATION_MESSAGES into messages.value'
+  )
+  assert.match(
+    code,
+    /const startCall\s*=\s*async\s*\([^)]*\)\s*=>\s*\{[\s\S]*?messages\.value\s*=\s*\[\]/,
+    'startCall must reset messages.value to an empty array'
+  )
+})
+
+test('dropEmptyVoicePlaceholders and armEmptyVoiceSweeper preserve bubbles with feedback or correction', () => {
+  const code = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  assert.match(
+    code,
+    /const dropEmptyVoicePlaceholders\s*=\s*\(\)\s*=>\s*\{[\s\S]*?!lastMsg\.feedback\s*&&\s*!lastMsg\.correction/,
+    'dropEmptyVoicePlaceholders must check that neither feedback nor correction is present before dropping'
+  )
+
+  assert.match(
+    code,
+    /const armEmptyVoiceSweeper\s*=\s*\(placeholderId:\s*number\)\s*=>\s*\{[\s\S]*?!last\.feedback\s*&&\s*!last\.correction/,
+    'armEmptyVoiceSweeper must check that neither feedback nor correction is present before popping'
   )
 })

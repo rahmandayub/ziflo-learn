@@ -34,7 +34,8 @@ const jumpToLatest = () => {
   showJump.value = false
 }
 
-const splitCorrection = (text: string, original: string) => {
+const splitCorrection = (text: string, original?: string) => {
+  if (!original) return [{ text: text || '', isMatch: false }]
   const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const regex = new RegExp(`\\b(${escaped})\\b`, 'g')
   const parts: { text: string; isMatch: boolean }[] = []

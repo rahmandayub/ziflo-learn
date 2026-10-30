@@ -124,6 +124,7 @@ type ToolResponse struct {
 
 type FunctionResponse struct {
 	ID       string                 `json:"id"`
+	Name     string                 `json:"name,omitempty"`
 	Response map[string]interface{} `json:"response"`
 }
 

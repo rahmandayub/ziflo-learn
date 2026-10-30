@@ -309,37 +309,17 @@ func (c *Client) buildTools() []Tool {
 
 func sanitizeOriginal(s string) string {
 	trimmed := strings.TrimSpace(s)
-	// Strip leading/trailing punctuation except apostrophes inside words
-	for len(trimmed) > 0 {
-		first := trimmed[0]
-		if first == '.' || first == ',' || first == '!' || first == '?' || first == ';' || first == ':' || first == '"' {
-			trimmed = trimmed[1:]
-		} else {
-			break
-		}
-	}
-	for len(trimmed) > 0 {
-		last := trimmed[len(trimmed)-1]
-		if last == '.' || last == ',' || last == '!' || last == '?' || last == ';' || last == ':' || last == '"' {
-			trimmed = trimmed[:len(trimmed)-1]
-		} else {
-			break
-		}
-	}
+	// Strip boundary ASCII punctuation, quotes, and Unicode curly quotes
+	trimmed = strings.Trim(trimmed, ".!?,;:\"'“”‘’")
 	return strings.TrimSpace(trimmed)
 }
 
-// SendToolResponse sends an immediate response to a Gemini tool call.
+// SendToolResponses sends an immediate response to one or more Gemini tool calls.
 // Enforces a 3-second write deadline so a slow socket does not block the read loop.
-func (c *Client) SendToolResponse(id string, response map[string]interface{}) error {
+func (c *Client) SendToolResponses(responses []FunctionResponse) error {
 	msg := BidiToolResponseMessage{
 		ToolResponse: ToolResponse{
-			FunctionResponses: []FunctionResponse{
-				{
-					ID:       id,
-					Response: response,
-				},
-			},
+			FunctionResponses: responses,
 		},
 	}
 
@@ -351,6 +331,16 @@ func (c *Client) SendToolResponse(id string, response map[string]interface{}) er
 	_ = c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	defer c.conn.SetWriteDeadline(time.Time{})
 	return c.conn.WriteJSON(msg)
+}
+
+func (c *Client) SendToolResponse(id, name string, response map[string]interface{}) error {
+	return c.SendToolResponses([]FunctionResponse{
+		{
+			ID:       id,
+			Name:     name,
+			Response: response,
+		},
+	})
 }
 
 func (c *Client) readLoop() {
@@ -422,12 +412,20 @@ func (c *Client) readLoop() {
 
 		if resp.ToolCall != nil && len(resp.ToolCall.FunctionCalls) > 0 {
 			log.Printf("[GEMINI] Tool call received: %d function call(s)", len(resp.ToolCall.FunctionCalls))
+			var fnResponses []FunctionResponse
 			for _, fc := range resp.ToolCall.FunctionCalls {
-				// 1. Immediately acknowledge tool response to unblock audio generation
-				if err := c.SendToolResponse(fc.ID, map[string]interface{}{"status": "ok"}); err != nil {
-					log.Printf("[GEMINI ERROR] Failed to send tool response for %s: %v", fc.ID, err)
-				}
-				// 2. Dispatch learning feedback callback
+				fnResponses = append(fnResponses, FunctionResponse{
+					ID:       fc.ID,
+					Name:     fc.Name,
+					Response: map[string]interface{}{"status": "ok"},
+				})
+			}
+			// 1. Immediately acknowledge tool response(s) in a single batched frame
+			if err := c.SendToolResponses(fnResponses); err != nil {
+				log.Printf("[GEMINI ERROR] Failed to send tool responses: %v", err)
+			}
+			// 2. Dispatch learning feedback callback(s)
+			for _, fc := range resp.ToolCall.FunctionCalls {
 				if fc.Name == "report_learning_feedback" && fc.Args != nil {
 					orig, _ := fc.Args["original"].(string)
 					repl, _ := fc.Args["replacement"].(string)

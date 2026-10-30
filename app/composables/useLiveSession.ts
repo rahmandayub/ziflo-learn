@@ -167,7 +167,7 @@ function createLiveSession() {
     let popped = false
     while (messages.value.length > 0) {
       const lastMsg = messages.value[messages.value.length - 1]
-      if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
+      if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text && !lastMsg.feedback && !lastMsg.correction) {
         messages.value.pop()
         popped = true
       } else {
@@ -194,7 +194,7 @@ function createLiveSession() {
     emptyVoiceTimer = setTimeout(() => {
       emptyVoiceTimer = null
       const last = messages.value[messages.value.length - 1]
-      if (last && last.id === placeholderId && last.role === 'user' && last.isVoice && !last.text) {
+      if (last && last.id === placeholderId && last.role === 'user' && last.isVoice && !last.text && !last.feedback && !last.correction) {
         messages.value.pop()
         syncTranscript()
       }
@@ -472,10 +472,9 @@ function createLiveSession() {
     status.value = 'connecting'
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
-    // Seed conversation history with the reference utterances
-    // (placeholder desain chat berkoreksi, dipakai untuk fitur baru nanti).
-    messages.value = INITIAL_CONVERSATION_MESSAGES.map((m) => ({ ...m }))
-    nextMsgId = 4
+    // Live sessions start with a pristine conversation stream
+    messages.value = []
+    nextMsgId = 1
     syncTranscript()
 
     try {
@@ -734,6 +733,7 @@ function createLiveSession() {
                 if (target.hidden) {
                   target.hidden = false
                 }
+                cancelEmptyVoiceSweeper()
               }
               break
             }
