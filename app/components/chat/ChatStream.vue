@@ -103,6 +103,7 @@ onMounted(() => {
 
       <template v-else>
         <div v-for="msg in messages" :key="msg.id">
+          <template v-if="!msg.hidden">
           <!-- Kai message bubble -->
           <div v-if="msg.role !== 'user'" class="flex items-start space-x-3 sm:space-x-3.5">
             <img
@@ -197,11 +198,14 @@ onMounted(() => {
               <span class="text-ink font-bold ml-1">✓</span>
             </div>
           </div>
+          </template>
         </div>
 
-        <!-- Skeleton while Kai is speaking before transcript arrives -->
+        <!-- Skeleton while Kai is speaking before transcript arrives.
+             Hidden while the last message is an untranscribed voice note:
+             ending that user turn is exactly what triggers the reply. -->
         <div
-          v-if="status === 'speaking' && messages[messages.length - 1]?.role === 'user'"
+          v-if="status === 'speaking' && messages[messages.length - 1]?.role === 'user' && messages[messages.length - 1]?.text"
           class="flex items-start space-x-3.5"
           aria-label="Kai is speaking"
         >

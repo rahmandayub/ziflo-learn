@@ -11,6 +11,11 @@ export type ChatMsg = {
   text: string
   streaming: boolean
   isVoice?: boolean
+  // In-flight voice capture lives off-screen until the first transcript word
+  // lands. While true the message is bookkeeping state, never rendered —
+  // this is what makes a noise-only hold structurally unable to paint a
+  // "Voice note" pill.
+  hidden?: boolean
   correction?: {
     original: string
     replacement: string
@@ -48,6 +53,13 @@ export const GREETING_TEXT = "Hi! I'm Kai. What would you like to talk about tod
 export const VOICE_PLACEHOLDER = ''
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
+// How long an empty voice placeholder may wait for its transcript before we
+// sweep it. A noise-only turn gets no server answer at all (no transcript, no
+// turn_complete), so without this bound the "Voice note" pill pulses forever.
+export const EMPTY_VOICE_TTL_MS = 8000
+// A PTT hold only counts as a turn after sustained voice energy: isolated
+// noise spikes must not open a bubble or end a turn. One chunk is ~80ms.
+export const MIN_PTT_VOICED_CHUNKS = 3
 
 export const PERSONA_OPTIONS = ['Kai', 'Elena', 'Kenji'] as const
 export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
@@ -107,7 +119,10 @@ function createLiveSession() {
 
   let ws: WebSocket | null = null
   let pttChunkCount = 0
+  let pttVoicedCount = 0
   let droppedChunkCount = 0
+  // Sweep timer for an empty voice placeholder (see armEmptyVoiceSweeper).
+  let emptyVoiceTimer: ReturnType<typeof setTimeout> | null = null
   // Open-mic auto turn-end state (mirrors PTT release logic)
   let openSentCount = 0
   let openGatedCount = 0
@@ -145,22 +160,67 @@ function createLiveSession() {
     }
   }
 
+  // An empty voice bubble is a live capture placeholder, not content: drop it
+  // whenever a turn ends without a transcript, so no "Voice note" ghost bubble
+  // is left in the stream.
+  const dropEmptyVoicePlaceholders = () => {
+    let popped = false
+    while (messages.value.length > 0) {
+      const lastMsg = messages.value[messages.value.length - 1]
+      if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
+        messages.value.pop()
+        popped = true
+      } else {
+        break
+      }
+    }
+    if (popped) cancelEmptyVoiceSweeper()
+  }
+
+  // Self-heal for the silence case: an empty placeholder waits on the server
+  // for its transcript, but a noise-only turn is never answered (no
+  // transcript, no turn_complete), so it would pulse forever. Sweep it after
+  // EMPTY_VOICE_TTL_MS. The timer is per placeholder: any successful capture
+  // (bubble filled, popped, or id advanced) disarms it.
+  const cancelEmptyVoiceSweeper = () => {
+    if (emptyVoiceTimer !== null) {
+      clearTimeout(emptyVoiceTimer)
+      emptyVoiceTimer = null
+    }
+  }
+
+  const armEmptyVoiceSweeper = (placeholderId: number) => {
+    cancelEmptyVoiceSweeper()
+    emptyVoiceTimer = setTimeout(() => {
+      emptyVoiceTimer = null
+      const last = messages.value[messages.value.length - 1]
+      if (last && last.id === placeholderId && last.role === 'user' && last.isVoice && !last.text) {
+        messages.value.pop()
+        syncTranscript()
+      }
+    }, EMPTY_VOICE_TTL_MS)
+  }
+
   const ensureUserPlaceholder = () => {
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === 'user' && last.isVoice && !last.text) {
       last.streaming = true
       return
     }
-    pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true })
+    const msg: ChatMsg = { id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true, hidden: true }
+    pushCapped(msg)
+    armEmptyVoiceSweeper(msg.id)
     syncTranscript()
   }
 
   const finalizeUserVoiceTurn = () => {
     const last = messages.value[messages.value.length - 1]
-    if (last && last.role === 'user') {
+    // A placeholder with no text yet must stay streaming: it is the slot the
+    // late user transcript appends into. Finalizing it early orphans a
+    // contentless "Voice note" bubble and pushes the transcript into a second
+    // one. Empty ones are dropped by turn_complete / Kai's reply instead.
+    if (last && last.role === 'user' && last.text) {
       last.streaming = false
-    } else {
-      pushCapped({ id: nextMsgId++, role: 'user', text: '', streaming: false, isVoice: true })
     }
     syncTranscript()
   }
@@ -174,20 +234,17 @@ function createLiveSession() {
 
     // When Kai responds, remove any untranscribed user voice note bubble
     if (role === 'kai') {
-      while (messages.value.length > 0) {
-        const lastMsg = messages.value[messages.value.length - 1]
-        if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
-          messages.value.pop()
-        } else {
-          break
-        }
-      }
+      dropEmptyVoicePlaceholders()
     }
 
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === role && last.streaming) {
       if (last.text === '') {
         last.text = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
+        // First transcript word: this capture is real, so it may paint.
+        delete last.hidden
+        // An empty user placeholder just got its transcript: no sweep needed.
+        if (role === 'user') cancelEmptyVoiceSweeper()
       } else {
         const sep = last.text && !last.text.endsWith(' ') ? ' ' : ''
         let combined = last.text + sep + text
@@ -228,8 +285,10 @@ function createLiveSession() {
     syncTranscript()
   }
 
-  // Focus overlay mirrors the last streaming bubble (avoids dual source).
-  const focusMsg = computed(() => [...messages.value].reverse().find((m) => m.streaming) ?? null)
+  // Focus overlay mirrors the last streaming bubble that is actually
+  // visible (hidden in-flight captures must never surface an empty line).
+  const visibleMsgs = computed(() => messages.value.filter((m) => !m.hidden))
+  const focusMsg = computed(() => [...visibleMsgs.value].reverse().find((m) => m.streaming) ?? null)
   const focusSpeaker = computed(() =>
     !focusMsg.value ? '' : focusMsg.value.role === 'user' ? 'You' : focusMsg.value.role === 'kai' ? 'Kai' : 'System'
   )
@@ -295,28 +354,26 @@ function createLiveSession() {
     if (!oldVal && newVal) {
       // Guard: stale Text→PTT switches must not fire a turn_start.
       if (micMode.value !== 'push_to_talk') return
-      // PTT pressed — notify backend (diagnostic + future manual-VAD hook)
+      // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
+      // No user bubble yet: a press that carries no voice must stay invisible.
       console.log('[LIVE] PTT pressed. Sending turn_start...')
       pttChunkCount = 0
+      pttVoicedCount = 0
       droppedChunkCount = 0
-      ensureUserPlaceholder()
       ws.send(JSON.stringify({ type: 'turn_start' }))
     }
     if (oldVal && !newVal) {
-      // Guard: ignore mode-switch releases and empty taps so we never cut
-      // Kai's turn with silence + audioStreamEnd when user said nothing.
+      // Guard: ignore mode-switch releases. A hold that never carried voice is
+      // cancelled outright, so silence never becomes a turn Kai has to answer.
       if (micMode.value !== 'push_to_talk') return
-      if (pttChunkCount === 0) {
-        console.log('[LIVE] PTT released with 0 voice chunks (blocked/empty tap) — skipping turn end')
-        const last = messages.value[messages.value.length - 1]
-        if (last && last.role === 'user' && last.isVoice && !last.text) {
-          messages.value.pop()
-          syncTranscript()
-        }
+      if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS) {
+        console.log(`[LIVE] PTT released with no sustained voice (${pttChunkCount} chunks, ${pttVoicedCount} voiced, ${droppedChunkCount} dropped) — cancelling turn`)
+        dropEmptyVoicePlaceholders()
+        syncTranscript()
         resetInterruptState()
         return
       }
-      console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${droppedChunkCount} dropped while idle). Sending trailing silence + audioStreamEnd...`)
+      console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${pttVoicedCount} voiced, ${droppedChunkCount} dropped while idle). Sending trailing silence + audioStreamEnd...`)
       sendTurnEnd('ptt-release')
     }
   })
@@ -408,7 +465,9 @@ function createLiveSession() {
     openSentCount = 0
     openGatedCount = 0
     pttChunkCount = 0
+    pttVoicedCount = 0
     droppedChunkCount = 0
+    cancelEmptyVoiceSweeper()
     resetInterruptState()
     status.value = 'connecting'
     statusMessage.value = 'Starting microphone & speaker...'
@@ -464,6 +523,12 @@ function createLiveSession() {
               }
             }
             pttChunkCount++
+            // Leading silence is still streamed (ASR needs the speech onset),
+            // but only a chunk above the gate opens the user's voice bubble.
+            if (rms >= noiseThreshold.value) {
+              if (pttVoicedCount === MIN_PTT_VOICED_CHUNKS - 1) ensureUserPlaceholder()
+              pttVoicedCount++
+            }
             if (pttChunkCount <= 3 || pttChunkCount % 25 === 1) {
               console.log(`[LIVE] PTT chunk #${pttChunkCount} (${pcmBuffer.byteLength} bytes, rms=${rms.toFixed(4)}) -> ws`)
             }
@@ -585,7 +650,9 @@ function createLiveSession() {
         openSentCount = 0
         openGatedCount = 0
         pttChunkCount = 0
+        pttVoicedCount = 0
         droppedChunkCount = 0
+        cancelEmptyVoiceSweeper()
         resetInterruptState()
       }
       const handleFatalError = (message: string) => {
@@ -665,14 +732,7 @@ function createLiveSession() {
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
               aiTurnActive = false
-              while (messages.value.length > 0) {
-                const lastMsg = messages.value[messages.value.length - 1]
-                if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
-                  messages.value.pop()
-                } else {
-                  break
-                }
-              }
+              dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               resetInterruptState()
               break
@@ -723,6 +783,7 @@ function createLiveSession() {
       const msg = err?.message || 'Failed to access microphone or audio'
       aiTurnActive = false
       openTurnActive = false
+      cancelEmptyVoiceSweeper()
       recorder.stopRecording()
       player.stopAll()
       player.close()
@@ -749,7 +810,9 @@ function createLiveSession() {
     openSentCount = 0
     openGatedCount = 0
     pttChunkCount = 0
+    pttVoicedCount = 0
     droppedChunkCount = 0
+    cancelEmptyVoiceSweeper()
     resetInterruptState()
 
     if (ws) {
@@ -785,14 +848,7 @@ function createLiveSession() {
     // the next Kai chunk opens exactly one streaming bubble — no dual
     // Kai-streaming. No `…` here: text is an interjection, audio continues.
     finalizeAllStreaming()
-    while (messages.value.length > 0) {
-      const lastMsg = messages.value[messages.value.length - 1]
-      if (lastMsg && lastMsg.role === 'user' && lastMsg.isVoice && !lastMsg.text) {
-        messages.value.pop()
-      } else {
-        break
-      }
-    }
+    dropEmptyVoicePlaceholders()
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
     pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false })
     syncTranscript()

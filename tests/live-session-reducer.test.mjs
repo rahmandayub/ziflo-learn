@@ -183,30 +183,108 @@ test('ChatStream eliminates placeholder greeting text before streaming, relying 
     /v-if="messages\.length === 0"/,
     'ChatStream must show skeleton when messages.length === 0'
   )
-})
 
-test('useLiveSession ensures voice bubble on mic open and removes untranscribed voice bubble on Kai response', () => {
-  const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
-
-  // ensureUserPlaceholder creates streaming user voice bubble
+  // The Kai-speaking skeleton must not render while the last message is an
+  // untranscribed voice placeholder: ending that user turn is exactly what
+  // triggers the reply, so the dead-grey box next to a pulsing pill is a lie
   assert.match(
-    composableContent,
-    /const ensureUserPlaceholder = \(\) => \{[\s\S]*pushCapped\(\{\s*id:\s*nextMsgId\+\+,\s*role:\s*'user',\s*text:\s*'',\s*streaming:\s*true,\s*isVoice:\s*true\s*\}\)/,
-    'ensureUserPlaceholder must push streaming voice bubble'
+    streamContent,
+    /v-if="status === 'speaking' && messages\[messages\.length - 1\]\?\.role === 'user' && messages\[messages\.length - 1\]\?\.text"/,
+    'Speaking skeleton must require transcribed text on the last user bubble'
   )
 
-  // PTT press triggers ensureUserPlaceholder
+  // The stream never renders in-flight captures at all
+  assert.match(
+    streamContent,
+    /<template v-if="!msg\.hidden">/,
+    'ChatStream must skip hidden in-flight captures'
+  )
+})
+
+test('useLiveSession ensures voice bubble on real voice and removes untranscribed voice bubble on Kai response', () => {
+  const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  // ensureUserPlaceholder creates a hidden in-flight capture that can never
+  // paint: the template skips hidden messages, the first transcript unhides
   assert.match(
     composableContent,
-    /console\.log\('\[LIVE\] PTT pressed\. Sending turn_start\.\.\.'\)[\s\S]*ensureUserPlaceholder\(\)/,
-    'PTT press must call ensureUserPlaceholder'
+    /const ensureUserPlaceholder = \(\) => \{[\s\S]*const msg: ChatMsg = \{ id: nextMsgId\+\+, role: 'user', text: '', streaming: true, isVoice: true, hidden: true \}/,
+    'ensureUserPlaceholder must create a hidden voice capture'
+  )
+  assert.match(
+    composableContent,
+    /\/\/ First transcript word: this capture is real, so it may paint\.\s*delete last\.hidden/,
+    'first transcript word must unhide the capture'
   )
 
   // Kai response removes preceding untranscribed voice bubbles
   assert.match(
     composableContent,
-    /if \(role === 'kai'\) \{[\s\S]*lastMsg\.role === 'user' && lastMsg\.isVoice && !lastMsg\.text[\s\S]*messages\.value\.pop\(\)/,
+    /if \(role === 'kai'\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)/,
     'appendChatMessage must remove untranscribed voice bubbles when Kai streams response'
+  )
+
+  // The pop loop lives in one helper reused by every turn-end path
+  assert.match(
+    composableContent,
+    /const dropEmptyVoicePlaceholders = \(\) => \{[\s\S]*lastMsg\.role === 'user' && lastMsg\.isVoice && !lastMsg\.text[\s\S]*messages\.value\.pop\(\)/,
+    'dropEmptyVoicePlaceholders must pop empty user voice bubbles'
+  )
+
+  // An empty placeholder self-heals when the server never answers a
+  // noise-only turn: armed on creation with a TTL, dropped by identity check
+  assert.match(
+    composableContent,
+    /const msg: ChatMsg = \{[\s\S]*?isVoice: true, hidden: true \}[\s\S]*?pushCapped\(msg\)[\s\S]*?armEmptyVoiceSweeper\(msg\.id\)/,
+    'ensureUserPlaceholder must arm the TTL sweeper on the new placeholder'
+  )
+  assert.match(
+    composableContent,
+    /setTimeout\(\(\) => \{[\s\S]*?last\.id === placeholderId && last\.role === 'user' && last\.isVoice && !last\.text[\s\S]*?messages\.value\.pop\(\)[\s\S]*?\}, EMPTY_VOICE_TTL_MS\)/,
+    'sweeper must pop only the still-empty placeholder it was armed for'
+  )
+})
+
+test('PTT turn is voice-gated: pressing without speaking leaves no bubble and sends no turn end', () => {
+  const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  // Press must not create the bubble eagerly: it only resets counters and
+  // notifies the backend.
+  assert.match(
+    composableContent,
+    /pttChunkCount = 0\n\s*pttVoicedCount = 0\n\s*droppedChunkCount = 0\n\s*ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)/,
+    'PTT press must reset counters and send turn_start without opening a bubble'
+  )
+
+  // The bubble opens on sustained voice above the noise gate, not on an
+  // isolated noise spike
+  assert.match(
+    composableContent,
+    /if \(rms >= noiseThreshold\.value\) \{\s*if \(pttVoicedCount === MIN_PTT_VOICED_CHUNKS - 1\) ensureUserPlaceholder\(\)/,
+    'PTT must open the voice bubble only after sustained voiced chunks'
+  )
+
+  // Release cancels when no sustained voice was captured
+  assert.match(
+    composableContent,
+    /if \(pttVoicedCount < MIN_PTT_VOICED_CHUNKS\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)[\s\S]*return\s*\}\s*console\.log\(`\[LIVE\] PTT released after/,
+    'Release without sustained voice must drop the placeholder and skip sendTurnEnd'
+  )
+
+  // sendTurnEnd always ends a real voice turn: a placeholder that never
+  // fills is swept by the TTL sweeper instead of a kill switch here, so a
+  // real turn is never dropped while waiting for its late transcript
+  assert.match(
+    composableContent,
+    /const sendTurnEnd = \(reason: string\) => \{\s*if \(!ws \|\| ws\.readyState !== WebSocket\.OPEN\) return\s*finalizeUserVoiceTurn\(\)/,
+    'sendTurnEnd must finalize real voice turns unconditionally'
+  )
+
+  // No turn-end path may conjure an empty voice bubble
+  assert.equal(
+    composableContent.includes("text: '', streaming: false, isVoice: true"),
+    false,
+    'finalizeUserVoiceTurn must not push a contentless voice bubble'
   )
 })
 
