@@ -576,3 +576,4 @@ Expected: Nuxt 3 builds successfully (`.output/` generated).
 ```bash
 git status
 ```
+
