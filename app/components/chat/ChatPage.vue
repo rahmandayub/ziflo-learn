@@ -60,19 +60,19 @@ const onSendText = (text: string) => {
 }
 
 const isTypingTarget = (t: EventTarget | null) => {
-  const el = t as HTMLElement | null
-  if (!el || !('tagName' in el)) return false
+  if (!(t instanceof HTMLElement)) return false
+  const el = t
   if (el.id === 'micBtn') return false
   const tag = (el.tagName || '').toUpperCase()
   if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true) return true
   // Space on buttons/selects/links activates the control — never hijack it for PTT.
-  if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || el.getAttribute?.('role') === 'button') return true
+  if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || el.getAttribute('role') === 'button') return true
   return false
 }
 
 const isInteractiveFocused = () => {
-  const el = document.activeElement as HTMLElement | null
-  if (!el || !('tagName' in el)) return false
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement)) return false
   if (el.id === 'micBtn') return false
   const tag = (el.tagName || '').toUpperCase()
   return tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true
@@ -123,6 +123,8 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onGlobalRelease)
   window.removeEventListener('mouseup', onGlobalRelease)
   window.removeEventListener('blur', onGlobalRelease)
+  // Never leave a stuck PTT turn if unmounted mid-hold.
+  isTalking.value = false
 })
 
 // Reused by the later Focus task via props/emits.
