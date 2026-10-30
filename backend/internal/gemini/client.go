@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -23,6 +25,7 @@ type ClientCallbacks struct {
 	OnClose            func()
 	OnResumptionUpdate func(newHandle string)
 	OnGoAway           func(timeLeft string)
+	OnLearningFeedback func(original, replacement, feedback, category string)
 }
 
 type Client struct {
@@ -115,9 +118,19 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 		systemPrompt = fmt.Sprintf("%s\nAdditional Instructions: %s", systemPrompt, customPrompt)
 	}
 
+	pedagogicalRules := "\nPedagogical Tool Rules (English Learning MVP):\n" +
+		"1. If the user makes a clear mistake in English suited to their level, invoke the `report_learning_feedback` tool.\n" +
+		"2. All feedback tips and replacement words must be in English.\n" +
+		"3. At most ONE correction per turn: Focus only on the single most critical or high-impact mistake in the utterance to avoid cognitive overload.\n" +
+		"4. CRITICAL: Never speak or explain the tool call verbally. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn.\n" +
+		"5. Do NOT call `report_learning_feedback` if the user's utterance is correct, informal but natural, or just short affirmations (e.g. 'yes', 'ok').\n" +
+		"6. The `original` argument must match the exact word or phrase spoken/written by the user."
+	systemPrompt += pedagogicalRules
+
 	setupMsg := BidiSetupMessage{
 		Setup: SetupConfig{
 			Model: c.model,
+			Tools: c.buildTools(),
 			// Always opt in to session resumption so the server sends
 			// SessionResumptionUpdate. Empty object = new session,
 			// filled Handle = resume the previous conversation context.
@@ -258,6 +271,88 @@ func (c *Client) SendTurnComplete() error {
 	return c.conn.WriteJSON(msg)
 }
 
+func (c *Client) buildTools() []Tool {
+	return []Tool{
+		{
+			FunctionDeclarations: []FunctionDeclaration{
+				{
+					Name:        "report_learning_feedback",
+					Description: "Call this tool when the learner makes an English grammatical error, awkward phrasing, or vocabulary mistake. Do not call this tool if the learner's message is correct.",
+					Parameters: &SchemaParameters{
+						Type: "OBJECT",
+						Properties: map[string]SchemaProperty{
+							"original": {
+								Type:        "STRING",
+								Description: "The exact word or phrase from the user's message containing the error.",
+							},
+							"replacement": {
+								Type:        "STRING",
+								Description: "The natural, grammatically correct English replacement.",
+							},
+							"feedback": {
+								Type:        "STRING",
+								Description: "A short, supportive tip explaining the correction (max 8 words).",
+							},
+							"category": {
+								Type:        "STRING",
+								Description: "Category of the correction.",
+								Enum:        []string{"grammar", "vocabulary", "preposition", "tense"},
+							},
+						},
+						Required: []string{"original", "replacement", "feedback"},
+					},
+				},
+			},
+		},
+	}
+}
+
+func sanitizeOriginal(s string) string {
+	trimmed := strings.TrimSpace(s)
+	// Strip leading/trailing punctuation except apostrophes inside words
+	for len(trimmed) > 0 {
+		first := trimmed[0]
+		if first == '.' || first == ',' || first == '!' || first == '?' || first == ';' || first == ':' || first == '"' {
+			trimmed = trimmed[1:]
+		} else {
+			break
+		}
+	}
+	for len(trimmed) > 0 {
+		last := trimmed[len(trimmed)-1]
+		if last == '.' || last == ',' || last == '!' || last == '?' || last == ';' || last == ':' || last == '"' {
+			trimmed = trimmed[:len(trimmed)-1]
+		} else {
+			break
+		}
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+// SendToolResponse sends an immediate response to a Gemini tool call.
+// Enforces a 3-second write deadline so a slow socket does not block the read loop.
+func (c *Client) SendToolResponse(id string, response map[string]interface{}) error {
+	msg := BidiToolResponseMessage{
+		ToolResponse: ToolResponse{
+			FunctionResponses: []FunctionResponse{
+				{
+					ID:       id,
+					Response: response,
+				},
+			},
+		},
+	}
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	defer c.conn.SetWriteDeadline(time.Time{})
+	return c.conn.WriteJSON(msg)
+}
+
 func (c *Client) readLoop() {
 	defer func() {
 		c.Close()
@@ -322,6 +417,30 @@ func (c *Client) readLoop() {
 			log.Printf("[GEMINI] GoAway received, timeLeft=%s — reconnecting soon with stored handle", timeLeft)
 			if c.callbacks.OnGoAway != nil {
 				c.callbacks.OnGoAway(timeLeft)
+			}
+		}
+
+		if resp.ToolCall != nil && len(resp.ToolCall.FunctionCalls) > 0 {
+			log.Printf("[GEMINI] Tool call received: %d function call(s)", len(resp.ToolCall.FunctionCalls))
+			for _, fc := range resp.ToolCall.FunctionCalls {
+				// 1. Immediately acknowledge tool response to unblock audio generation
+				if err := c.SendToolResponse(fc.ID, map[string]interface{}{"status": "ok"}); err != nil {
+					log.Printf("[GEMINI ERROR] Failed to send tool response for %s: %v", fc.ID, err)
+				}
+				// 2. Dispatch learning feedback callback
+				if fc.Name == "report_learning_feedback" && fc.Args != nil {
+					orig, _ := fc.Args["original"].(string)
+					repl, _ := fc.Args["replacement"].(string)
+					feed, _ := fc.Args["feedback"].(string)
+					cat, _ := fc.Args["category"].(string)
+					orig = sanitizeOriginal(orig)
+					if orig != "" && repl != "" {
+						log.Printf("[GEMINI LEARNING FEEDBACK] original=%q replacement=%q feedback=%q category=%q", orig, repl, feed, cat)
+						if c.callbacks.OnLearningFeedback != nil {
+							c.callbacks.OnLearningFeedback(orig, repl, feed, cat)
+						}
+					}
+				}
 			}
 		}
 
