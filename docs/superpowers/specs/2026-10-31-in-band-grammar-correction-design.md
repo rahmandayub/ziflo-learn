@@ -19,7 +19,7 @@ Currently, these are demonstrated only via hardcoded mock data in `INITIAL_CONVE
 ## 2. Goals, Non-Goals, & Anti-Goals
 
 ### Goals
-* **MVP Scope (English Only):** Focus exclusively on English language practice. All corrections and learning tips are generated in English. Non-English language modes are deferred post-MVP.
+* **MVP Scope (English Only):** Focus exclusively on English language practice. All corrections and learning tips are generated in English. Remove the language selection dropdown from UI settings during this phase; target language is locked to English.
 * **In-Band Tool Declaration:** Register `report_learning_feedback` as a tool declaration inside the Gemini Live API `SetupConfig`.
 * **Zero Audio Block:** When Gemini invokes `report_learning_feedback`, the Go backend immediately replies with a minimal `toolResponse` (`{"status": "ok"}`) to unblock audio synthesis with lowest possible latency.
 * **Context Isolation:** Keep the tool response payload minimal (`{"status": "ok"}`) and enforce system prompt negative constraints so tool invocations do not cause Kai to verbally recite corrections.
@@ -27,7 +27,7 @@ Currently, these are demonstrated only via hardcoded mock data in `INITIAL_CONVE
 * **Level & Context Awareness:** Ensure grammar suggestions take into account conversational context (e.g. prior turns, topic) and the learner's declared level (`userLevel`).
 
 ### Non-Goals
-* Non-English target languages (Japanese, Spanish, etc.) are explicitly out of scope for the MVP.
+* Non-English target languages (Japanese, Spanish, etc.) are explicitly out of scope for the MVP. The language selector in `SettingsPopover.vue` is removed for the MVP.
 * Visual or design token changes to the existing coral annotation, arrow graphic, or yellow feedback chip in [ChatStream.vue](file:///home/rahmandayub/Projects/ziflo/app/components/chat/ChatStream.vue).
 * Database persistence of corrections (corrections are stored in-memory in the active session history).
 * Post-call grading or CEFR report cards (scope limited to live turn-by-turn feedback).
