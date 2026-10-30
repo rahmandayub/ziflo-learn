@@ -167,6 +167,7 @@ onUnmounted(() => {
                 <SettingsPopover
                     class="!static !w-full !max-h-[85vh] shadow-2xl"
                     :disabled="settingsDisabled"
+                    :minimal="isInitialWelcome"
                     v-model:micMode="micMode"
                     v-model:allowInterruption="allowInterruption"
                     v-model:isMuted="isMuted"

@@ -7,9 +7,11 @@ import InterruptToggle from './InterruptToggle.vue'
 const props = withDefaults(
   defineProps<{
     disabled?: boolean
+    minimal?: boolean
   }>(),
   {
     disabled: false,
+    minimal: false,
   }
 )
 
@@ -59,11 +61,18 @@ const selectClass =
     id="settingsPopover"
     role="dialog"
     aria-modal="false"
-    aria-label="Session Settings"
+    :aria-label="props.minimal ? 'Practice setup' : 'Session Settings'"
     class="absolute right-0 top-14 w-80 sm:w-96 max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 z-50 transition-all duration-200"
   >
-    <div class="flex items-center justify-between pb-4 border-b border-slate-100">
-      <h3 class="text-base font-bold text-slate-800">Session Settings</h3>
+    <div
+      class="flex items-center justify-between"
+      :class="props.minimal ? 'pb-2' : 'pb-4 border-b border-slate-100'"
+    >
+      <h3
+        :class="props.minimal ? 'text-sm font-semibold text-ink' : 'text-base font-bold text-slate-800'"
+      >
+        {{ props.minimal ? 'Practice setup' : 'Session Settings' }}
+      </h3>
       <button
         id="closeSettingsBtn"
         class="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition"
@@ -85,14 +94,15 @@ const selectClass =
       </button>
     </div>
 
-    <div class="space-y-4 py-4 text-sm">
-      <!-- Live controls: work mid-call, never disabled -->
-      <p class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
-      <ModeSwitcher v-model:micMode="micMode" />
-      <InterruptToggle v-model:allow-interruption="allowInterruption" />
+    <div class="text-sm" :class="props.minimal ? 'space-y-2 pt-2' : 'space-y-4 py-4'">
+      <!-- Live controls: work mid-call, never disabled (hidden on welcome) -->
+      <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
+      <ModeSwitcher v-if="!props.minimal" v-model:micMode="micMode" />
+      <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
 
-      <!-- Mute microphone (live) -->
+      <!-- Mute microphone (live, hidden on welcome) -->
       <label
+        v-if="!props.minimal"
         for="muteToggle"
         class="w-full bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between space-x-3 text-xs shadow-sm cursor-pointer"
       >
@@ -125,8 +135,8 @@ const selectClass =
         </span>
       </label>
 
-      <!-- Mic Sensitivity (live; PTT barge-in + open-mic gate) -->
-      <div v-if="micMode !== 'text'" class="flex items-center justify-between">
+      <!-- Mic Sensitivity (live; PTT barge-in + open-mic gate, hidden on welcome) -->
+      <div v-if="!props.minimal && micMode !== 'text'" class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
           <div class="p-2 bg-amber-50 text-amber-600 rounded-lg">
             <svg
@@ -163,13 +173,13 @@ const selectClass =
         </div>
       </div>
 
-      <div class="border-t border-slate-100"></div>
-      <p class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Next call</p>
+      <div v-if="!props.minimal" class="border-t border-slate-100"></div>
+      <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Next call</p>
       <p v-if="props.disabled" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
         Call in progress — changes apply to your next call.
       </p>
-      <!-- AI Tutor Persona (wired, next-call-only) -->
-      <div class="flex items-center justify-between">
+      <!-- AI Tutor Persona (wired, next-call-only, hidden on welcome) -->
+      <div v-if="!props.minimal" class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
           <div class="p-2 bg-blue-50 text-blue-600 rounded-lg">
             <svg
@@ -195,10 +205,10 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Language (wired, next-call-only) -->
+      <!-- Language (welcome minimal: label + picker only) -->
       <div class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
-          <div class="p-2 bg-sky-50 text-sky-600 rounded-lg">
+          <div v-if="!props.minimal" class="p-2 bg-sky-50 text-sky-600 rounded-lg">
             <svg
               class="w-4 h-4"
               viewBox="0 0 24 24"
@@ -214,8 +224,8 @@ const selectClass =
             </svg>
           </div>
           <div>
-            <p class="font-medium text-slate-700">Language</p>
-            <p class="text-xs text-slate-500">Target language · next call</p>
+            <p class="font-medium" :class="props.minimal ? 'text-ink text-[13px]' : 'text-slate-700'">Language</p>
+            <p v-if="!props.minimal" class="text-xs text-slate-500">Target language · next call</p>
           </div>
         </div>
         <select
@@ -233,10 +243,10 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Difficulty (wired, next-call-only) -->
+      <!-- Difficulty (welcome minimal: label + picker only) -->
       <div class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
-          <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
+          <div v-if="!props.minimal" class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
             <svg
               class="w-4 h-4"
               viewBox="0 0 24 24"
@@ -252,8 +262,8 @@ const selectClass =
             </svg>
           </div>
           <div>
-            <p class="font-medium text-slate-700">Difficulty</p>
-            <p class="text-xs text-slate-500">Target proficiency · next call</p>
+            <p class="font-medium" :class="props.minimal ? 'text-ink text-[13px]' : 'text-slate-700'">{{ props.minimal ? 'Level' : 'Difficulty' }}</p>
+            <p v-if="!props.minimal" class="text-xs text-slate-500">Target proficiency · next call</p>
           </div>
         </div>
         <select
@@ -268,8 +278,8 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Voice (wired, next-call-only; Gemini Live prebuilt voices) -->
-      <div class="flex items-center justify-between">
+      <!-- Voice (wired, next-call-only; Gemini Live prebuilt voices, hidden on welcome) -->
+      <div v-if="!props.minimal" class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
           <div class="p-2 bg-teal-50 text-teal-600 rounded-lg">
             <svg
