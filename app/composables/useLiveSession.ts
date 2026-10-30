@@ -4,7 +4,19 @@ import { useAudioPlayer } from './useAudioPlayer'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
+export type ConversationState =
+  | 'idle'
+  | 'muted'
+  | 'listening'
+  | 'thinking'
+  | 'ai_speaking'
+  | 'connecting'
+  | 'reconnecting'
+  | 'error'
+
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
+export type FeedbackStatus = 'pending' | 'good' | 'corrected'
+
 export type ChatMsg = {
   id: number
   role: 'kai' | 'user' | 'system'
@@ -19,8 +31,15 @@ export type ChatMsg = {
   correction?: {
     original: string
     replacement: string
+    category?: string
   }
   feedback?: string
+  feedbackDismissed?: boolean
+  feedbackStatus?: FeedbackStatus
+  nonEnglishSegment?: {
+    original: string
+    english: string
+  }
 }
 
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
@@ -40,6 +59,7 @@ export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
       replacement: 'went',
     },
     feedback: "Try 'went' for past actions",
+    feedbackStatus: 'corrected',
   },
   {
     id: 3,
@@ -96,6 +116,7 @@ function createLiveSession() {
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
+  const isWaitingAi = ref(false) // Between user turn-end and Kai's first response
 
   // Settings dialog visibility. Lives in the shared store (single source of
   // truth) so every entry point (welcome row, footer gears) toggles the same
@@ -221,6 +242,7 @@ function createLiveSession() {
     // one. Empty ones are dropped by turn_complete / Kai's reply instead.
     if (last && last.role === 'user' && last.text) {
       last.streaming = false
+      if (!last.feedbackStatus) last.feedbackStatus = 'pending'
     }
     syncTranscript()
   }
@@ -235,6 +257,11 @@ function createLiveSession() {
     // When Kai responds, remove any untranscribed user voice note bubble
     if (role === 'kai') {
       dropEmptyVoicePlaceholders()
+      for (const m of messages.value) {
+        if (m.role === 'user' && !m.streaming && !m.correction && m.feedbackStatus === 'pending') {
+          m.feedbackStatus = 'good'
+        }
+      }
     }
 
     const last = messages.value[messages.value.length - 1]
@@ -243,6 +270,7 @@ function createLiveSession() {
         last.text = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
         // First transcript word: this capture is real, so it may paint.
         delete last.hidden
+        if (role === 'user' && !last.feedbackStatus) last.feedbackStatus = 'pending'
         // An empty user placeholder just got its transcript: no sweep needed.
         if (role === 'user') cancelEmptyVoiceSweeper()
       } else {
@@ -254,7 +282,7 @@ function createLiveSession() {
     } else {
       if (last && last.streaming) last.streaming = false
       const init = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
-      pushCapped({ id: nextMsgId++, role, text: init, streaming: true })
+      pushCapped({ id: nextMsgId++, role, text: init, streaming: true, feedbackStatus: role === 'user' ? 'pending' : undefined })
     }
     syncTranscript()
   }
@@ -306,6 +334,7 @@ function createLiveSession() {
     ws.send(JSON.stringify({ type: 'turn_complete' }))
     console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete`)
     resetInterruptState()
+    isWaitingAi.value = true
   }
 
   // Returns true if this chunk should be treated as a barge-in.
@@ -352,6 +381,7 @@ function createLiveSession() {
     }
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (!oldVal && newVal) {
+      isWaitingAi.value = false
       // Guard: stale Text→PTT switches must not fire a turn_start.
       if (micMode.value !== 'push_to_talk') return
       // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
@@ -445,7 +475,20 @@ function createLiveSession() {
     if (status.value === 'idle' || status.value === 'connecting' || status.value === 'reconnecting' || status.value === 'error') {
       return status.value
     }
-    return player.isPlaying.value || aiTurnActive ? 'speaking' : 'listening'
+    if (player.isPlaying.value || aiTurnActive) return 'speaking'
+    if (isWaitingAi.value) return 'thinking'
+    return 'listening'
+  })
+
+  const conversationState = computed<ConversationState>(() => {
+    if (status.value === 'idle') return 'idle'
+    if (status.value === 'error') return 'error'
+    if (status.value === 'connecting') return 'connecting'
+    if (status.value === 'reconnecting') return 'reconnecting'
+    if (recorder.isMuted.value) return 'muted'
+    if (player.isPlaying.value || aiTurnActive) return 'ai_speaking'
+    if (isWaitingAi.value) return 'thinking'
+    return 'listening'
   })
 
   const startCall = async (topic?: unknown) => {
@@ -461,6 +504,7 @@ function createLiveSession() {
 
     isTalking.value = false
     aiTurnActive = false
+    isWaitingAi.value = false
     openTurnActive = false
     openSentCount = 0
     openGatedCount = 0
@@ -645,6 +689,7 @@ function createLiveSession() {
           player.stopAll()
         } catch {}
         aiTurnActive = false
+        isWaitingAi.value = false
         openTurnActive = false
         openSentCount = 0
         openGatedCount = 0
@@ -699,6 +744,7 @@ function createLiveSession() {
 
             case 'audio':
               if (msg.data) {
+                isWaitingAi.value = false
                 // New AI turn: allow future barge-in again.
                 if (!aiTurnActive) {
                   aiTurnActive = true
@@ -719,17 +765,24 @@ function createLiveSession() {
               console.log('[LIVE] Received learning_feedback:', msg)
               let target: ChatMsg | undefined
               for (let i = messages.value.length - 1; i >= 0; i--) {
-                if (messages.value[i].role === 'user') {
-                  target = messages.value[i]
+                const candidate = messages.value[i]
+                // Skip already-corrected bubbles so a late/duplicate payload
+                // cannot clobber an earlier correction or a 'good' verdict.
+                if (candidate?.role === 'user' && !candidate.correction) {
+                  target = candidate
                   break
                 }
               }
-              if (target && msg.correction) {
+              const original = msg.correction?.original
+              const replacement = msg.correction?.replacement
+              if (target && typeof original === 'string' && original && typeof replacement === 'string' && replacement) {
                 target.correction = {
-                  original: msg.correction.original,
-                  replacement: msg.correction.replacement,
+                  original,
+                  replacement,
+                  ...(typeof msg.correction.category === 'string' ? { category: msg.correction.category } : {}),
                 }
-                target.feedback = msg.feedback || ''
+                target.feedback = typeof msg.feedback === 'string' ? msg.feedback : ''
+                target.feedbackStatus = 'corrected'
                 if (target.hidden) {
                   target.hidden = false
                 }
@@ -742,6 +795,7 @@ function createLiveSession() {
               console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
               player.stopAll()
               aiTurnActive = false
+              isWaitingAi.value = false
               // §7.7: freeze the cut-off Kai bubble with …; next user
               // transcript starts (or reuses) the barge-in user bubble.
               finalizeInterruptedKai()
@@ -754,8 +808,14 @@ function createLiveSession() {
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
               aiTurnActive = false
+              isWaitingAi.value = false
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
+              for (const m of messages.value) {
+                if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
+                  m.feedbackStatus = 'good'
+                }
+              }
               resetInterruptState()
               break
 
@@ -828,6 +888,7 @@ function createLiveSession() {
     syncTranscript()
     errorMessage.value = ''
     aiTurnActive = false
+    isWaitingAi.value = false
     openTurnActive = false
     openSentCount = 0
     openGatedCount = 0
@@ -871,8 +932,9 @@ function createLiveSession() {
     // Kai-streaming. No `…` here: text is an interjection, audio continues.
     finalizeAllStreaming()
     dropEmptyVoicePlaceholders()
+    isWaitingAi.value = true
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
-    pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false })
+    pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false, feedbackStatus: 'pending' })
     syncTranscript()
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(
@@ -886,6 +948,7 @@ function createLiveSession() {
 
   return {
     status: currentStatus,
+    conversationState,
     rawStatus: status,
     statusMessage,
     errorMessage,

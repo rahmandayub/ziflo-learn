@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 test('ChatStream matches conversation reference specifications', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
-  // Serif display typography used for dialogue
-  assert.match(content, /font-display/, 'Chat bubbles must use display serif typography')
+  // Sans-serif UI typography used for dialogue
+  assert.match(content, /font-ui/, 'Chat bubbles must use sans-serif typography')
 
   // Correction markup support: strikethrough and coral annotation
   assert.match(content, /line-through|correction-muted/, 'Must have strikethrough for superseded word')

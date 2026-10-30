@@ -5,10 +5,13 @@ import ChatPage from '~/components/chat/ChatPage.vue';
 import SettingsPopover from '~/components/chat/SettingsPopover.vue';
 import ResetModal from '~/components/chat/ResetModal.vue';
 import FocusMode from '~/components/chat/FocusMode.vue';
-import { useLiveSession } from '~/composables/useLiveSession';
+import SavedCorrectionsDrawer from '~/components/chat/SavedCorrectionsDrawer.vue';
+import SessionSummaryModal from '~/components/chat/SessionSummaryModal.vue';
+import { useLiveSession, type ChatMsg } from '~/composables/useLiveSession';
 
 const {
     status,
+    conversationState,
     targetLanguage,
     userLevel,
     persona,
@@ -36,6 +39,9 @@ const isInitialWelcome = computed(
 
 const showReset = ref(false);
 const focusOpen = ref(false);
+const showSavedDrawer = ref(false);
+const showSummary = ref(false);
+const summaryMessages = ref<ChatMsg[]>([]);
 
 // ChatPage owns pressTalk/releaseTalk (PTT key/pointer guards); the shell
 // forwards FocusMode mic events to the same handlers so both mics share one
@@ -91,12 +97,21 @@ const confirmReset = () => {
     focusOpen.value = false;
 };
 
-// Hang Up: end media + socket but KEEP history (unlike Reset).
+// Hang Up: snapshot history for summary, end media + socket, show summary modal.
 const hangUp = () => {
+    summaryMessages.value = [...messages.value];
     endCall();
     stopTimer();
     callBase = null;
     focusOpen.value = false;
+    if (summaryMessages.value.length > 0) {
+        showSummary.value = true;
+    }
+};
+
+const onPracticeAgain = () => {
+    showSummary.value = false;
+    startCall();
 };
 
 const volumes = computed(() => ({
@@ -118,6 +133,8 @@ const onShellKeydown = (e: KeyboardEvent) => {
         closeSettings();
         showReset.value = false;
         focusOpen.value = false;
+        showSavedDrawer.value = false;
+        showSummary.value = false;
     }
 };
 
@@ -146,15 +163,21 @@ onUnmounted(() => {
         <TopNav
             v-if="!isInitialWelcome"
             :status="status"
+            :conversation-state="conversationState"
             :persona="persona"
             :target-language="targetLanguage"
             :user-level="userLevel"
             @open-focus="focusOpen = true"
             @request-reset="showReset = true"
             @end-call="hangUp"
+            @open-saved="showSavedDrawer = true"
         />
 
-        <ChatPage ref="chatPageRef" :persona="persona" />
+        <ChatPage
+            ref="chatPageRef"
+            :persona="persona"
+            @open-saved="showSavedDrawer = true"
+        />
 
         <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views).
          Visibility lives in the shared store; ChatPage entry points toggle it directly. -->
@@ -177,9 +200,25 @@ onUnmounted(() => {
                     v-model:persona="persona"
                     v-model:voice="voice"
                     @close="closeSettings"
+                    @open-saved="() => { closeSettings(); showSavedDrawer = true; }"
                 />
             </div>
         </div>
+
+        <!-- Saved Corrections Drawer (Priority 6.2) -->
+        <SavedCorrectionsDrawer
+            :open="showSavedDrawer"
+            @close="showSavedDrawer = false"
+        />
+
+        <!-- Session Summary Modal (Priority 6.2) -->
+        <SessionSummaryModal
+            :open="showSummary"
+            :messages="summaryMessages"
+            :persona="persona"
+            @close="showSummary = false"
+            @practice-again="onPracticeAgain"
+        />
 
         <ResetModal
             v-if="showReset"
@@ -301,12 +340,12 @@ onUnmounted(() => {
 .chat-scroll-mask {
     mask-image: linear-gradient(
         to bottom,
-        black calc(100% - 24px),
+        black calc(100% - 14px),
         transparent 100%
     );
     -webkit-mask-image: linear-gradient(
         to bottom,
-        black calc(100% - 24px),
+        black calc(100% - 14px),
         transparent 100%
     );
 }

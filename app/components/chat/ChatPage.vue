@@ -3,16 +3,21 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
+import DesktopSidePanel from './DesktopSidePanel.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
+
+const emit = defineEmits<{
+  (e: 'open-saved'): void
+}>()
 
 // Task 1 names used verbatim.
 // Note: mic mode / interrupt / mute are live-controlled from SettingsPopover
 // (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
 // Settings entry points (WelcomeView row, footer gears) call the shared store
 // directly via native listeners, so ChatPage has no settings wiring at all.
-const { messages, status, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
+const { messages, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
 
 // Welcome-view topic choice is forwarded to startCall so the backend builds
@@ -147,50 +152,63 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
     <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
-      <ChatStream :messages="messages" :persona="props.persona" :status="status" />
+      <div class="flex-1 flex overflow-hidden w-full h-full">
+        <!-- Main Chat column (centered) -->
+        <div class="flex-1 flex flex-col min-w-0 max-w-5xl mx-auto px-4 pt-2 pb-0 overflow-hidden w-full h-full">
+          <ChatStream :messages="messages" :persona="props.persona" :status="status" />
 
-      <div
-        v-if="status === 'error'"
-        class="w-full flex flex-col items-center gap-3 py-3"
-      >
-        <div
-          class="w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5"
-          role="alert"
-        >
-          <svg class="w-4 h-4 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-            <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-          </svg>
-          <div class="leading-relaxed">
-            <p class="font-semibold mb-0.5">Connection Failed</p>
-            <p>{{ errorMessage || 'Something went wrong starting the call.' }}</p>
-            <p v-if="isMicDenied" class="mt-1.5 text-rose-600">
-              Microphone access was blocked. Allow mic access in your browser's site settings, then try again.
-            </p>
+          <div
+            v-if="status === 'error'"
+            class="w-full flex flex-col items-center gap-3 py-3"
+          >
+            <div
+              class="w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5"
+              role="alert"
+            >
+              <svg class="w-4 h-4 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
+              </svg>
+              <div class="leading-relaxed">
+                <p class="font-semibold mb-0.5">Connection Failed</p>
+                <p>{{ errorMessage || 'Something went wrong starting the call.' }}</p>
+                <p v-if="isMicDenied" class="mt-1.5 text-rose-600">
+                  Microphone access was blocked. Allow mic access in your browser's site settings, then try again.
+                </p>
+              </div>
+            </div>
+            <button
+              id="retryCallBtn"
+              type="button"
+              class="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-2 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
+              @click="() => startCall()"
+            >
+              Try Again
+            </button>
           </div>
-        </div>
-        <button
-          id="retryCallBtn"
-          type="button"
-          class="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-2 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
-          @click="() => startCall()"
-        >
-          Try Again
-        </button>
-      </div>
 
-      <!-- Voice-First Bottom Controls Footer -->
-      <footer class="w-full shrink-0 bg-canvas pt-1 pb-4">
-        <InputBar
-          v-model:mic-mode="micMode"
-          :is-talking="isTalking"
-          :is-muted="isMuted"
-          :displayed-volume="displayedVolume"
-          :disabled="status === 'idle' || status === 'error'"
-          @press-talk="pressTalk"
-          @release-talk="releaseTalk"
-          @send-text="onSendText"
+          <!-- Voice-First Bottom Controls Footer -->
+          <footer class="w-full shrink-0 bg-canvas pt-1 pb-4">
+            <InputBar
+              v-model:mic-mode="micMode"
+              :conversation-state="conversationState"
+              :is-talking="isTalking"
+              :is-muted="isMuted"
+              :displayed-volume="displayedVolume"
+              :ai-volume="aiVolume"
+              :disabled="status === 'idle' || status === 'error'"
+              @press-talk="pressTalk"
+              @release-talk="releaseTalk"
+              @send-text="onSendText"
+            />
+          </footer>
+        </div>
+
+        <!-- Desktop Side Panel: Collapsible on wide screens >=1200px (Priority 6.3) -->
+        <DesktopSidePanel
+          :messages="messages"
+          @open-saved="emit('open-saved')"
         />
-      </footer>
+      </div>
     </template>
   </main>
 </template>

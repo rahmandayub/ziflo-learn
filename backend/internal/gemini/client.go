@@ -89,7 +89,7 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 		"1. Speak naturally with clear pronunciation and realistic conversational pacing.\n" +
 		"2. Keep spoken responses concise (1 to 2 sentences) to encourage the user to speak more.\n" +
 		"3. If the user makes a minor mistake, gently rephrase naturally in your response without making them feel bad.\n" +
-		"4. If the user is stuck or switches to Indonesian, provide brief guidance in Indonesian and warmly guide them back to the target language."
+		"4. Code-switching: When the learner speaks or types non-English words (such as Indonesian 'Iya, sama'), warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
 
 	if targetLanguage != "" {
 		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, targetLanguage)

@@ -1,17 +1,68 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
+import { useSavedCorrections } from '~/composables/useSavedCorrections'
+import { getGrammarExplanation, type GrammarExplanation } from '~/utils/grammarExplanation'
 
 const props = withDefaults(
   defineProps<{ messages: ChatMsg[]; persona?: string; status?: string }>(),
   { persona: 'Kai', status: 'idle' }
 )
 
+const { isSaved, toggle } = useSavedCorrections()
+
 const scrollEl = ref<HTMLElement | null>(null)
 const showJump = ref(false)
 let pinned = true
 
-const PIN_THRESHOLD_PX = 48
+// Expanded explanation state per message ID
+const expandedTips = ref<Record<number, boolean>>({})
+// Language toggle per message ID: true = Bahasa Indonesia, false = English
+const isIndo = ref<Record<number, boolean>>({})
+
+const toggleTip = (id: number) => {
+  expandedTips.value[id] = !expandedTips.value[id]
+}
+
+const toggleLang = (id: number) => {
+  isIndo.value[id] = !isIndo.value[id]
+}
+
+const dismissTip = (msg: ChatMsg) => {
+  msg.feedbackDismissed = true
+  expandedTips.value[msg.id] = false
+}
+
+const isMsgSaved = (msg: ChatMsg): boolean => {
+  if (!msg.correction) return false
+  return isSaved(msg.correction.original, msg.correction.replacement)
+}
+
+const toggleSaveMsg = (msg: ChatMsg) => {
+  if (!msg.correction) return
+  const exp = getGrammarExplanation(
+    msg.correction.original,
+    msg.correction.replacement,
+    msg.feedback,
+    msg.text
+  )
+  toggle({
+    original: msg.correction.original,
+    corrected: msg.correction.replacement,
+    explanation: exp.rule,
+  })
+}
+
+const getExplanation = (msg: ChatMsg): GrammarExplanation => {
+  return getGrammarExplanation(
+    msg.correction?.original,
+    msg.correction?.replacement,
+    msg.feedback,
+    msg.text
+  )
+}
+
+const PIN_THRESHOLD_PX = 60
 
 const isPinned = (el: HTMLElement) =>
   el.scrollHeight - el.scrollTop - el.clientHeight <= PIN_THRESHOLD_PX
@@ -45,8 +96,6 @@ const splitCorrection = (text: string, original?: string): { text: string; isMat
     if (match.index > lastIndex) {
       parts.push({ text: text.slice(lastIndex, match.index), isMatch: false })
     }
-    // noUncheckedIndexedAccess: match[1] is string | undefined to TS even
-    // though the capture group always participates when exec() matches.
     parts.push({ text: match[1] ?? match[0], isMatch: true })
     lastIndex = regex.lastIndex
   }
@@ -84,10 +133,17 @@ onMounted(() => {
 
 <template>
   <div class="relative flex-1 flex flex-col min-h-0 w-full overflow-hidden">
+    <!-- Live announcement region for accessibility -->
+    <div aria-live="polite" aria-atomic="true" class="sr-only">
+      <template v-if="messages.length > 0">
+        {{ messages[messages.length - 1]?.role === 'kai' ? 'Kai: ' : 'You: ' }}{{ messages[messages.length - 1]?.text }}
+      </template>
+    </div>
+
     <div
       id="chatStream"
       ref="scrollEl"
-      class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 sm:space-y-5 w-full max-w-[860px] mx-auto chat-scroll-mask"
+      class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 sm:space-y-6 w-full max-w-[860px] mx-auto chat-scroll-mask"
       @scroll="onScroll"
     >
       <!-- Connecting / loading skeleton while the first Kai bubble streams in -->
@@ -110,106 +166,223 @@ onMounted(() => {
       <template v-else>
         <div v-for="msg in messages" :key="msg.id">
           <template v-if="!msg.hidden">
-          <!-- Kai message bubble -->
-          <div v-if="msg.role !== 'user'" class="flex items-start space-x-3 sm:space-x-3.5">
-            <img
-              src="/kai-avatar.png"
-              alt="Kai"
-              class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
-            />
-            <div
-              class="bg-surface-soft text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[85%] sm:max-w-[78%] font-display text-lg sm:text-xl md:text-[22px] leading-[1.35] font-normal shadow-2xs border border-border/40 transition-all duration-300 break-words relative"
-              :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
-            >
-              <span>{{ msg.text }}</span>
-            </div>
-          </div>
-
-          <!-- User message bubble -->
-          <div v-else class="flex flex-col items-end space-y-2">
-            <div
-              class="bg-surface text-ink border border-border px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[88%] sm:max-w-[80%] font-display text-lg sm:text-xl md:text-[22px] leading-[1.38] font-normal shadow-2xs transition-all duration-300 break-words"
-              :class="msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : ''"
-            >
-              <!-- Voice message without text transcription -->
+            <!-- Kai message bubble -->
+            <div v-if="msg.role !== 'user'" class="flex items-start space-x-3 sm:space-x-3.5">
+              <img
+                src="/kai-avatar.png"
+                alt="Kai"
+                class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover shrink-0 select-none shadow-2xs mt-0.5 border border-border/80"
+              />
               <div
-                v-if="msg.isVoice && !msg.text"
-                class="flex items-center space-x-2 py-0.5 text-base sm:text-lg font-ui text-ink-muted"
-                aria-label="Voice note"
+                class="bg-surface-soft text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[85%] sm:max-w-[78%] font-ui text-base sm:text-lg md:text-[19px] leading-relaxed font-normal shadow-2xs border border-border/40 transition-all duration-300 break-words relative"
+                :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
               >
-                <svg class="w-5 h-5 text-coral shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                  <line x1="12" x2="12" y1="19" y2="22"></line>
-                </svg>
-                <span>Voice note</span>
-                <span v-if="msg.streaming" class="flex space-x-1 items-center ml-1.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse [animation-delay:150ms]"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse [animation-delay:300ms]"></span>
-                </span>
+                <span>{{ msg.text }}</span>
+              </div>
+            </div>
+
+            <!-- User message bubble -->
+            <div v-else class="flex flex-col items-end space-y-2">
+              <div
+                class="bg-surface text-ink border border-border px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[88%] sm:max-w-[80%] font-ui text-base sm:text-lg md:text-[19px] leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col"
+                :class="msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : ''"
+              >
+                <!-- Voice message without text transcription -->
+                <div
+                  v-if="msg.isVoice && !msg.text"
+                  class="flex items-center space-x-2 py-0.5 text-base sm:text-lg font-ui text-ink-muted"
+                  aria-label="Voice note"
+                >
+                  <svg class="w-5 h-5 text-coral shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                    <line x1="12" x2="12" y1="19" y2="22"></line>
+                  </svg>
+                  <span>Voice note</span>
+                  <span v-if="msg.streaming" class="flex space-x-1 items-center ml-1.5">
+                    <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse [animation-delay:150ms]"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-coral animate-pulse [animation-delay:300ms]"></span>
+                  </span>
+                </div>
+
+                <!-- Message with non-overlapping grammar correction -->
+                <template v-else-if="msg.correction">
+                  <!-- Original utterance with struck-through error -->
+                  <div class="leading-relaxed">
+                    <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="pIdx">
+                      <span v-if="!part.isMatch">{{ part.text }}</span>
+                      <span v-else class="inline-block mx-0.5">
+                        <span class="line-through decoration-coral decoration-2 text-ink-muted bg-coral-soft/90 px-1 py-0.5 rounded font-medium" aria-hidden="true">
+                          {{ part.text }}
+                        </span>
+                        <span class="sr-only">({{ part.text }} corrected to {{ msg.correction.replacement }})</span>
+                      </span>
+                    </template>
+                  </div>
+
+                  <!-- Dedicated, non-overlapping corrected display below -->
+                  <div class="mt-3 pt-2.5 border-t border-border/80 flex flex-col gap-1 w-full">
+                    <div class="flex items-center gap-1.5 text-xs font-bold text-[#D9381E] uppercase tracking-wider" aria-hidden="true">
+                      <svg class="w-3.5 h-3.5 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                        <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                      <span>Corrected</span>
+                    </div>
+                    <div class="text-sm sm:text-base font-semibold text-ink leading-relaxed">
+                      <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="'corr-' + pIdx">
+                        <span v-if="!part.isMatch">{{ part.text }}</span>
+                        <span v-else class="text-[#D9381E] bg-coral-soft px-1.5 py-0.5 rounded font-bold underline decoration-[#D9381E] decoration-2">
+                          {{ msg.correction.replacement }}
+                        </span>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Standard text message -->
+                <template v-else>
+                  <span>{{ msg.text }}</span>
+                </template>
+
+                <!-- Code-switching UI indicator (Priority 6.1) -->
+                <div
+                  v-if="msg.nonEnglishSegment"
+                  class="mt-2.5 pt-2 border-t border-border/60 flex items-center gap-1.5 text-xs font-medium text-amber-900 bg-amber-50 px-2.5 py-1 rounded-lg"
+                >
+                  <span class="font-bold text-amber-700">Translate:</span>
+                  <span>"{{ msg.nonEnglishSegment.english }}"</span>
+                </div>
+
+                <!-- Feedback status indicator on every user bubble (Priority 1.2) -->
+                <div class="self-end mt-2 pt-1 flex items-center min-h-[20px]">
+                  <!-- Pending state: subtle spinner / checking -->
+                  <div
+                    v-if="msg.streaming || msg.feedbackStatus === 'pending'"
+                    class="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted transition-opacity duration-200"
+                    role="status"
+                    aria-label="Checking grammar"
+                  >
+                    <svg class="w-3 h-3 animate-spin text-coral" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    <span>Checking…</span>
+                  </div>
+
+                  <!-- Good state: subtle checkmark -->
+                  <div
+                    v-else-if="msg.feedbackStatus === 'good' && !msg.correction"
+                    class="flex items-center gap-1 text-[11px] font-medium text-emerald-800 bg-emerald-50/80 px-2 py-0.5 rounded-full border border-emerald-200/70 transition-all duration-200"
+                    title="Looks good"
+                    aria-label="Looks good"
+                  >
+                    <svg class="w-3 h-3 text-emerald-600 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>Looks good</span>
+                  </div>
+                </div>
               </div>
 
-              <!-- Message with inline grammar correction annotation -->
-              <template v-else-if="msg.correction">
-                <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="pIdx">
-                  <span v-if="!part.isMatch">{{ part.text }}</span>
-                  <span
-                    v-else
-                    class="relative inline-block mx-1 mt-2"
-                  >
-                    <!-- Floating coral annotated correction with downward arrow -->
-                    <span
-                      class="absolute -top-6 sm:-top-7 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none"
-                      aria-hidden="true"
+              <!-- Interactive Learning Feedback Tip Chip (Priority 1.3, 1.4, 1.5) -->
+              <div
+                v-if="msg.feedback && !msg.feedbackDismissed"
+                class="flex flex-col items-end gap-2 w-full max-w-[88%] sm:max-w-[80%]"
+              >
+                <div
+                  class="bg-yellow text-ink px-3.5 py-2 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] font-ui font-medium shadow-2xs border border-[#f5dc82] w-full"
+                >
+                  <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span class="text-base select-none shrink-0" aria-hidden="true">💡</span>
+                    <span class="break-words font-semibold">{{ msg.feedback }}</span>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <!-- Why? button -->
+                    <button
+                      type="button"
+                      class="px-2.5 py-1 rounded-full text-xs font-semibold bg-white/90 hover:bg-white text-ink border border-amber-300 shadow-2xs transition focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                      :aria-expanded="expandedTips[msg.id] ? 'true' : 'false'"
+                      :aria-controls="'tip-exp-' + msg.id"
+                      @click="toggleTip(msg.id)"
                     >
-                      <span class="text-coral text-xs sm:text-[13px] font-sans font-medium tracking-tight whitespace-nowrap rotate-[-3deg]">
-                        {{ msg.correction.replacement }}
-                      </span>
+                      {{ expandedTips[msg.id] ? 'Hide' : 'Why?' }}
+                    </button>
+
+                    <!-- Save / Bookmark button -->
+                    <button
+                      type="button"
+                      class="p-1 sm:px-2.5 sm:py-1 rounded-full text-xs font-semibold border transition flex items-center gap-1 shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                      :class="isMsgSaved(msg) ? 'bg-coral text-white border-coral' : 'bg-white/90 hover:bg-white text-ink border-amber-300'"
+                      :title="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
+                      :aria-label="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
+                      @click="toggleSaveMsg(msg)"
+                    >
                       <svg
-                        class="w-2.5 h-2.5 text-coral -mt-0.5"
-                        viewBox="0 0 12 12"
-                        fill="none"
+                        class="w-3.5 h-3.5 stroke-[2]"
+                        :class="isMsgSaved(msg) ? 'fill-current' : 'fill-none'"
+                        viewBox="0 0 24 24"
                         stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
                       >
-                        <path d="M6 1v8M3 6l3 3 3-3" />
+                        <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
                       </svg>
-                    </span>
+                      <span class="hidden sm:inline">{{ isMsgSaved(msg) ? 'Saved' : 'Save' }}</span>
+                    </button>
 
-                    <!-- Strikethrough superseded original word -->
-                    <span class="line-through text-correction-muted decoration-coral decoration-1">
-                      {{ part.text }}
-                    </span>
-                    <span class="sr-only">({{ part.text }} corrected to {{ msg.correction.replacement }})</span>
-                  </span>
-                </template>
-              </template>
+                    <!-- Got it / dismiss button -->
+                    <button
+                      type="button"
+                      class="px-2.5 py-1 rounded-full text-xs font-medium text-ink/75 hover:text-ink hover:bg-black/5 transition focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                      title="Got it - dismiss this tip"
+                      aria-label="Got it - dismiss this tip"
+                      @click="dismissTip(msg)"
+                    >
+                      Got it
+                    </button>
+                  </div>
+                </div>
 
-              <!-- Standard text message -->
-              <template v-else>
-                {{ msg.text }}
-              </template>
+                <!-- Expandable Explanation Card with Indonesian Toggle -->
+                <div
+                  v-if="expandedTips[msg.id]"
+                  :id="'tip-exp-' + msg.id"
+                  class="w-full bg-[#FFFBF0] border border-amber-200/90 rounded-2xl p-4 sm:p-5 shadow-xs text-ink space-y-3 font-ui transition-all"
+                >
+                  <div class="flex items-center justify-between border-b border-amber-200/60 pb-2">
+                    <span class="text-xs uppercase font-bold tracking-wider text-amber-900">Grammar Explanation</span>
+                    <button
+                      type="button"
+                      class="text-xs font-semibold text-coral hover:text-[#D9381E] underline cursor-pointer focus:outline-none"
+                      @click="toggleLang(msg.id)"
+                    >
+                      {{ isIndo[msg.id] ? 'Show in English' : 'Show in Bahasa Indonesia' }}
+                    </button>
+                  </div>
+
+                  <!-- Explanation Rule text -->
+                  <p class="text-xs sm:text-sm text-ink leading-relaxed font-normal">
+                    {{ isIndo[msg.id] ? getExplanation(msg).ruleId : getExplanation(msg).rule }}
+                  </p>
+
+                  <!-- One Correct and One Incorrect Example -->
+                  <div class="space-y-2 pt-1">
+                    <div class="flex items-start gap-2 text-xs sm:text-sm text-emerald-950 bg-emerald-50/90 p-2.5 rounded-xl border border-emerald-200/80">
+                      <span class="font-bold text-emerald-700 shrink-0 select-none">✓ Correct:</span>
+                      <span class="font-medium">{{ getExplanation(msg).correctExample }}</span>
+                    </div>
+                    <div class="flex items-start gap-2 text-xs sm:text-sm text-rose-950 bg-rose-50/90 p-2.5 rounded-xl border border-rose-200/80">
+                      <span class="font-bold text-rose-700 shrink-0 select-none">✗ Incorrect:</span>
+                      <span class="line-through decoration-rose-500 font-medium">{{ getExplanation(msg).incorrectExample }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-
-            <!-- Supportive Yellow Learning Feedback Chip -->
-            <div
-              v-if="msg.feedback"
-              class="bg-yellow text-ink px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full inline-flex items-center space-x-1.5 text-xs sm:text-[13px] font-ui font-medium shadow-2xs self-end border border-[#f5dc82]"
-            >
-              <span class="text-sm select-none">💡</span>
-              <span>{{ msg.feedback }}</span>
-              <span class="text-ink font-bold ml-1">✓</span>
-            </div>
-          </div>
           </template>
         </div>
 
-        <!-- Skeleton while Kai is speaking before transcript arrives.
-             Hidden while the last message is an untranscribed voice note:
-             ending that user turn is exactly what triggers the reply. -->
+        <!-- Skeleton while Kai is speaking before transcript arrives -->
         <div
           v-if="status === 'speaking' && messages[messages.length - 1]?.role === 'user' && messages[messages.length - 1]?.text"
           class="flex items-start space-x-3.5"
@@ -226,17 +399,25 @@ onMounted(() => {
             <span class="sr-only">Kai is speaking…</span>
           </div>
         </div>
+
+        <!-- Bottom spacer so final bubble is never clipped by gradient or controls -->
+        <div class="h-14 sm:h-16 w-full shrink-0" aria-hidden="true"></div>
       </template>
     </div>
 
-    <!-- Jump-to-latest pill: shown only when unpinned -->
-    <button
-      v-if="showJump"
-      type="button"
-      class="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-1.5 bg-white border border-border text-xs font-semibold text-ink-muted rounded-full shadow-xs hover:bg-slate-50 transition cursor-pointer"
-      @click="jumpToLatest"
-    >
-      Jump to latest ↓
-    </button>
+    <!-- Jump-to-latest pill: centered just above controls area, shown only when unpinned -->
+    <div v-if="showJump" class="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+      <button
+        type="button"
+        class="px-4 py-2 bg-white/95 backdrop-blur-xs border border-border text-xs font-semibold text-ink rounded-full shadow-md hover:bg-white hover:border-coral/40 transition-all cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        aria-label="Jump to latest message"
+        @click="jumpToLatest"
+      >
+        <span>Jump to latest</span>
+        <svg class="w-3.5 h-3.5 text-coral stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M12 5v14M19 12l-7 7-7-7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
   </div>
 </template>

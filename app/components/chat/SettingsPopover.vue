@@ -17,6 +17,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'open-saved'): void
 }>()
 
 const targetLanguage = defineModel<string>('targetLanguage', { default: 'English' })
@@ -269,6 +270,21 @@ const selectClass =
         </select>
       </div>
 
+      <!-- Saved Corrections Action -->
+      <div class="pt-3 border-t border-slate-100">
+        <button
+          id="popoverSavedBtn"
+          type="button"
+          class="w-full py-2.5 px-3 rounded-xl border border-border bg-slate-50 hover:bg-slate-100 text-ink text-xs font-semibold flex items-center justify-between transition cursor-pointer"
+          @click="emit('open-saved')"
+        >
+          <div class="flex items-center space-x-2">
+            <span class="text-coral">🔖</span>
+            <span>Saved Corrections</span>
+          </div>
+          <span class="text-xs text-ink-muted">View all →</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
