@@ -205,43 +205,6 @@ const selectClass =
         </select>
       </div>
 
-      <!-- Language (welcome minimal: label + picker only) -->
-      <div class="flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div v-if="!props.minimal" class="p-2 bg-sky-50 text-sky-600 rounded-lg">
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <circle cx="12" cy="12" r="10"></circle>
-              <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path>
-              <path d="M2 12h20"></path>
-            </svg>
-          </div>
-          <div>
-            <p class="font-medium" :class="props.minimal ? 'text-ink text-[13px]' : 'text-slate-700'">Language</p>
-            <p v-if="!props.minimal" class="text-xs text-slate-500">Target language · next call</p>
-          </div>
-        </div>
-        <select
-          v-model="targetLanguage"
-          :class="[selectClass, { 'opacity-50': props.disabled }]"
-          :disabled="props.disabled"
-          title="Applies on next call"
-        >
-          <option>English</option>
-          <option>Japanese</option>
-          <option>Spanish</option>
-          <option>French</option>
-          <option>German</option>
-          <option>Mandarin Chinese</option>
-        </select>
-      </div>
 
       <!-- Difficulty (welcome minimal: label + picker only) -->
       <div class="flex items-center justify-between">
