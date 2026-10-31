@@ -26,16 +26,6 @@ const isRecording = computed(() => props.screenState === 'recording')
 // Single transient card in center: feedback hides while recording or while hint panel is open.
 const shouldShowFeedback = computed(() => !isRecording.value && !props.hintOpen)
 
-// Kai translation toggle (frontend-only): labeled control with active state.
-const kaiTranslated = ref<Record<number, boolean>>({})
-const toggleKaiTranslate = (id: number) => {
-  kaiTranslated.value[id] = !kaiTranslated.value[id]
-}
-const latestKaiId = computed(() => {
-  const kais = props.messages.filter((m) => m.role !== 'user' && !m.hidden)
-  return kais.length ? kais[kais.length - 1].id : null
-})
-
 const formatCategoryChip = (msg: ChatMsg): string => {
   const raw = msg.analysis?.errors[0]?.category || msg.correction?.category || 'grammar'
   return raw.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -140,26 +130,6 @@ onMounted(() => {
                 :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
               >
                 <span>{{ msg.text }}</span>
-                <!-- Translate control under latest AI message -->
-                <div v-if="msg.id === latestKaiId" class="mt-2 pt-2 border-t border-border/60">
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full border transition focus:outline-none focus:ring-2 focus:ring-coral/40"
-                    :class="kaiTranslated[msg.id] ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'bg-surface-soft border-border text-ink-muted hover:text-ink'"
-                    :aria-pressed="kaiTranslated[msg.id] ? 'true' : 'false'"
-                    title="Translate tutor's message to Indonesian"
-                    :aria-label="kaiTranslated[msg.id] ? 'Hide Indonesian translation' : 'Translate tutor\u2019s message to Indonesian'"
-                    @click="toggleKaiTranslate(msg.id)"
-                  >
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>
-                    </svg>
-                    <span>{{ kaiTranslated[msg.id] ? '✓ Terjemahkan' : 'Terjemahkan' }}</span>
-                  </button>
-                  <p v-if="kaiTranslated[msg.id]" class="mt-1.5 text-sm text-ink-muted italic leading-relaxed">
-                    Terjemahan Indonesia akan tampil di sini (butuh backend). Gunakan Hint untuk arti cepat. 🌱
-                  </p>
-                </div>
               </div>
             </div>
 

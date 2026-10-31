@@ -50,15 +50,17 @@ test('Hint is a tap-to-expand button, panel gated on visibility', () => {
   assert.match(help, /v-if="isVisible && suggestions\.length/, 'hint panel must render only when explicitly visible')
 })
 
-// Item 6: exactly ONE tutor-message translate control (latest Kai bubble)
-test('Translate control is labeled with tooltip and active state', () => {
+// Item 6: Kai-bubble translation removed (not possible for now). The Hint
+// card keeps its own working Translate-hint toggle (real suggestion data).
+test('No Kai-bubble translate control; Hint keeps its own translate toggle', () => {
   const chat = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
-  // The tutor-message control lives on the Kai bubble only.
-  assert.match(chat, /Terjemahkan/, 'Kai bubble must keep the Terjemahkan control')
-  assert.match(chat, /Translate tutor/, 'Kai bubble must keep the tutor tooltip')
-  assert.match(chat, /aria-pressed/, 'Kai translate must show active/selected state')
-  // The Hint card must not duplicate it: its own toggle is clearly a hint control.
+  // The chat translation feature is gone entirely: no button, no state, no copy.
+  assert.doesNotMatch(chat, /Terjemahkan/, 'Kai bubble must not contain a Terjemahkan control')
+  assert.doesNotMatch(chat, /Translate tutor/, 'Kai bubble must not contain a tutor translate tooltip')
+  assert.doesNotMatch(chat, /kaiTranslated|latestKaiId|toggleKaiTranslate/, 'Kai bubble must not contain translate state')
+  assert.doesNotMatch(chat, /butuh backend|akan tampil di sini/i, 'Kai bubble must not contain placeholder copy')
+  // The Hint card keeps its distinct, working hint-translation toggle.
   assert.doesNotMatch(help, /Translate tutor's message/, 'Hint card must not duplicate the tutor control')
   assert.doesNotMatch(help, /Terjemahkan/, 'Hint card must not reuse the Terjemahkan label')
   assert.match(help, /Translate hint/, 'Hint toggle must carry a distinct hint label')
