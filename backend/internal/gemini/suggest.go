@@ -113,28 +113,34 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 		case 1:
 			return []SuggestionItem{
 				{
-					Text: "Kai asked: " + qClean,
+					Text:          "Kai asked: " + qClean,
+					TranslationID: "Kai bertanya: " + qClean,
 				},
 			}
 		case 2:
 			return []SuggestionItem{
 				{
-					Text: "I usually tend to...",
+					Text:          "I usually tend to...",
+					TranslationID: "Saya biasanya cenderung...",
 				},
 				{
-					Text: "To be honest, I think...",
+					Text:          "To be honest, I think...",
+					TranslationID: "Sejujurnya, menurut saya...",
 				},
 				{
-					Text: "In my experience...",
+					Text:          "In my experience...",
+					TranslationID: "Dari pengalaman saya...",
 				},
 			}
 		default: // Stage 3: full example sentence
 			return []SuggestionItem{
 				{
-					Text: "I'd definitely say I'm more of a morning person these days.",
+					Text:          "I'd definitely say I'm more of a morning person these days.",
+					TranslationID: "Saya pasti mengatakan saya lebih suka pagi hari akhir-akhir ini.",
 				},
 				{
-					Text: "It really depends on my work schedule throughout the week.",
+					Text:          "It really depends on my work schedule throughout the week.",
+					TranslationID: "Itu sangat tergantung pada jadwal kerja saya sepanjang minggu.",
 				},
 			}
 		}
@@ -143,7 +149,7 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 
 // FetchHelpSuggestions generates structured suggestions using Gemini REST API when available,
 // or falls back to GenerateFallbackSuggestions instantly.
-func FetchHelpSuggestions(ctx context.Context, apiKey string, req SuggestHelpRequest) SuggestHelpResponse {
+func FetchHelpSuggestions(ctx context.Context, apiKey string, model string, req SuggestHelpRequest) SuggestHelpResponse {
 	stage := req.Stage
 	if stage < 1 || stage > 3 {
 		stage = 1
@@ -157,20 +163,44 @@ func FetchHelpSuggestions(ctx context.Context, apiKey string, req SuggestHelpReq
 		}
 	}
 
-	// Call small Gemini text model (e.g. gemini-2.5-flash or gemini-1.5-flash)
-	endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=%s", apiKey)
+	cleanModel := strings.TrimSpace(strings.TrimPrefix(model, "models/"))
+	if cleanModel == "" {
+		cleanModel = "gemini-2.5-flash"
+	}
 
-	prompt := fmt.Sprintf(`You are helping an English language learner in a speaking conversation.
+	// Call fast text model via Gemini REST API
+	endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", cleanModel, apiKey)
+
+	var historyLines []string
+	for _, turn := range req.History {
+		t := strings.TrimSpace(turn.Text)
+		if t != "" {
+			role := "User"
+			if strings.EqualFold(turn.Role, "kai") {
+				role = "Kai"
+			}
+			historyLines = append(historyLines, fmt.Sprintf("- %s: %s", role, t))
+		}
+	}
+	historyContext := ""
+	if len(historyLines) > 0 {
+		historyContext = "Recent Conversation History:\n" + strings.Join(historyLines, "\n") + "\n"
+	}
+
+	prompt := fmt.Sprintf(`You are helping an English language learner in a live speaking conversation.
 User Level: %s
 Conversation Topic: %s
-Kai's Last Question: "%s"
+%sKai's Last Question: "%s"
 Scaffolding Stage: %d
-(Stage 1 = gentle nudge / simpler restatement; Stage 2 = sentence starter(s); Stage 3 = full example sentence(s)).
+(Stage 1 = 1-2 gentle hints or simpler ways to think about the question; Stage 2 = 2-3 sentence starter phrases; Stage 3 = 2 distinct full example response sentences).
 
 Requirements:
-- Level beginner: 2 short sentences, provide Indonesian translation in translation_id.
-- Level intermediate: 2-3 sentence starters with different angles, translation optional.
-- Level advanced: keywords, argument ideas, or challenge, no translation.
+- Suggestions must be directly relevant to Kai's last question and conversation context.
+- For Stage 1: provide 1-2 guiding thoughts or restatements.
+- For Stage 2: provide 2-3 sentence starter phrases (e.g. "I feel that...", "From what I see...").
+- For Stage 3: provide 2 distinct, natural full sentences the user can speak directly to Kai as answers.
+- Level beginner & intermediate: provide accurate Indonesian translation in translation_id for every suggestion.
+- Level advanced: no translation needed.
 
 Return ONLY a JSON object with this exact structure:
 {
@@ -178,7 +208,7 @@ Return ONLY a JSON object with this exact structure:
   "suggestions": [
     { "text": "...", "translation_id": "..." }
   ]
-}`, req.Level, req.Topic, req.Question, stage, stage)
+}`, req.Level, req.Topic, historyContext, req.Question, stage, stage)
 
 	bodyData := map[string]interface{}{
 		"contents": []map[string]interface{}{
@@ -191,6 +221,9 @@ Return ONLY a JSON object with this exact structure:
 		"generationConfig": map[string]interface{}{
 			"responseMimeType": "application/json",
 			"temperature":      0.3,
+			"thinkingConfig": map[string]interface{}{
+				"thinkingBudget": 0,
+			},
 		},
 	}
 
@@ -213,7 +246,7 @@ Return ONLY a JSON object with this exact structure:
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := &http.Client{Timeout: 8 * time.Second}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		log.Printf("[SUGGEST HELP] Gemini request failed (%v), using fallback", err)
@@ -273,4 +306,3 @@ Return ONLY a JSON object with this exact structure:
 		Suggestions: parsed.Suggestions,
 	}
 }
-

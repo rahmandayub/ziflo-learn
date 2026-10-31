@@ -89,3 +89,37 @@ func TestServerMessageWithCorrection(t *testing.T) {
 	}
 }
 
+func TestServerMessageWithSuggestions(t *testing.T) {
+	msg := ServerMessage{
+		Type:   "learning_feedback",
+		Status: "correct",
+		Suggestions: &TurnSuggestions{
+			Stage1: []SuggestionItem{
+				{Text: "Think about pets you like.", TranslationID: "Pikirkan tentang hewan peliharaan yang kamu suka."},
+			},
+			Stage2: []SuggestionItem{
+				{Text: "I usually prefer...", TranslationID: "Saya biasanya lebih suka..."},
+			},
+			Stage3: []SuggestionItem{
+				{Text: "I think cats are easier.", TranslationID: "Menurut saya kucing lebih mudah."},
+			},
+		},
+	}
+
+	b, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatalf("Failed to marshal ServerMessage with suggestions: %v", err)
+	}
+
+	var parsed ServerMessage
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatalf("Failed to unmarshal ServerMessage: %v", err)
+	}
+	if parsed.Suggestions == nil {
+		t.Fatal("Expected Suggestions to be non-nil")
+	}
+	if len(parsed.Suggestions.Stage3) != 1 || parsed.Suggestions.Stage3[0].TranslationID != "Menurut saya kucing lebih mudah." {
+		t.Errorf("Unexpected suggestions payload: %+v", parsed.Suggestions)
+	}
+}
+

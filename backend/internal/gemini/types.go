@@ -196,15 +196,22 @@ type ErrorDetail struct {
 	RuleIDHint       string `json:"rule_id_hint,omitempty"`
 }
 
+type TurnSuggestions struct {
+	Stage1 []SuggestionItem `json:"stage_1,omitempty"`
+	Stage2 []SuggestionItem `json:"stage_2,omitempty"`
+	Stage3 []SuggestionItem `json:"stage_3,omitempty"`
+}
+
 type ServerMessage struct {
 	Type          string            `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
 	Status        string            `json:"status,omitempty"`
 	Message       string            `json:"message,omitempty"`
-	Data          string            `json:"data,omitempty"`       // base64 audio chunk
-	Speaker       string            `json:"speaker,omitempty"`    // "kai" | "user" for transcript messages
-	Original      string            `json:"original,omitempty"`   // for learning_feedback
+	Data          string            `json:"data,omitempty"`           // base64 audio chunk
+	Speaker       string            `json:"speaker,omitempty"`        // "kai" | "user" for transcript messages
+	Original      string            `json:"original,omitempty"`       // for learning_feedback
 	CorrectedFull string            `json:"corrected_full,omitempty"` // for learning_feedback
-	Errors        []ErrorDetail     `json:"errors,omitempty"`     // for learning_feedback
-	Correction    *CorrectionDetail `json:"correction,omitempty"` // for backward compatibility
-	Feedback      string            `json:"feedback,omitempty"`   // for backward compatibility
+	Errors        []ErrorDetail     `json:"errors,omitempty"`         // for learning_feedback
+	Suggestions   *TurnSuggestions  `json:"suggestions,omitempty"`    // for learning_feedback
+	Correction    *CorrectionDetail `json:"correction,omitempty"`     // for backward compatibility
+	Feedback      string            `json:"feedback,omitempty"`       // for backward compatibility
 }

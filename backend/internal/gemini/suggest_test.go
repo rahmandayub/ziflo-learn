@@ -15,9 +15,9 @@ func TestBuildFallbackSuggestionsByLevelAndStage(t *testing.T) {
 		{"Beginner", 1, "What did you do yesterday?", 1, true},
 		{"Beginner", 2, "What did you do yesterday?", 2, true},
 		{"Beginner", 3, "What did you do yesterday?", 2, true},
-		{"Intermediate", 1, "What did you do yesterday?", 1, false},
-		{"Intermediate", 2, "What did you do yesterday?", 3, false},
-		{"Intermediate", 3, "What did you do yesterday?", 2, false},
+		{"Intermediate", 1, "What did you do yesterday?", 1, true},
+		{"Intermediate", 2, "What did you do yesterday?", 3, true},
+		{"Intermediate", 3, "What did you do yesterday?", 2, true},
 		{"Advanced", 1, "What did you do yesterday?", 1, false},
 		{"Advanced", 2, "What did you do yesterday?", 2, false},
 		{"Advanced", 3, "What did you do yesterday?", 1, false},
@@ -37,3 +37,25 @@ func TestBuildFallbackSuggestionsByLevelAndStage(t *testing.T) {
 	}
 }
 
+func TestFetchHelpSuggestionsFallbackWhenNoAPIKey(t *testing.T) {
+	req := SuggestHelpRequest{
+		Level:    "Intermediate",
+		Stage:    2,
+		Question: "What is your favorite hobby?",
+		Topic:    "hobbies",
+		History: []ChatMessageTurn{
+			{Role: "user", Text: "Hello"},
+			{Role: "kai", Text: "What is your favorite hobby?"},
+		},
+	}
+	resp := FetchHelpSuggestions(nil, "", "gemini-2.5-flash", req)
+	if resp.Stage != 2 {
+		t.Errorf("Expected stage 2, got %d", resp.Stage)
+	}
+	if len(resp.Suggestions) == 0 {
+		t.Fatalf("Expected suggestions, got none")
+	}
+	if resp.Suggestions[0].TranslationID == "" {
+		t.Errorf("Expected translation_id for Intermediate fallback, got empty")
+	}
+}

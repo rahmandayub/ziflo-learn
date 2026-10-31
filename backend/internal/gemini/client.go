@@ -19,6 +19,7 @@ type LearningFeedbackData struct {
 	Original          string
 	CorrectedFull     string
 	Errors            []ErrorDetail
+	Suggestions       *TurnSuggestions
 	LegacyOriginal    string
 	LegacyReplacement string
 	LegacyFeedback    string
@@ -360,6 +361,66 @@ func (c *Client) buildTools() []Tool {
 								Description: "Category of the correction.",
 								Enum:        []string{"grammar", "vocabulary", "preposition", "tense"},
 							},
+							"suggestions": {
+								Type:        "OBJECT",
+								Description: "Scaffolded response suggestions for the learner to answer Kai's latest question.",
+								Properties: map[string]SchemaProperty{
+									"stage_1": {
+										Type:        "ARRAY",
+										Description: "1-2 guiding hints or ideas to help the learner think of an answer.",
+										Items: &SchemaProperty{
+											Type: "OBJECT",
+											Properties: map[string]SchemaProperty{
+												"text": {
+													Type:        "STRING",
+													Description: "Hint or guiding thought in English.",
+												},
+												"translation_id": {
+													Type:        "STRING",
+													Description: "Indonesian translation.",
+												},
+											},
+											Required: []string{"text"},
+										},
+									},
+									"stage_2": {
+										Type:        "ARRAY",
+										Description: "2-3 sentence starter phrases.",
+										Items: &SchemaProperty{
+											Type: "OBJECT",
+											Properties: map[string]SchemaProperty{
+												"text": {
+													Type:        "STRING",
+													Description: "Sentence starter in English (e.g. 'I usually prefer...').",
+												},
+												"translation_id": {
+													Type:        "STRING",
+													Description: "Indonesian translation.",
+												},
+											},
+											Required: []string{"text"},
+										},
+									},
+									"stage_3": {
+										Type:        "ARRAY",
+										Description: "2 complete example response sentences.",
+										Items: &SchemaProperty{
+											Type: "OBJECT",
+											Properties: map[string]SchemaProperty{
+												"text": {
+													Type:        "STRING",
+													Description: "Full example response sentence in English.",
+												},
+												"translation_id": {
+													Type:        "STRING",
+													Description: "Indonesian translation.",
+												},
+											},
+											Required: []string{"text"},
+										},
+									},
+								},
+							},
 						},
 						Required: []string{"original", "replacement", "feedback"},
 					},
@@ -561,13 +622,47 @@ func (c *Client) readLoop() {
 						status = "correct"
 					}
 
-					log.Printf("[GEMINI LEARNING FEEDBACK] status=%q original=%q corrected_full=%q errors=%d", status, orig, correctedFull, len(errDetails))
+					var turnSugg *TurnSuggestions
+					if rawSugg, ok := fc.Args["suggestions"].(map[string]interface{}); ok {
+						parseItems := func(key string) []SuggestionItem {
+							var res []SuggestionItem
+							if list, ok := rawSugg[key].([]interface{}); ok {
+								for _, itm := range list {
+									if itemMap, ok := itm.(map[string]interface{}); ok {
+										txt, _ := itemMap["text"].(string)
+										tr, _ := itemMap["translation_id"].(string)
+										if strings.TrimSpace(txt) != "" {
+											res = append(res, SuggestionItem{
+												Text:          strings.TrimSpace(txt),
+												TranslationID: strings.TrimSpace(tr),
+											})
+										}
+									}
+								}
+							}
+							return res
+						}
+						s1 := parseItems("stage_1")
+						s2 := parseItems("stage_2")
+						s3 := parseItems("stage_3")
+						if len(s1) > 0 || len(s2) > 0 || len(s3) > 0 {
+							turnSugg = &TurnSuggestions{
+								Stage1: s1,
+								Stage2: s2,
+								Stage3: s3,
+							}
+						}
+					}
+
+					log.Printf("[GEMINI LEARNING FEEDBACK] status=%q original=%q corrected_full=%q errors=%d suggestions=%v",
+						status, orig, correctedFull, len(errDetails), turnSugg != nil)
 					if c.callbacks.OnLearningFeedback != nil {
 						c.callbacks.OnLearningFeedback(LearningFeedbackData{
 							Status:            status,
 							Original:          orig,
 							CorrectedFull:     correctedFull,
 							Errors:            errDetails,
+							Suggestions:       turnSugg,
 							LegacyOriginal:    orig,
 							LegacyReplacement: repl,
 							LegacyFeedback:    feed,
