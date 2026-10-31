@@ -5,6 +5,7 @@ import {
   parseAndValidateAnalysis,
   isMetaUtterance,
   splitFullCorrection,
+  validateStage1Suggestion,
 } from '../app/utils/analysisValidator.ts'
 
 test('isMetaUtterance detects learner meta/help utterances', () => {
@@ -203,5 +204,21 @@ test('splitFullCorrection preserves full prefix and suffix when original and cor
   const corrPrefix = correctedSegments.find((s) => !s.isChanged && s.text.includes('I prefer'))
   assert.ok(corrPrefix, 'Prefix "I prefer" must be preserved in correctedSegments')
 })
+
+test('validateStage1Suggestion ensures stage 1 suggestions are hints and not quoted first-person utterances', () => {
+  // Good hint: unmodified without surrounding quotes
+  const hint = 'Think about activities you can do to beat the heat indoors.'
+  assert.equal(validateStage1Suggestion(hint), 'Think about activities you can do to beat the heat indoors.')
+
+  // Quoted hint: quotes stripped
+  assert.equal(validateStage1Suggestion('"Consider talking about your favorite books"'), 'Consider talking about your favorite books')
+
+  // First-person quoted sentence: transformed into a suggestion hint
+  assert.equal(
+    validateStage1Suggestion('"I usually prefer coffee in the morning"'),
+    'You could mention: preferring coffee in the morning'
+  )
+})
+
 
 

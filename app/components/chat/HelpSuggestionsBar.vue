@@ -32,10 +32,21 @@ const hasAudio = computed(() => LEVEL_CONFIGS[levelKey.value].hasAudio)
 const hasTranslation = computed(() => LEVEL_CONFIGS[levelKey.value].hasTranslation)
 
 const stageLabel = computed(() => {
-  if (props.stage === 1) return 'Idea'
-  if (props.stage === 2) return 'Starter'
-  return 'Example'
+  if (props.stage === 1) return 'Hint'
+  if (props.stage === 2) return 'Start with…'
+  return 'Try saying…'
 })
+
+const formatSuggestionText = (text: string) => {
+  if (props.stage === 1) {
+    return text.replace(/^["'“](.*)["'”]$/, '$1').trim()
+  }
+  if (props.stage === 2) {
+    return text.replace(/^["'“](.*)["'”]$/, '$1').trim()
+  }
+  const unquoted = text.replace(/^["'“](.*)["'”]$/, '$1').trim()
+  return `"${unquoted}"`
+}
 </script>
 
 <template>
@@ -94,43 +105,67 @@ const stageLabel = computed(() => {
       </div>
     </div>
 
-    <!-- Scaffolded Help Chips Container -->
+    <!-- Scaffolded Help Chips Container (Bounded height with internal scroll) -->
     <div
       v-if="isVisible && suggestions.length > 0"
-      class="w-full max-w-2xl mx-auto bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-2.5 sm:p-3 shadow-md space-y-2 animate-fade-in"
+      class="w-full max-w-2xl mx-auto bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 sm:p-3.5 shadow-md space-y-2.5 animate-fade-in max-h-[35vh] overflow-y-auto"
       role="region"
       aria-label="Suggested responses"
       aria-live="polite"
     >
-      <div class="flex items-center justify-between text-xs text-ink-muted px-1">
-        <div class="flex items-center gap-1.5">
-          <span class="text-sm select-none" aria-hidden="true">💡</span>
-          <span class="font-bold text-ink">Try saying…</span>
-          <span class="text-[11px] font-semibold bg-surface-soft px-1.5 py-0.5 rounded text-ink-muted border border-border/50">
-            Stage {{ stage }}: {{ stageLabel }}
-          </span>
+      <div class="flex items-center justify-between text-xs text-ink-muted px-1 border-b border-border/40 pb-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-sm select-none shrink-0" aria-hidden="true">💡</span>
+          <span class="font-bold text-ink text-xs sm:text-sm shrink-0">{{ stageLabel }}</span>
+          <!-- Stage dots (1 of 3) -->
+          <div
+            class="flex items-center gap-1 ml-1"
+            role="status"
+            :aria-label="`Stage ${stage} of 3`"
+            title="Stage dots"
+          >
+            <span
+              v-for="dot in 3"
+              :key="'dot-' + dot"
+              class="w-2 h-2 rounded-full transition-colors duration-200"
+              :class="dot <= stage ? 'bg-coral' : 'bg-border'"
+              aria-hidden="true"
+            ></span>
+            <span class="sr-only">Stage {{ stage }} of 3</span>
+          </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <!-- Translation toggle for beginner/intermediate -->
+        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <!-- Translation toggle for beginner/intermediate (min 44x44px target) -->
           <button
             v-if="hasTranslation"
             type="button"
-            class="text-[11px] font-medium text-ink-muted hover:text-coral transition underline cursor-pointer focus:outline-none"
+            class="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-full border border-border bg-white hover:bg-slate-50 text-ink text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+            :aria-pressed="showIndonesian ? 'true' : 'false'"
+            :title="showIndonesian ? 'Show in English' : 'Show Indonesian translation'"
+            :aria-label="showIndonesian ? 'Switch to English' : 'Switch to Indonesian translation'"
             @click="emit('toggle-indonesian')"
           >
-            {{ showIndonesian ? 'Hide Indonesian' : 'Arti ID' }}
+            <svg class="w-3.5 h-3.5 stroke-[2] text-coral" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="m5 8 6 6"/>
+              <path d="m4 14 6-6 2-3"/>
+              <path d="M2 5h12"/>
+              <path d="M7 2h1"/>
+              <path d="m22 22-5-10-5 10"/>
+              <path d="M14 18h6"/>
+            </svg>
+            <span class="font-bold">{{ showIndonesian ? 'EN' : 'ID' }}</span>
           </button>
 
-          <!-- Dismiss help bar -->
+          <!-- Dismiss help bar (min 44x44px target) -->
           <button
             type="button"
-            class="p-1 rounded text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer focus:outline-none focus:ring-1 focus:ring-coral/40"
+            class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
             title="Dismiss suggestions"
             aria-label="Dismiss suggestions"
             @click="emit('dismiss')"
           >
-            <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
@@ -144,11 +179,11 @@ const stageLabel = computed(() => {
           v-for="(s, sIdx) in suggestions"
           :key="'sugg-' + sIdx"
           type="button"
-          class="px-3 py-1.5 rounded-xl text-xs sm:text-[13px] font-medium bg-canvas hover:bg-coral-soft hover:text-coral hover:border-coral/40 border border-border text-ink transition-all shadow-2xs cursor-pointer flex flex-col items-start gap-0.5 text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
+          class="px-3 py-2 rounded-xl text-xs sm:text-[13px] font-medium bg-canvas hover:bg-coral-soft hover:text-coral hover:border-coral/40 border border-border text-ink transition-all shadow-2xs cursor-pointer flex flex-col items-start gap-0.5 text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
           :title="'Select suggestion: ' + s.text"
           @click="emit('select-suggestion', s)"
         >
-          <span class="leading-snug">"{{ s.text }}"</span>
+          <span class="leading-snug">{{ formatSuggestionText(s.text) }}</span>
           <span
             v-if="showIndonesian && s.translation_id"
             class="text-[11px] text-ink-muted font-normal block leading-tight italic"
@@ -161,7 +196,7 @@ const stageLabel = computed(() => {
         <button
           v-if="stage < 3"
           type="button"
-          class="px-2.5 py-1.5 rounded-full text-xs font-semibold text-coral bg-coral-soft hover:bg-coral hover:text-white transition shadow-2xs cursor-pointer flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40"
+          class="min-h-[44px] px-3 py-2 rounded-full text-xs font-semibold text-coral bg-coral-soft hover:bg-coral hover:text-white transition shadow-2xs cursor-pointer flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40"
           title="Get more specific help"
           @click="emit('advance-stage')"
         >
@@ -169,15 +204,20 @@ const stageLabel = computed(() => {
         </button>
       </div>
 
-      <!-- Small controls row: Try without help toggle -->
-      <div class="flex items-center justify-between pt-1 px-1 border-t border-border/40 text-[11px] text-ink-muted">
+      <!-- Footer controls row: Give me more time button -->
+      <div class="flex items-center justify-between pt-2 px-1 border-t border-border/40 text-xs">
         <button
           type="button"
-          class="hover:text-ink transition cursor-pointer underline flex items-center gap-1 focus:outline-none"
-          :class="tryWithoutHelp ? 'text-coral font-semibold' : ''"
+          class="min-h-[44px] px-4 py-2 rounded-full border border-border bg-surface-soft hover:bg-slate-100 text-xs font-semibold text-ink transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+          :class="tryWithoutHelp ? 'text-coral border-coral/50 bg-coral-soft' : ''"
+          :aria-pressed="tryWithoutHelp ? 'true' : 'false'"
           @click="emit('toggle-try-without-help')"
         >
-          <span>{{ tryWithoutHelp ? '✓ Extended silence mode active (+6s)' : 'Try without help (extend timer)' }}</span>
+          <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>{{ tryWithoutHelp ? '✓ Extra time added (+6s)' : 'Give me more time' }}</span>
         </button>
       </div>
     </div>

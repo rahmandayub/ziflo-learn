@@ -53,6 +53,32 @@ export function isMetaUtterance(text?: string): boolean {
   return META_PATTERNS.some((pattern) => pattern.test(trimmed))
 }
 
+/**
+ * Validates stage-1 suggestion text to ensure it provides a conversational hint or idea
+ * and never appears as a quoted first-person utterance.
+ */
+export function validateStage1Suggestion(text: string): string {
+  if (!text) return ''
+  let cleaned = text.trim()
+  // Strip surrounding quotes
+  cleaned = cleaned.replace(/^["'“](.*)["'”]$/, '$1').trim()
+
+  // If formatted as a first-person quoted statement:
+  const firstPersonPrefer = /^I\s+(?:usually\s+)?prefer\s+(.*)/i.exec(cleaned)
+  if (firstPersonPrefer) {
+    const rest = firstPersonPrefer[1]
+    const gerund = rest.startsWith('to ') ? rest.slice(3) : rest
+    return `You could mention: preferring ${gerund}`
+  }
+
+  const firstPersonGeneral = /^I\s+(?:am|feel|like|think|stay|enjoy|usually)\s+(.*)/i.exec(cleaned)
+  if (firstPersonGeneral) {
+    return `Consider talking about: ${firstPersonGeneral[1]}`
+  }
+
+  return cleaned
+}
+
 const VALID_CATEGORIES: Set<string> = new Set([
   'verb_form',
   'missing_verb',

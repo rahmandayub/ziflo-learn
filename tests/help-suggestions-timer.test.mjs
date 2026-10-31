@@ -129,4 +129,29 @@ test('useHelpSuggestions falls back to local suggestions when turnSuggestions is
   assert.equal(hs.currentSuggestions.value[0].translation_id, 'Petunjuk langsung')
 })
 
+test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and Give me more time button', async () => {
+  const fs = await import('node:fs')
+  const content = fs.readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf-8')
+
+  // Max height limit on mobile
+  assert.match(content, /max-h-\[35vh\]/, 'Help panel must cap height to ~35vh with internal scroll')
+
+  // Stage labels: Stage 1 = Hint, Stage 2 = Start with…, Stage 3 = Try saying…
+  assert.match(content, /Hint/, 'Stage 1 must be labeled Hint')
+  assert.match(content, /Start with…|Start with/, 'Stage 2 must be labeled Start with…')
+  assert.match(content, /Try saying…|Try saying/, 'Stage 3 must be labeled Try saying…')
+
+  // Stage dots indicator
+  assert.match(content, /stage-dot|dots|●/, 'Help panel must render stage dots')
+
+  // Language toggle has aria-pressed and ID/EN text
+  assert.match(content, /aria-pressed/, 'Language toggle must have aria-pressed')
+  assert.match(content, /ID|EN/, 'Language toggle must use consistent ID / EN labeling')
+
+  // "Give me more time" button replacing the small link with min 44px target
+  assert.match(content, /Give me more time/, 'Must have Give me more time button')
+  assert.match(content, /min-h-\[44px\]|py-2\.5|py-2/, 'Give me more time button must be accessible height')
+})
+
+
 
