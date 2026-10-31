@@ -133,8 +133,9 @@ test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and 
   const fs = await import('node:fs')
   const content = fs.readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf-8')
 
-  // Max height limit on mobile
-  assert.match(content, /max-h-\[35vh\]/, 'Help panel must cap height to ~35vh with internal scroll')
+  // Max height limit on mobile (Tahap1 compact: 28vh, legacy 35vh both ok) + 24px gap from mic
+  assert.match(content, /max-h-\[28vh\]|max-h-\[35vh\]/, 'Help panel must cap height with internal scroll')
+  assert.match(content, /mb-6/, 'Hint panel must keep >=24px spacing from mic')
 
   // Stage labels: Stage 1 = Hint, Stage 2 = Start with…, Stage 3 = Try saying…
   assert.match(content, /Hint/, 'Stage 1 must be labeled Hint')
@@ -144,9 +145,9 @@ test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and 
   // Stage dots indicator
   assert.match(content, /stage-dot|dots|●/, 'Help panel must render stage dots')
 
-  // Language toggle has aria-pressed and ID/EN text
+  // Language toggle has aria-pressed and labeled Terjemahkan (Tahap1, not bare ID)
   assert.match(content, /aria-pressed/, 'Language toggle must have aria-pressed')
-  assert.match(content, /ID|EN/, 'Language toggle must use consistent ID / EN labeling')
+  assert.match(content, /Terjemahkan/, 'Translate toggle must use Terjemahkan label')
 
   // "Give me more time" button replacing the small link with min 44px target
   assert.match(content, /Give me more time/, 'Must have Give me more time button')

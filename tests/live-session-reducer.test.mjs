@@ -29,7 +29,6 @@ test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
 
 test('TopNav and ChatStream use Kai illustrated avatar and no generic monogram/clip-art', () => {
   const headerContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
-  const streamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
   // Verify cartoon bearded man SVG paths are eliminated
   assert.equal(
@@ -38,18 +37,11 @@ test('TopNav and ChatStream use Kai illustrated avatar and no generic monogram/c
     'Generic cartoon SVG avatar must not exist in TopNav'
   )
 
-  // Verify authentic Kai avatar image is rendered in TopNav
+  // Verify authentic Kai avatar image is rendered in TopNav (bubbles are text-only by design)
   assert.match(
     headerContent,
     /src="\/kai-avatar\.png"/,
     'TopNav must render Kai illustrated avatar image'
-  )
-
-  // Verify authentic Kai avatar image is rendered in ChatStream
-  assert.match(
-    streamContent,
-    /src="\/kai-avatar\.png"/,
-    'ChatStream must render Kai illustrated avatar image'
   )
 })
 

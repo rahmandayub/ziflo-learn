@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
@@ -7,6 +7,7 @@ import DesktopSidePanel from './DesktopSidePanel.vue'
 import HelpSuggestionsBar from './HelpSuggestionsBar.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 import { useHelpSuggestions } from '~/composables/useHelpSuggestions'
+import { useScreenState } from '~/composables/useScreenState'
 
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
@@ -54,7 +55,22 @@ const onStart = (topic?: string) => {
   startCall(topic)
 }
 
+const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
+const showMobileNotes = ref(false)
+
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
+// Highlight sync: clicking corrected text in bubble scrolls to panel card.
+const highlightId = ref<number | null>(null)
+const onSeekCorrection = (id: number) => {
+  highlightId.value = id
+  if (typeof document === 'undefined') return
+  const el = document.getElementById(`panel-${id}`) || document.getElementById(`msg-${id}`)
+  if (!el) return
+  const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+  el.classList.add('ring-4', 'ring-coral/50', 'ring-offset-2')
+  setTimeout(() => el.classList.remove('ring-4', 'ring-coral/50', 'ring-offset-2'), 1500)
+}
 
 // Single volume source for footer/focus visuals.
 // Text mode forces 0; speaking forces 0 for mic waveform (DESIGN.md §5:
@@ -179,9 +195,16 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
       <div class="flex-1 flex overflow-hidden w-full h-full relative">
-        <!-- Main Chat column (centered in available space with spacing to panel) -->
-        <div class="flex-1 flex flex-col min-w-0 max-w-4xl mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full xl:pr-6">
-          <ChatStream :messages="messages" :persona="props.persona" :status="status" />
+        <!-- Main Chat column: balanced center ~700px, re-centers when panel hidden -->
+        <div class="flex-1 flex flex-col min-w-0 max-w-[700px] mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full">
+          <ChatStream
+            :messages="messages"
+            :persona="props.persona"
+            :status="status"
+            :screen-state="screenState"
+            :hint-open="isHelpVisible"
+            @seek-correction="onSeekCorrection"
+          />
 
           <div
             v-if="status === 'error'"
@@ -212,9 +235,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             </button>
           </div>
 
-          <!-- Scaffolded Help Suggestions Bar (Priority 6) -->
+          <!-- Scaffolded Help Suggestions Bar: compact, auto-hides while recording -->
           <HelpSuggestionsBar
-            v-if="status !== 'idle' && status !== 'error'"
+            v-if="status !== 'idle' && status !== 'error' && screenState !== 'recording'"
             :suggestions="currentSuggestions"
             :stage="currentStage"
             :is-visible="isHelpVisible"
@@ -224,6 +247,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             :active-read-text="activeSuggestionToRead"
             :active-read-translation="activeSuggestionTranslation"
             :show-indonesian="showIndonesian"
+            :screen-state="screenState"
             @select-suggestion="selectSuggestionToRead"
             @advance-stage="advanceStage"
             @dismiss="dismissHelp"
@@ -234,10 +258,11 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           />
 
           <!-- Voice-First Bottom Controls Footer -->
-          <footer class="w-full shrink-0 bg-canvas pt-1 pb-4">
+          <footer class="w-full shrink-0 bg-canvas pt-1 pb-4 max-w-[700px] mx-auto">
             <InputBar
               v-model:mic-mode="micMode"
               :conversation-state="conversationState"
+              :screen-state="screenState"
               :is-talking="isTalking"
               :is-muted="isMuted"
               :displayed-volume="displayedVolume"
@@ -247,14 +272,55 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               @release-talk="releaseTalk"
               @send-text="onSendText"
             />
+            <!-- Mobile Live Notes entry (bottom sheet trigger, <xl only) -->
+            <div class="xl:hidden flex justify-center pt-2">
+              <button
+                type="button"
+                class="text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
+                :aria-expanded="showMobileNotes ? 'true' : 'false'"
+                aria-label="Open Live Notes bottom sheet"
+                @click="showMobileNotes = !showMobileNotes"
+              >
+                📝 Live Notes
+              </button>
+            </div>
           </footer>
         </div>
 
-        <!-- Desktop Side Panel: Collapsible on wide screens >=1200px (Priority 6.3) -->
-        <DesktopSidePanel
-          :messages="messages"
-          @open-saved="emit('open-saved')"
-        />
+        <!-- Desktop Side Panel: collapsible >=1200px, chat re-centers when hidden -->
+        <div class="hidden xl:flex shrink-0 h-full overflow-hidden">
+          <DesktopSidePanel
+            :messages="messages"
+            :screen-state="screenState"
+            :highlight-id="highlightId"
+            @open-saved="emit('open-saved')"
+          />
+        </div>
+        <!-- Mobile bottom sheet for Live Notes (<xl) -->
+        <div
+          v-if="showMobileNotes"
+          class="xl:hidden fixed inset-x-3 bottom-28 z-30 max-h-[45vh] overflow-y-auto rounded-2xl border border-border bg-canvas shadow-2xl"
+          role="dialog"
+          aria-label="Live Notes bottom sheet"
+        >
+          <DesktopSidePanel
+            :messages="messages"
+            :screen-state="screenState"
+            :highlight-id="highlightId"
+            force-visible
+            @open-saved="emit('open-saved')"
+          />
+          <div class="sticky bottom-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
+            <button
+              type="button"
+              class="text-xs font-semibold px-4 py-2 rounded-full border border-border bg-white focus:outline-none focus:ring-2 focus:ring-coral/40"
+              aria-label="Close Live Notes bottom sheet"
+              @click="showMobileNotes = false"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </div>
     </template>
   </main>

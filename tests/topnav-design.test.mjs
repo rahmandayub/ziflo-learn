@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs'
 
 test('TopNav header matches conversation design specification', () => {
   const content = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+  const screenState = readFileSync('app/composables/useScreenState.ts', 'utf8')
 
-  // Kai identity with listening dot
+  // Kai identity with listening dot (labels live in single-source screenState)
   assert.match(content, /Kai/, 'Must display persona name Kai')
-  assert.match(content, /Listening|Ready/, 'Must display status text')
+  assert.match(content + screenState, /Listening|Ready/, 'Must display status text')
+  assert.match(content, /useScreenState|statusLabel/, 'TopNav must consume single-source status')
   assert.match(content, /End/, 'Must have End call action')
 
   // Must use illustrated avatar image instead of generic monogram

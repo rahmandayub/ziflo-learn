@@ -4,9 +4,15 @@ import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { splitFullCorrection, type ErrorSpan } from '~/utils/analysisValidator'
 
-const props = defineProps<{
-  messages: ChatMsg[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    messages: ChatMsg[]
+    screenState?: string
+    highlightId?: number | null
+    forceVisible?: boolean
+  }>(),
+  { screenState: '', highlightId: null, forceVisible: false }
+)
 
 const emit = defineEmits<{
   (e: 'open-saved'): void
@@ -105,6 +111,36 @@ const getPanelSegments = (msg: ChatMsg) => {
   return splitFullCorrection(msg.text, correctedFull, dummyErrors).correctedSegments
 }
 
+const getOriginalSegments = (msg: ChatMsg) => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    return splitFullCorrection(msg.text, msg.analysis.corrected_full, msg.analysis.errors).originalSegments
+  }
+  const orig = msg.correction?.original || ''
+  const repl = msg.correction?.replacement || ''
+  const dummyErrors: ErrorSpan[] = orig && repl ? [{
+    span_original: orig,
+    span_corrected: repl,
+    category: (msg.correction?.category || 'other') as any,
+    rule: msg.feedback || '',
+    example_correct: repl,
+    example_incorrect: orig,
+  }] : []
+  const correctedFull = repl && msg.text.includes(orig) ? msg.text.replace(orig, repl) : (repl || msg.text)
+  return splitFullCorrection(msg.text, correctedFull, dummyErrors).originalSegments
+}
+
+// Related tip for Why? expansion: matched by error category so tip lives with its correction.
+const tipForCategory = (cat?: string): string | null => {
+  const c = (cat || '').toLowerCase()
+  if (c.includes('preposition')) return "Pair prepositions naturally: 'on' for days (on Monday), 'at' for points (at school), 'in' for areas (in town)."
+  if (c.includes('tense')) return 'For yesterday or finished actions, shift action words to past forms (went, bought, was).'
+  if (c.includes('verb') || c.includes('missing')) return "Every sentence needs a verb. For identity, use 'I am a…' or 'I feel…'."
+  if (c.includes('article')) return "Use 'a'/'an' before singular countable nouns (a night owl, an early bird)."
+  if (c.includes('agreement')) return 'He/she/it takes -s in present (she likes, he goes).'
+  if (c.includes('word_choice') || c.includes('vocab')) return 'Prefer natural collocations: make a mistake (not do a mistake).'
+  return null
+}
+
 const getRule = (msg: ChatMsg): string => {
   return msg.analysis?.errors[0]?.rule || msg.feedback || 'Rephrased for standard English grammar.'
 }
@@ -178,10 +214,10 @@ const dismissTip = () => {
 </script>
 
 <template>
-  <!-- Rendered only on wide screens (>= 1200px / xl breakpoint) -->
+  <!-- Desktop: parent controls xl visibility; mobile bottom-sheet uses force-visible -->
   <aside
-    class="hidden xl:flex flex-col border-l border-border/80 bg-canvas transition-all duration-300 shrink-0 h-full overflow-hidden select-none relative"
-    :class="isCollapsed ? 'w-14' : 'w-80 2xl:w-[340px]'"
+    class="flex flex-col border-l border-border/80 bg-canvas transition-all duration-300 shrink-0 h-full overflow-hidden select-none relative"
+    :class="[isCollapsed && !forceVisible ? 'w-14' : 'w-80 2xl:w-[340px]', forceVisible ? '!w-full !border-l-0' : '']"
     aria-label="Practice notes and corrections side panel"
   >
     <!-- Live Toast Banner inside side panel -->
@@ -235,7 +271,7 @@ const dismissTip = () => {
         <span class="text-lg select-none" aria-hidden="true">💡</span>
         <span
           v-if="sessionCorrections.length > 0"
-          class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-coral text-white text-[10px] font-bold flex items-center justify-center shadow-xs"
+          class="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-coral text-white text-xs font-bold flex items-center justify-center shadow-xs"
           :aria-label="sessionCorrections.length + ' corrections'"
         >
           {{ sessionCorrections.length }}
@@ -255,8 +291,8 @@ const dismissTip = () => {
       </button>
     </div>
 
-    <!-- Expanded View Content -->
-    <div v-else class="flex-1 overflow-y-auto p-4 space-y-5">
+    <!-- Expanded View Content: dimmed while recording to reduce reading load -->
+    <div v-else class="flex-1 overflow-y-auto p-4 space-y-5" :class="screenState === 'recording' ? 'opacity-60 pointer-events-none' : ''">
       <!-- Live Corrections Section -->
       <div class="space-y-3">
         <div class="flex items-center justify-between">
@@ -274,21 +310,25 @@ const dismissTip = () => {
         </div>
 
         <div v-if="sessionCorrections.length === 0" class="p-4 rounded-xl bg-surface border border-border/70 text-center shadow-2xs">
-          <p class="text-[13px] text-ink-muted">No errors yet! Speaking fluently.</p>
+          <p class="text-sm text-ink-muted">No errors yet! Speaking fluently. 🌱</p>
         </div>
 
         <div v-else class="space-y-2.5">
           <div
             v-for="msg in sessionCorrections"
             :key="'panel-' + msg.id"
-            class="p-3.5 rounded-xl bg-surface border border-border text-[13px] space-y-2 shadow-2xs transition-all hover:border-border/90"
+            :id="'panel-' + msg.id"
+            tabindex="-1"
+            class="p-3.5 rounded-xl bg-surface border text-sm space-y-2 shadow-2xs transition-all hover:border-border/90 focus:outline-none focus:ring-2 focus:ring-coral/40"
+            :class="highlightId === msg.id ? 'border-coral ring-4 ring-coral/40' : 'border-border'"
           >
             <!-- Header row: Category pill + Bookmark button -->
             <div class="flex items-center justify-between gap-2">
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-full text-[11px] font-bold tracking-wider bg-surface-soft text-ink-muted border border-border/60 hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="px-2 py-0.5 rounded-full text-xs font-bold tracking-wider bg-surface-soft text-ink-muted border border-border/60 hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :title="'Click to view in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
+                :aria-label="'View correction in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
                 @click="scrollToMessage(msg.id)"
               >
                 {{ formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}
@@ -330,9 +370,18 @@ const dismissTip = () => {
               </div>
             </div>
 
-            <!-- Compact corrected sentence: NO strikethrough, changed spans bolded -->
+            <!-- Original sentence with error marked, then corrected -->
+            <div class="text-sm text-ink-muted leading-relaxed">
+              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">You said:</span>
+              <div class="mt-0.5">
+                <template v-for="(part, pIdx) in getOriginalSegments(msg)" :key="'porig-' + pIdx">
+                  <span v-if="!part.isError">{{ part.text }}</span>
+                  <span v-else class="line-through decoration-rose-400 font-medium">{{ part.text }}</span>
+                </template>
+              </div>
+            </div>
             <div
-              class="text-[13px] sm:text-sm text-ink leading-relaxed cursor-pointer select-text"
+              class="text-sm text-ink leading-relaxed cursor-pointer select-text"
               @click="scrollToMessage(msg.id)"
             >
               <template v-for="(part, pIdx) in getPanelSegments(msg)" :key="'pcorr-' + pIdx">
@@ -342,16 +391,17 @@ const dismissTip = () => {
             </div>
 
             <!-- One-line general rule -->
-            <p class="text-xs text-ink-muted leading-relaxed font-normal">
+            <p class="text-sm text-ink-muted leading-relaxed font-normal">
               {{ getRule(msg) }}
             </p>
 
-            <!-- Why? toggle button to show example pair -->
+            <!-- Why? text/secondary with chevron -->
             <div class="pt-1 flex items-center justify-between border-t border-border/40">
               <button
                 type="button"
-                class="text-xs font-semibold text-coral hover:text-[#D9381E] cursor-pointer focus:outline-none focus:underline flex items-center gap-1"
+                class="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 rounded flex items-center gap-1 px-1 py-1"
                 :aria-expanded="expandedExamples[msg.id] ? 'true' : 'false'"
+                :aria-controls="'why-' + msg.id"
                 @click="toggleExamples(msg.id)"
               >
                 <span>Why?</span>
@@ -368,10 +418,11 @@ const dismissTip = () => {
               </button>
             </div>
 
-            <!-- Expanded Example Pair -->
+            <!-- Expanded Why?: examples + related speaking tip inside -->
             <div
               v-if="expandedExamples[msg.id]"
-              class="pt-2 space-y-1.5 text-xs animate-fade-in"
+              :id="'why-' + msg.id"
+              class="pt-2 space-y-1.5 text-sm animate-fade-in"
             >
               <div class="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/70 text-emerald-950 flex items-start gap-1.5">
                 <span class="font-bold text-emerald-700 shrink-0">✓</span>
@@ -381,14 +432,21 @@ const dismissTip = () => {
                 <span class="font-bold text-rose-700 shrink-0">✗</span>
                 <span class="font-medium leading-relaxed">{{ getExamples(msg).incorrect }}</span>
               </div>
+              <div
+                v-if="tipForCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
+                class="p-2 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-950 flex items-start gap-1.5 text-xs"
+              >
+                <span aria-hidden="true">💡</span>
+                <span class="leading-relaxed"><strong>Speaking tip:</strong> {{ tipForCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Contextual, Rotating, Dismissible Speaking Tip -->
+      <!-- Standalone tip only when no correction relates: dismissible, non-persistent -->
       <div
-        v-if="!tipDismissed"
+        v-if="!tipDismissed && sessionCorrections.length === 0"
         class="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200/80 space-y-1.5 text-xs shadow-2xs relative"
       >
         <div class="flex items-center justify-between">

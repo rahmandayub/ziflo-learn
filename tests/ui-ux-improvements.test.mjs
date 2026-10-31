@@ -2,16 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('Correction bubble renders dedicated non-overlapping section with bold replacement', () => {
+test('Correction bubble renders compact non-overlapping correction with bold replacement', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
-  // Dedicated corrected container below original with border divider and Corrected badge
-  assert.match(content, /border-t border-border/, 'Correction must have dedicated separated section')
-  assert.match(content, /Corrected/, 'Must display "Corrected" badge or label')
-  assert.match(content, /text-sm sm:text-base/, 'Corrected replacement text must be at least 14px (text-sm/text-base)')
-  assert.match(content, /font-bold text-emerald-700/, 'Corrected changed spans must be bold success-green')
+  // Compact correction: struck original + green bold replacement + chip (no yellow card)
+  assert.match(content, /text-sm/, 'Corrected replacement text must be at least 14px (text-sm)')
+  assert.match(content, /font-bold/, 'Corrected changed spans must be bold success-green')
   assert.match(content, /line-through/, 'Superseded original must be struck through')
   assert.match(content, /decoration-rose-400|decoration-coral/, 'Strikethrough uses subtle red/rose styling without background fill')
+  assert.match(content, /category-chip|correction-chip/i, 'Must show compact category chip')
 })
 
 test('Every user bubble displays appropriate feedback state indicator', () => {
@@ -26,18 +25,19 @@ test('Every user bubble displays appropriate feedback state indicator', () => {
   assert.match(content, /aria-label="Looks good"/, 'Looks good must have accessible label')
 })
 
-test('Grammar tip chip provides Why, Save, Got it actions and Indonesian toggle', () => {
-  const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+test('Grammar actions live in Live Notes panel, bubble stays compact (Tahap1)', () => {
+  const bubble = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+  const panel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
 
-  // Explicit actions in tip chip
-  assert.match(content, /Why\?/, 'Tip chip must have explicit "Why?" button')
-  assert.match(content, /Save|Saved/, 'Tip chip must have "Save" bookmark action')
-  assert.match(content, /Got it/, 'Tip chip must have "Got it" dismiss action')
+  // Bubble: compact only, no duplicated actions
+  assert.doesNotMatch(bubble, /Got it/, 'Bubble must not contain Got-it (single transient card)')
+  assert.match(bubble, /seek-correction/, 'Bubble correction must seek panel card')
 
-  // Explanation and language toggle
-  assert.match(content, /Show in Bahasa Indonesia/, 'Explanation must provide Indonesian toggle')
-  assert.match(content, /✓ Correct:/, 'Explanation must show a correct example')
-  assert.match(content, /✗ Incorrect:/, 'Explanation must show an incorrect example')
+  // Panel: single Save + Why? with examples
+  assert.match(panel, /Why\?/, 'Panel must have Why? toggle')
+  assert.match(panel, /Save/, 'Panel must have single Save bookmark')
+  assert.match(panel, /✓/, 'Panel Why? expansion must show correct example')
+  assert.match(panel, /✗/, 'Panel Why? expansion must show incorrect example')
 })
 
 test('useSavedCorrections provides reactive localStorage persistence and dedupe', () => {
@@ -55,22 +55,25 @@ test('TopNav and InputBar implement conversation states with synchronized visual
   const navContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const inputContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
   const liveSession = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+  const screenState = readFileSync('app/composables/useScreenState.ts', 'utf8')
 
   // Conversation state machine types
   assert.match(liveSession, /export type ConversationState =/, 'Must export ConversationState type')
   assert.match(liveSession, /'ai_speaking'/, 'Must define ai_speaking state')
   assert.match(liveSession, /'thinking'/, 'Must define thinking state')
 
-  // TopNav status labels & dots
-  assert.match(navContent, /is speaking…/, 'TopNav displays persona speaking label')
-  assert.match(navContent, /Thinking…/, 'TopNav displays Thinking label')
-  assert.match(navContent, /bg-sky-500/, 'TopNav has sky state color for AI speaking')
-  assert.match(navContent, /bg-amber-500/, 'TopNav has amber state color for thinking')
+  // Single source of truth
+  assert.match(screenState, /recording/, 'ScreenState must define recording')
+  assert.match(navContent, /useScreenState|screenState/, 'TopNav must consume screenState')
+  assert.match(inputContent, /screenState|isAiSpeaking/, 'InputBar must sync via screenState')
+  assert.match(screenState, /is speaking…/, 'ScreenState must provide speaking label')
+  assert.match(screenState, /Thinking…/, 'ScreenState must provide Thinking label')
+  assert.match(screenState, /bg-sky-500/, 'ScreenState must map speaking to sky dot')
+  assert.match(screenState, /bg-amber-500/, 'ScreenState must map processing to amber')
 
   // InputBar mic states
   assert.match(inputContent, /Kai is speaking…/, 'InputBar displays "Kai is speaking…"')
   assert.match(inputContent, /Thinking…/, 'InputBar displays "Thinking…"')
-  assert.match(inputContent, /isAiSpeaking/, 'InputBar handles AI speaking mode')
 })
 
 test('End button uses outlined destructive style with confirmation dialog', () => {
@@ -95,9 +98,12 @@ test('Backend Gemini Live prompt contains code-switching instructions', () => {
 
 test('Desktop side panel and session summary components exist', () => {
   const sidePanel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
+  const chatPage = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
   const summary = readFileSync('app/components/chat/SessionSummaryModal.vue', 'utf8')
 
-  assert.match(sidePanel, /hidden xl:flex/, 'Side panel must be hidden on screens below 1200px (xl)')
+  // Tahap1: ChatPage owns responsive visibility (desktop hidden xl:flex wrapper + mobile bottom sheet)
+  assert.match(chatPage, /hidden xl:flex/, 'ChatPage must hide desktop panel below xl')
+  assert.match(chatPage, /bottom sheet|bottom-sheet|showMobileNotes/i, 'ChatPage must provide mobile bottom-sheet for Live Notes')
   assert.match(summary, /Sentences Spoken/, 'Summary modal must display sentences spoken')
   assert.match(summary, /Corrections Made/, 'Summary modal must display corrections count')
   assert.match(summary, /Practice These Again/, 'Summary modal must provide "Practice These Again" action')

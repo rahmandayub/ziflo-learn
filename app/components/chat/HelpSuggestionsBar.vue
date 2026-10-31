@@ -3,17 +3,21 @@ import { computed } from 'vue'
 import type { HelpSuggestion } from '~/composables/useHelpSuggestions'
 import { LEVEL_CONFIGS } from '~/composables/useHelpSuggestions'
 
-const props = defineProps<{
-  suggestions: HelpSuggestion[]
-  stage: 1 | 2 | 3
-  isVisible: boolean
-  isRequesting: boolean
-  userLevel: string
-  tryWithoutHelp: boolean
-  activeReadText: string | null
-  activeReadTranslation?: string | null
-  showIndonesian: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    suggestions: HelpSuggestion[]
+    stage: 1 | 2 | 3
+    isVisible: boolean
+    isRequesting: boolean
+    userLevel: string
+    tryWithoutHelp: boolean
+    activeReadText: string | null
+    activeReadTranslation?: string | null
+    showIndonesian: boolean
+    screenState?: string
+  }>(),
+  { screenState: '' }
+)
 
 const emit = defineEmits<{
   (e: 'select-suggestion', suggestion: HelpSuggestion): void
@@ -50,11 +54,11 @@ const formatSuggestionText = (text: string) => {
 </script>
 
 <template>
-  <div class="w-full flex flex-col items-center pointer-events-auto px-4 select-none">
+  <div class="w-full flex flex-col items-center pointer-events-auto px-4 select-none max-w-[700px] mx-auto">
     <!-- Active suggestion display to say to Kai -->
     <div
-      v-if="activeReadText"
-      class="mb-2 max-w-xl mx-auto w-full bg-emerald-50 border border-emerald-200 text-ink rounded-2xl px-4 py-2.5 shadow-xs flex items-center justify-between gap-3 animate-fade-in"
+      v-if="activeReadText && screenState !== 'recording'"
+      class="mb-2 max-w-[680px] mx-auto w-full bg-emerald-50 border border-emerald-200 text-ink rounded-2xl px-4 py-2.5 shadow-xs flex items-center justify-between gap-3 animate-fade-in"
       role="region"
       aria-label="Sentence to say to Kai"
       aria-live="polite"
@@ -105,10 +109,10 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Scaffolded Help Chips Container (Bounded height with internal scroll) -->
+    <!-- Compact hint panel anchored above mic: mb-6 keeps >=24px from mic button -->
     <div
-      v-if="isVisible && suggestions.length > 0"
-      class="w-full max-w-2xl mx-auto bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 sm:p-3.5 shadow-md space-y-2.5 animate-fade-in max-h-[35vh] overflow-y-auto"
+      v-if="isVisible && suggestions.length > 0 && screenState !== 'recording'"
+      class="w-full max-w-[680px] mx-auto mb-6 bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 shadow-md space-y-2.5 animate-fade-in max-h-[28vh] overflow-y-auto"
       role="region"
       aria-label="Suggested responses"
       aria-live="polite"
@@ -136,17 +140,18 @@ const formatSuggestionText = (text: string) => {
         </div>
 
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <!-- Translation toggle for beginner/intermediate (min 44x44px target) -->
+          <!-- Translate toggle: labeled control with active state -->
           <button
             v-if="hasTranslation"
             type="button"
-            class="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-full border border-border bg-white hover:bg-slate-50 text-ink text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+            class="min-h-[44px] px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+            :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
             :aria-pressed="showIndonesian ? 'true' : 'false'"
-            :title="showIndonesian ? 'Show in English' : 'Show Indonesian translation'"
-            :aria-label="showIndonesian ? 'Switch to English' : 'Switch to Indonesian translation'"
+            title="Translate tutor's message to Indonesian"
+            :aria-label="showIndonesian ? 'Hide Indonesian translation' : 'Translate tutor\u2019s message to Indonesian'"
             @click="emit('toggle-indonesian')"
           >
-            <svg class="w-3.5 h-3.5 stroke-[2] text-coral" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <path d="m5 8 6 6"/>
               <path d="m4 14 6-6 2-3"/>
               <path d="M2 5h12"/>
@@ -154,7 +159,7 @@ const formatSuggestionText = (text: string) => {
               <path d="m22 22-5-10-5 10"/>
               <path d="M14 18h6"/>
             </svg>
-            <span class="font-bold">{{ showIndonesian ? 'EN' : 'ID' }}</span>
+            <span class="font-bold">{{ showIndonesian ? '✓ Terjemahkan' : 'Terjemahkan' }}</span>
           </button>
 
           <!-- Dismiss help bar (min 44x44px target) -->
@@ -186,31 +191,34 @@ const formatSuggestionText = (text: string) => {
           <span class="leading-snug">{{ formatSuggestionText(s.text) }}</span>
           <span
             v-if="showIndonesian && s.translation_id"
-            class="text-[11px] text-ink-muted font-normal block leading-tight italic"
+            class="text-xs text-ink-muted font-normal block leading-tight italic"
           >
             {{ s.translation_id }}
           </span>
         </button>
 
-        <!-- More help button to advance stage -->
+        <!-- More help: secondary text button -->
         <button
           v-if="stage < 3"
           type="button"
-          class="min-h-[44px] px-3 py-2 rounded-full text-xs font-semibold text-coral bg-coral-soft hover:bg-coral hover:text-white transition shadow-2xs cursor-pointer flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40"
-          title="Get more specific help"
+          class="min-h-[44px] px-3 py-2 rounded-full text-xs font-semibold text-[#D9381E] hover:bg-coral-soft transition cursor-pointer flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40"
+          title="Show more specific hints and sentence starters"
+          aria-label="Show more specific hints"
           @click="emit('advance-stage')"
         >
           <span>More help →</span>
         </button>
       </div>
 
-      <!-- Footer controls row: Give me more time button -->
+      <!-- Footer controls row: Give me more time = tertiary/ghost -->
       <div class="flex items-center justify-between pt-2 px-1 border-t border-border/40 text-xs">
         <button
           type="button"
-          class="min-h-[44px] px-4 py-2 rounded-full border border-border bg-surface-soft hover:bg-slate-100 text-xs font-semibold text-ink transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
-          :class="tryWithoutHelp ? 'text-coral border-coral/50 bg-coral-soft' : ''"
+          class="min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40 border border-dashed"
+          :class="tryWithoutHelp ? 'text-[#D9381E] border-coral/50 bg-coral-soft' : 'text-ink-muted border-border hover:text-ink hover:bg-black/5'"
           :aria-pressed="tryWithoutHelp ? 'true' : 'false'"
+          title="Add 6 more seconds before hints appear"
+          aria-label="Give me more time before hints appear"
           @click="emit('toggle-try-without-help')"
         >
           <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -222,19 +230,20 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Manual "Need help?" chip when help is not currently shown -->
+    <!-- Compact Hint button near mic when help hidden -->
     <div
-      v-else-if="!activeReadText"
+      v-else-if="!activeReadText && screenState !== 'recording'"
       class="flex items-center justify-center min-h-[30px]"
     >
       <button
         type="button"
-        class="text-xs font-medium text-ink-muted hover:text-coral bg-surface/80 hover:bg-surface px-3 py-1 rounded-full border border-border/60 transition cursor-pointer shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="text-xs font-semibold text-ink-muted hover:text-ink bg-surface hover:bg-coral-soft px-3.5 py-1.5 rounded-full border border-border transition cursor-pointer shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
         title="Get suggestions or sentence starters"
+        aria-label="Show hint suggestions"
         @click="emit('manual-trigger')"
       >
         <span class="select-none" aria-hidden="true">💡</span>
-        <span>Need help?</span>
+        <span>Hint</span>
       </button>
     </div>
   </div>

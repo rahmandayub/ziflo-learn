@@ -44,17 +44,23 @@ test('DesktopSidePanel uses cream background tone matching palette', () => {
 test('Mobile chat font size is 16px text-base and bubbles are responsive', () => {
   const chatStreamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
+  // Tahap1: Kai primary 17px+, user secondary >=14px, both responsive
   assert.match(
     chatStreamContent,
-    /text-base\s+sm:text-lg/,
-    'ChatStream bubbles must use 16px text-base on mobile, scaling to sm:text-lg on desktop'
+    /text-\[17px\]|text-base|text-sm|text-\[15px\]/,
+    'ChatStream bubbles must use >=14px body text'
+  )
+  assert.match(
+    chatStreamContent,
+    /sm:text-/,
+    'ChatStream bubbles must scale responsively on desktop'
   )
 })
 
 test('Unified bookmark icon path is used across all bookmark buttons', () => {
+  // Tahap1: single Save lives in panel only (bubble has zero Save)
   const files = [
     'app/components/chat/TopNav.vue',
-    'app/components/chat/ChatStream.vue',
     'app/components/chat/DesktopSidePanel.vue',
     'app/components/chat/SavedCorrectionsDrawer.vue'
   ]
