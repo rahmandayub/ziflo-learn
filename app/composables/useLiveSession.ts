@@ -89,6 +89,7 @@ export const EMPTY_VOICE_TTL_MS = 8000
 // A PTT hold only counts as a turn after sustained voice energy: isolated
 // noise spikes must not open a bubble or end a turn. One chunk is ~80ms.
 export const MIN_PTT_VOICED_CHUNKS = 3
+export const MIN_SPEECH_RMS = 0.03
 
 export const PERSONA_OPTIONS = ['Kai', 'Elena', 'Kenji'] as const
 export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
@@ -126,6 +127,14 @@ function createLiveSession() {
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
   const isWaitingAi = ref(false) // Between user turn-end and Kai's first response
+  let waitingAiTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearWaitingAiTimer = () => {
+    if (waitingAiTimer !== null) {
+      clearTimeout(waitingAiTimer)
+      waitingAiTimer = null
+    }
+  }
 
   // Settings dialog visibility. Lives in the shared store (single source of
   // truth) so every entry point (welcome row, footer gears) toggles the same
@@ -349,6 +358,14 @@ function createLiveSession() {
     console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete`)
     resetInterruptState()
     isWaitingAi.value = true
+    clearWaitingAiTimer()
+    waitingAiTimer = setTimeout(() => {
+      if (isWaitingAi.value) {
+        console.log('[LIVE] AI response timeout (6s) — resetting isWaitingAi to idle')
+        isWaitingAi.value = false
+        clearWaitingAiTimer()
+      }
+    }, 6000)
   }
 
   // Returns true if this chunk should be treated as a barge-in.
@@ -396,6 +413,8 @@ function createLiveSession() {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (!oldVal && newVal) {
       isWaitingAi.value = false
+    clearWaitingAiTimer()
+      clearWaitingAiTimer()
       // Guard: stale Text→PTT switches must not fire a turn_start.
       if (micMode.value !== 'push_to_talk') return
       // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
@@ -413,6 +432,8 @@ function createLiveSession() {
       if (micMode.value !== 'push_to_talk') return
       if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS) {
         console.log(`[LIVE] PTT released with no sustained voice (${pttChunkCount} chunks, ${pttVoicedCount} voiced, ${droppedChunkCount} dropped) — cancelling turn`)
+        isWaitingAi.value = false
+        clearWaitingAiTimer()
         dropEmptyVoicePlaceholders()
         syncTranscript()
         resetInterruptState()
@@ -559,6 +580,7 @@ function createLiveSession() {
       aiGapTimer = null
     }
     isWaitingAi.value = false
+    clearWaitingAiTimer()
     openTurnActive = false
     openSentCount = 0
     openGatedCount = 0
@@ -634,7 +656,9 @@ function createLiveSession() {
             // but only a chunk above the gate opens the user's voice bubble.
             if (rms >= noiseThreshold.value) {
               if (pttVoicedCount === MIN_PTT_VOICED_CHUNKS - 1) ensureUserPlaceholder()
-              pttVoicedCount++
+              if (rms >= MIN_SPEECH_RMS) {
+                pttVoicedCount++
+              }
             }
             if (pttChunkCount <= 3 || pttChunkCount % 25 === 1) {
               console.log(`[LIVE] PTT chunk #${pttChunkCount} (${pcmBuffer.byteLength} bytes, rms=${rms.toFixed(4)}) -> ws`)
@@ -773,6 +797,7 @@ function createLiveSession() {
           aiGapTimer = null
         }
         isWaitingAi.value = false
+    clearWaitingAiTimer()
         openTurnActive = false
         openSentCount = 0
         openGatedCount = 0
@@ -833,6 +858,7 @@ function createLiveSession() {
             case 'audio':
               if (msg.data) {
                 isWaitingAi.value = false
+    clearWaitingAiTimer()
                 expectingMoreChunks = true
                 if (aiGapTimer) {
                   clearTimeout(aiGapTimer)
@@ -917,6 +943,7 @@ function createLiveSession() {
               player.stopAll()
               aiTurnActive.value = false
               isWaitingAi.value = false
+    clearWaitingAiTimer()
               // §7.7: freeze the cut-off Kai bubble with …; next user
               // transcript starts (or reuses) the barge-in user bubble.
               finalizeInterruptedKai()
@@ -938,6 +965,7 @@ function createLiveSession() {
                 aiTurnActive.value = false
               }
               isWaitingAi.value = false
+    clearWaitingAiTimer()
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               for (const m of messages.value) {
@@ -1032,6 +1060,7 @@ function createLiveSession() {
       aiGapTimer = null
     }
     isWaitingAi.value = false
+    clearWaitingAiTimer()
     openTurnActive = false
     openSentCount = 0
     openGatedCount = 0
@@ -1077,6 +1106,14 @@ function createLiveSession() {
     finalizeAllStreaming()
     dropEmptyVoicePlaceholders()
     isWaitingAi.value = true
+    clearWaitingAiTimer()
+    waitingAiTimer = setTimeout(() => {
+      if (isWaitingAi.value) {
+        console.log('[LIVE] AI text response timeout (6s) — resetting isWaitingAi to idle')
+        isWaitingAi.value = false
+        clearWaitingAiTimer()
+      }
+    }, 6000)
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
     pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false, feedbackStatus: 'pending' })
     syncTranscript()
