@@ -401,6 +401,7 @@ function createLiveSession() {
       // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
       // No user bubble yet: a press that carries no voice must stay invisible.
       console.log('[LIVE] PTT pressed. Sending turn_start...')
+      currentTurnSuggestions.value = null
       pttChunkCount = 0
       pttVoicedCount = 0
       droppedChunkCount = 0
@@ -667,10 +668,13 @@ function createLiveSession() {
           }
           if (tryBargeIn(rms, thresh, 'open-mic')) {
             const isNewUserTurn = !openTurnActive
+            if (isNewUserTurn) {
+              currentTurnSuggestions.value = null
+              ensureUserPlaceholder()
+            }
             openSentCount++
             openTurnActive = true
             openLastVoiceAt = now
-            if (isNewUserTurn) ensureUserPlaceholder()
             if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
               openLastLogAt = Date.now()
               console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}) -> ws [interrupting]`)
@@ -697,10 +701,13 @@ function createLiveSession() {
             }
           }
           const isNewUserTurn = !openTurnActive
+          if (isNewUserTurn) {
+            currentTurnSuggestions.value = null
+            ensureUserPlaceholder()
+          }
           openSentCount++
           openTurnActive = true
           openLastVoiceAt = now
-          if (isNewUserTurn) ensureUserPlaceholder()
           if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
             openLastLogAt = Date.now()
             console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}, thresh=${thresh}) -> ws`)
@@ -1061,6 +1068,7 @@ function createLiveSession() {
   const sendText = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed) return
+    currentTurnSuggestions.value = null
     // Optimistic user bubble: snappy text mode even before server echo.
     // Backend does not echo text_chunk as user transcript, so no duplicate.
     // Finalize ALL streaming bubbles first (including a live Kai bubble) so

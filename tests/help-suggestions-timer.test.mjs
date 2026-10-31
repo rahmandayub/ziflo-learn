@@ -65,3 +65,68 @@ test('useHelpSuggestions does not make HTTP fetch calls and consumes live turn s
     'useHelpSuggestions must accept turnSuggestions from Gemini Live WebSocket'
   )
 })
+
+test('useHelpSuggestions handles isTalking transition without cancelInFlight error', async () => {
+  const vue = await import('vue')
+  const { useHelpSuggestions } = await import('../app/composables/useHelpSuggestions.ts')
+  const status = vue.ref('listening')
+  const conversationState = vue.ref('listening')
+  const userLevel = vue.ref('Intermediate')
+  const messages = vue.ref([])
+  const turnSuggestions = vue.ref(null)
+  const isMuted = vue.ref(false)
+  const isTalking = vue.ref(false)
+
+  const hs = useHelpSuggestions({
+    status,
+    conversationState,
+    userLevel,
+    messages,
+    turnSuggestions,
+    isMuted,
+    isTalking,
+  })
+
+  // When learner talks, it should clear timer without ReferenceError: cancelInFlight is not defined
+  assert.doesNotThrow(() => {
+    isTalking.value = true
+  })
+  await vue.nextTick()
+})
+
+test('useHelpSuggestions falls back to local suggestions when turnSuggestions is null and uses live when present', async () => {
+  const vue = await import('vue')
+  const { useHelpSuggestions } = await import('../app/composables/useHelpSuggestions.ts')
+  const status = vue.ref('listening')
+  const conversationState = vue.ref('listening')
+  const userLevel = vue.ref('Intermediate')
+  const messages = vue.ref([])
+  const turnSuggestions = vue.ref(null)
+  const isMuted = vue.ref(false)
+  const isTalking = vue.ref(false)
+
+  const hs = useHelpSuggestions({
+    status,
+    conversationState,
+    userLevel,
+    messages,
+    turnSuggestions,
+    isMuted,
+    isTalking,
+  })
+
+  hs.triggerHelpManually()
+  assert.equal(hs.isHelpVisible.value, true)
+  assert.ok(hs.currentSuggestions.value.length > 0)
+  assert.ok(hs.currentSuggestions.value[0].translation_id, 'Fallback must have Indonesian translation')
+
+  // When turnSuggestions provides live suggestions
+  turnSuggestions.value = {
+    stage_1: [{ text: 'Live hint', translation_id: 'Petunjuk langsung' }],
+  }
+  hs.triggerHelpManually()
+  assert.equal(hs.currentSuggestions.value[0].text, 'Live hint')
+  assert.equal(hs.currentSuggestions.value[0].translation_id, 'Petunjuk langsung')
+})
+
+

@@ -251,11 +251,10 @@ export function useHelpSuggestions(options: {
     }
   })
 
-  // Watch voice activity: reset timer immediately and cancel request
+  // Watch voice activity: reset timer immediately
   watch(isTalking, (talking) => {
     if (talking) {
       clearTimer()
-      cancelInFlight()
       if (hasUsedHelpThisTurn.value) {
         // Mark latest pending user message as assisted
         const last = messages.value[messages.value.length - 1]

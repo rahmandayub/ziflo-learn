@@ -623,8 +623,8 @@ func (c *Client) readLoop() {
 						}
 					}
 
-					// Self-verification fallback: if corrected_full equals original, status is correct
-					if strings.EqualFold(strings.TrimSpace(orig), strings.TrimSpace(correctedFull)) {
+					// Self-verification fallback: if corrected_full equals original and not meta/kickoff, status is correct
+					if status != "not_applicable" && strings.EqualFold(strings.TrimSpace(orig), strings.TrimSpace(correctedFull)) {
 						status = "correct"
 					}
 
