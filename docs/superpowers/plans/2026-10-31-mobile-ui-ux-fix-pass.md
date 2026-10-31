@@ -367,3 +367,4 @@ git commit -m "style: unify bookmark icon, add touch detection, and apply safe-a
 git add docs/superpowers/qa/2026-10-31-mobile-ui-ux-qa-report.md
 git commit -m "docs: add mobile UI/UX multi-width QA report"
 ```
+
