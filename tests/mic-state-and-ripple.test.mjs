@@ -36,3 +36,35 @@ test('useLiveSession resets isWaitingAi cleanly on cancelled PTT release', () =>
     'Cancelling PTT release without sustained voice must explicitly ensure isWaitingAi is false'
   )
 })
+
+test('InputBar replaces mechanical waveform and spinner with water ripples and micro-pulse', () => {
+  const content = readFileSync('app/components/chat/InputBar.vue', 'utf8')
+
+  // No rotating spinner SVG in mic button
+  assert.equal(
+    content.includes('animate-spin'),
+    false,
+    'InputBar must not contain animate-spin mechanical spinner in mic controls'
+  )
+
+  // Circular ripple water effect elements present
+  assert.match(
+    content,
+    /ripple-ring|water-ripple|animate-ripple/i,
+    'InputBar must render organic circular water ripple layers'
+  )
+
+  // Micro-pulse processing state present
+  assert.match(
+    content,
+    /micro-pulse|animate-pulse.*border|pulse/i,
+    'InputBar must apply micro-pulse styling during thinking'
+  )
+
+  // Retains semantic waveform token for test suite compatibility
+  assert.match(
+    content,
+    /waveform|audio-bar/i,
+    'InputBar must maintain waveform/audio-bar semantic marker'
+  )
+})

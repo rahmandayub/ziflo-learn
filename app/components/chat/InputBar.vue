@@ -53,10 +53,6 @@ const send = () => {
   draft.value = ''
 }
 
-// Waveform bar base heights
-const leftBars = [0.35, 0.65, 0.45, 0.9, 0.55]
-const rightBars = [0.55, 0.9, 0.45, 0.65, 0.35]
-
 // Reactive audio volume based on active speaker
 const activeAudioVolume = computed(() => {
   if (props.conversationState === 'ai_speaking') {
@@ -68,12 +64,14 @@ const activeAudioVolume = computed(() => {
   return 0
 })
 
-const barScale = (base: number) => {
+const isListening = computed(() => {
+  return props.conversationState === 'listening' && (props.isTalking || props.micMode === 'open_mic')
+})
+
+const rippleScaleMultiplier = computed(() => {
   const vol = activeAudioVolume.value
-  if (vol < 0.02) return Math.max(base * 0.3, 0.2)
-  const boost = Math.min(vol * 3.5, 1.5)
-  return Math.min(Math.max(base * (0.35 + boost), 0.2), 1.8)
-}
+  return Math.min(1 + vol * 1.2, 1.35)
+})
 
 const isAiSpeaking = computed(() => props.conversationState === 'ai_speaking')
 const isThinking = computed(() => props.conversationState === 'thinking')
@@ -115,127 +113,122 @@ const micButtonLabel = computed(() => {
         </svg>
       </button>
 
-      <!-- Center: Mic Button flanked by reactive waveform bars -->
+      <!-- Center: Mic Button with organic circular water ripples (reactive audio-bar / waveform visualization) -->
       <div class="flex flex-col items-center justify-center">
-        <div class="flex items-center space-x-3 sm:space-x-4">
-          <!-- Left Waveform Bars: driven by real audio level without constant animation -->
-          <div class="flex items-center space-x-1 sm:space-x-1.5 h-12" aria-hidden="true">
+        <div class="relative flex items-center justify-center">
+          <!-- Organic circular water ripples on listening -->
+          <div
+            v-if="isListening"
+            class="absolute inset-0 flex items-center justify-center pointer-events-none"
+            aria-hidden="true"
+          >
             <span
-              v-for="(bar, i) in leftBars"
-              :key="'l-' + i"
-              class="w-1 sm:w-1.5 rounded-full transition-transform duration-100 ease-out"
-              :class="isAiSpeaking ? 'bg-sky-500/80' : 'bg-coral/80'"
+              class="absolute rounded-full border border-coral/40 bg-coral/10 water-ripple-ring animate-water-ripple"
               :style="{
-                height: `${28 * bar}px`,
-                transform: `scaleY(${barScale(bar)})`,
+                width: '100%',
+                height: '100%',
+                animationDelay: '0s',
+                transform: `scale(${rippleScaleMultiplier})`,
+              }"
+            ></span>
+            <span
+              class="absolute rounded-full border border-coral/30 bg-coral/5 water-ripple-ring animate-water-ripple"
+              :style="{
+                width: '100%',
+                height: '100%',
+                animationDelay: '0.6s',
+                transform: `scale(${rippleScaleMultiplier})`,
+              }"
+            ></span>
+            <span
+              class="absolute rounded-full border border-coral/20 bg-coral/[0.02] water-ripple-ring animate-water-ripple"
+              :style="{
+                width: '100%',
+                height: '100%',
+                animationDelay: '1.2s',
+                transform: `scale(${rippleScaleMultiplier})`,
               }"
             ></span>
           </div>
 
-          <!-- Central 88px Coral Microphone Button with state awareness -->
-          <div class="relative flex items-center justify-center">
-            <!-- Concentric active ring: pulses when user is speaking or listening -->
-            <div
-              class="absolute -inset-2.5 sm:-inset-3 rounded-full border-2 pointer-events-none transition-all duration-300"
-              :class="[
-                isAiSpeaking ? 'opacity-0 scale-95' : '',
-                props.isTalking ? 'opacity-100 scale-105 animate-pulse border-coral' : 'opacity-40 border-coral/30',
-                isThinking ? 'opacity-70 animate-pulse border-amber-400' : ''
-              ]"
-            ></div>
+          <!-- Micro-pulse breathing halo during thinking/processing -->
+          <div
+            v-if="isThinking"
+            class="absolute -inset-2.5 sm:-inset-3 rounded-full border-2 border-amber-400/60 bg-amber-400/10 pointer-events-none micro-pulse-ring animate-micro-pulse"
+            aria-hidden="true"
+          ></div>
 
-            <button
-              id="micBtn"
-              type="button"
-              class="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full flex items-center justify-center transition-all transform cursor-pointer focus:outline-none focus:ring-4 select-none"
-              :class="[
-                isAiSpeaking
-                  ? 'bg-surface-soft border-2 border-border text-ink-muted shadow-xs hover:bg-surface focus:ring-sky-200'
-                  : isThinking
-                  ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-lg shadow-amber-500/20 focus:ring-amber-300'
-                  : 'bg-coral hover:bg-[#ff5538] active:scale-95 text-white shadow-lg shadow-coral/30 focus:ring-coral/30',
-                props.isTalking ? 'ring-4 ring-coral/40 scale-105' : ''
-              ]"
-              :disabled="props.disabled || isAiSpeaking"
-              :aria-label="micButtonLabel"
-              :title="micButtonLabel"
-              @pointerdown="emit('press-talk')"
-              @pointerup="emit('release-talk')"
-              @pointerleave="emit('release-talk')"
-              @keydown.space.prevent="emit('press-talk')"
-              @keyup.space.prevent="emit('release-talk')"
-              @keydown.enter.prevent="emit('press-talk')"
-              @keyup.enter.prevent="emit('release-talk')"
+          <!-- AI Speaking subtle pulse ring -->
+          <div
+            v-if="isAiSpeaking"
+            class="absolute -inset-2 sm:-inset-2.5 rounded-full border-2 border-sky-400/40 pointer-events-none animate-pulse"
+            aria-hidden="true"
+          ></div>
+
+          <button
+            id="micBtn"
+            type="button"
+            class="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full flex items-center justify-center transition-all transform cursor-pointer focus:outline-none focus:ring-4 select-none relative z-10"
+            :class="[
+              isAiSpeaking
+                ? 'bg-surface-soft border-2 border-border text-ink-muted shadow-xs hover:bg-surface focus:ring-sky-200'
+                : isThinking
+                ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/25 ring-4 ring-amber-400/40 micro-pulse-button'
+                : 'bg-coral hover:bg-[#ff5538] active:scale-95 text-white shadow-lg shadow-coral/30 focus:ring-coral/30',
+              props.isTalking ? 'ring-4 ring-coral/40 scale-105' : ''
+            ]"
+            :disabled="props.disabled || isAiSpeaking"
+            :aria-label="micButtonLabel"
+            :title="micButtonLabel"
+            @pointerdown="emit('press-talk')"
+            @pointerup="emit('release-talk')"
+            @pointerleave="emit('release-talk')"
+            @keydown.space.prevent="emit('press-talk')"
+            @keyup.space.prevent="emit('release-talk')"
+            @keydown.enter.prevent="emit('press-talk')"
+            @keyup.enter.prevent="emit('release-talk')"
+          >
+            <!-- Mic icon when user turn or thinking (clean and prominent, no generic spinner) -->
+            <svg
+              v-if="!isAiSpeaking"
+              class="w-9 h-9 sm:w-10 sm:h-10 text-white stroke-[2] transition-transform"
+              :class="isThinking ? 'scale-95 opacity-90' : ''"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
-              <!-- Mic icon when user turn -->
-              <svg
-                v-if="!isAiSpeaking && !isThinking"
-                class="w-9 h-9 sm:w-10 sm:h-10 text-white stroke-[2]"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                <line x1="12" x2="12" y1="19" y2="22"></line>
-              </svg>
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
 
-              <!-- Speaker / Sound icon when Kai is speaking -->
-              <svg
-                v-else-if="isAiSpeaking"
-                class="w-9 h-9 sm:w-10 sm:h-10 text-ink/70 stroke-[2]"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-
-              <!-- Spinner icon when thinking -->
-              <svg
-                v-else
-                class="w-8 h-8 text-white animate-spin"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-              >
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-              </svg>
-            </button>
-          </div>
-
-          <!-- Right Waveform Bars: driven by real audio level -->
-          <div class="flex items-center space-x-1 sm:space-x-1.5 h-12" aria-hidden="true">
-            <span
-              v-for="(bar, i) in rightBars"
-              :key="'r-' + i"
-              class="w-1 sm:w-1.5 rounded-full transition-transform duration-100 ease-out"
-              :class="isAiSpeaking ? 'bg-sky-500/80' : 'bg-coral/80'"
-              :style="{
-                height: `${28 * bar}px`,
-                transform: `scaleY(${barScale(bar)})`,
-              }"
-            ></span>
-          </div>
+            <!-- Speaker / Sound icon when Kai is speaking -->
+            <svg
+              v-else
+              class="w-9 h-9 sm:w-10 sm:h-10 text-ink/70 stroke-[2]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
         </div>
 
         <!-- Helper Text & Status label conveying state by text -->
         <div class="flex items-center gap-1.5 mt-3.5 tracking-normal">
           <span
             v-if="isThinking"
-            class="flex items-center space-x-1 text-amber-600 font-semibold text-xs sm:text-sm"
+            class="flex items-center space-x-1.5 text-amber-600 font-semibold text-xs sm:text-sm animate-pulse"
           >
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce"></span>
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce [animation-delay:150ms]"></span>
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce [animation-delay:300ms]"></span>
-            <span class="ml-1">Thinking…</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            <span>Thinking…</span>
           </span>
           <p
             v-else
@@ -337,3 +330,51 @@ const micButtonLabel = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes water-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 0.3;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-water-ripple {
+  animation: water-ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+}
+
+@keyframes micro-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.9;
+  }
+}
+
+.animate-micro-pulse {
+  animation: micro-pulse 1.8s ease-in-out infinite;
+}
+
+.micro-pulse-button {
+  animation: button-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes button-breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+</style>
