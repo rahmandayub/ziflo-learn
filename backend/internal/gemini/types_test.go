@@ -122,4 +122,3 @@ func TestServerMessageWithSuggestions(t *testing.T) {
 		t.Errorf("Unexpected suggestions payload: %+v", parsed.Suggestions)
 	}
 }
-
