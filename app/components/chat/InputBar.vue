@@ -320,6 +320,7 @@ const micButtonLabel = computed(() => {
         </button>
         <span class="text-xs text-ink-muted font-medium">Settings</span>
       </div>
+    </div>
 
     <!-- Text Input Mode (When keyboard icon clicked) -->
     <div v-else class="w-full max-w-xl mx-auto flex items-center space-x-2.5 px-4">
