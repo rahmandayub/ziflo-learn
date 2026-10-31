@@ -407,3 +407,22 @@ test('TopNav and WelcomeView implement Ziflo branding and desktop balance', () =
     'TopNav must include Ziflo brand'
   )
 })
+
+test('useLiveSession appends user transcript chunks to active user turn without fragmentation', () => {
+  const code = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+
+  // When speaker is 'user' and last message is 'user', it appends to last.text even if last.streaming is false
+  assert.match(
+    code,
+    /if\s*\(\s*last\s*&&\s*last\.role\s*===\s*role\s*&&\s*\(last\.streaming\s*\|\|\s*role\s*===\s*['"]user['"]\)\s*\)/,
+    'appendChatMessage must append user speech chunks to active user message without splitting into fragmented bubbles'
+  )
+
+  // When learning_feedback arrives, synchronize target.text with analysis.original if original is longer/complete
+  assert.match(
+    code,
+    /target\.text\s*=\s*analysis\.original/,
+    'Reducer must sync target.text with analysis.original when full transcript is provided'
+  )
+})
+

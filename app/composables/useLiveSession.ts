@@ -288,7 +288,7 @@ function createLiveSession() {
     }
 
     const last = messages.value[messages.value.length - 1]
-    if (last && last.role === role && last.streaming) {
+    if (last && last.role === role && (last.streaming || role === 'user')) {
       if (last.text === '') {
         last.text = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
         // First transcript word: this capture is real, so it may paint.
@@ -897,6 +897,9 @@ function createLiveSession() {
               if (target) {
                 const analysis = parseAndValidateAnalysis(msg, target.text)
                 if (analysis) {
+                  if (analysis.original && analysis.original.length > target.text.length) {
+                    target.text = analysis.original
+                  }
                   if (analysis.status === 'not_applicable') {
                     target.feedbackStatus = 'not_applicable'
                     delete target.correction

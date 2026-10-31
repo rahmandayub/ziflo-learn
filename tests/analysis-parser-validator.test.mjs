@@ -159,3 +159,49 @@ test('splitFullCorrection segments text and keeps punctuation attached', () => {
   assert.ok(corrCombined.endsWith('morning person.'))
 })
 
+test('splitFullCorrection preserves full prefix and suffix when original and corrected_full differ at edges', () => {
+  const original = 'I prefer spending my time indoor'
+  const correctedFull = 'I prefer spending my time indoors.'
+  const errors = [
+    {
+      span_original: 'indoor',
+      span_corrected: 'indoors',
+      category: 'word_choice',
+      rule: "'indoors' is an adverb (stay indoors); 'indoor' is an adjective that comes before a noun (indoor activities).",
+      example_correct: 'stay indoors',
+      example_incorrect: 'stay indoor',
+    },
+  ]
+
+  const { originalSegments, correctedSegments } = splitFullCorrection(
+    original,
+    correctedFull,
+    errors
+  )
+
+  const origCombined = originalSegments.map((s) => s.text).join('')
+  const corrCombined = correctedSegments.map((s) => s.text).join('')
+
+  assert.equal(origCombined, original, 'Full original transcript must be preserved without prefix truncation')
+  assert.equal(corrCombined, correctedFull, 'Full corrected sentence must be preserved without truncation')
+
+  // Original error span identified
+  const origErr = originalSegments.find((s) => s.isError)
+  assert.ok(origErr)
+  assert.equal(origErr.text, 'indoor')
+
+  // Prefix preserved in original
+  const origPrefix = originalSegments.find((s) => !s.isError && s.text.includes('I prefer'))
+  assert.ok(origPrefix, 'Prefix "I prefer" must be preserved in originalSegments')
+
+  // Corrected change span identified
+  const corrChange = correctedSegments.find((s) => s.isChanged)
+  assert.ok(corrChange)
+  assert.equal(corrChange.text, 'indoors')
+
+  // Prefix preserved in corrected
+  const corrPrefix = correctedSegments.find((s) => !s.isChanged && s.text.includes('I prefer'))
+  assert.ok(corrPrefix, 'Prefix "I prefer" must be preserved in correctedSegments')
+})
+
+
