@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useLiveSession, type MicMode, type ConversationState } from '~/composables/useLiveSession'
 
 const props = withDefaults(
@@ -33,6 +33,30 @@ const { toggleSettings } = useLiveSession()
 
 const draft = ref('')
 const isKeyboardMode = computed(() => props.micMode === 'text')
+
+// Touch device ergonomics: detect touch / coarse pointer to show "Tap to talk"
+const isTouchDevice = ref(false)
+let mediaQueryList: MediaQueryList | null = null
+let mediaQueryHandler: ((e: MediaQueryListEvent) => void) | null = null
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mediaQueryList = window.matchMedia('(pointer: coarse), (hover: none)')
+    isTouchDevice.value = mediaQueryList.matches
+    mediaQueryHandler = (e: MediaQueryListEvent) => {
+      isTouchDevice.value = e.matches
+    }
+    if (mediaQueryList.addEventListener) {
+      mediaQueryList.addEventListener('change', mediaQueryHandler)
+    }
+  }
+})
+
+onUnmounted(() => {
+  if (mediaQueryList && mediaQueryHandler && mediaQueryList.removeEventListener) {
+    mediaQueryList.removeEventListener('change', mediaQueryHandler)
+  }
+})
 
 const toggleKeyboardMode = () => {
   if (isKeyboardMode.value) {
@@ -81,14 +105,15 @@ const micButtonLabel = computed(() => {
   if (isThinking.value) return 'Thinking…'
   if (props.isMuted) return 'Microphone muted'
   if (props.micMode === 'push_to_talk') {
-    return props.isTalking ? 'Listening to you…' : 'Hold Space or tap to talk'
+    if (props.isTalking) return 'Listening to you…'
+    return isTouchDevice.value ? 'Tap to talk' : 'Hold Space or tap to talk'
   }
   return 'Listening…'
 })
 </script>
 
 <template>
-  <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-4">
+  <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
     <!-- Voice-First Mode (Default) -->
     <div v-if="!isKeyboardMode" class="w-full max-w-[860px] mx-auto flex items-center justify-between px-6 sm:px-8">
       <!-- Left: Keyboard Button (Switch to text mode) - min 44x44px hit area with strong contrast & visible focus -->
@@ -375,6 +400,15 @@ const micButtonLabel = computed(() => {
   }
   50% {
     transform: scale(1.03);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-water-ripple,
+  .animate-micro-pulse,
+  .micro-pulse-button,
+  .animate-pulse {
+    animation: none !important;
   }
 }
 </style>

@@ -41,3 +41,30 @@ test('DesktopSidePanel uses cream background tone matching palette', () => {
   )
 })
 
+test('Mobile chat font size is 16px text-base and bubbles are responsive', () => {
+  const chatStreamContent = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+
+  assert.match(
+    chatStreamContent,
+    /text-base\s+sm:text-lg/,
+    'ChatStream bubbles must use 16px text-base on mobile, scaling to sm:text-lg on desktop'
+  )
+})
+
+test('Unified bookmark icon path is used across all bookmark buttons', () => {
+  const files = [
+    'app/components/chat/TopNav.vue',
+    'app/components/chat/ChatStream.vue',
+    'app/components/chat/DesktopSidePanel.vue',
+    'app/components/chat/SavedCorrectionsDrawer.vue'
+  ]
+  const canonicalPath = 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'
+  for (const f of files) {
+    const content = readFileSync(f, 'utf8')
+    assert.ok(
+      content.includes(canonicalPath),
+      `${f} must contain canonical bookmark path: ${canonicalPath}`
+    )
+  }
+})
+

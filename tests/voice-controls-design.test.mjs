@@ -35,3 +35,21 @@ test('Bottom voice controls match reference design', () => {
   )
 })
 
+test('Voice controls adapt helper text for touch devices and respect safe-area', () => {
+  const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
+
+  // Touch helper text
+  assert.match(
+    inputBarContent,
+    /Tap to talk/,
+    'Must display "Tap to talk" on touch devices'
+  )
+
+  // Safe area bottom inset
+  assert.match(
+    inputBarContent,
+    /safe-area-inset-bottom/,
+    'InputBar must respect safe-area-inset-bottom'
+  )
+})
+
