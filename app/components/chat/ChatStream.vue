@@ -42,6 +42,20 @@ const isMsgSaved = (msg: ChatMsg): boolean => {
   return isSaved(msg.correction.original, msg.correction.replacement)
 }
 
+const autoCollapseOlderTips = () => {
+  const correctedMsgs = props.messages.filter(
+    (m) => m.role === 'user' && (m.correction || (m.analysis && m.analysis.status === 'corrected')) && m.feedback
+  )
+  if (correctedMsgs.length > 1) {
+    const latestId = correctedMsgs[correctedMsgs.length - 1].id
+    for (const m of correctedMsgs) {
+      if (m.id !== latestId && expandedTips.value[m.id]) {
+        expandedTips.value[m.id] = false
+      }
+    }
+  }
+}
+
 const toggleSaveMsg = (msg: ChatMsg) => {
   if (!msg.correction && !msg.analysis) return
   const exp = getExplanation(msg)
@@ -140,6 +154,7 @@ const splitCorrection = (text: string, original?: string): { text: string; isMat
 watch(
   () => props.messages,
   () => {
+    autoCollapseOlderTips()
     nextTick(() => {
       if (pinned) {
         scrollToBottom()
@@ -279,6 +294,113 @@ onMounted(() => {
                   <span>"{{ msg.nonEnglishSegment.english }}"</span>
                 </div>
 
+                <!-- Integrated Grammar Tip Section inside Correction Bubble (Priority 2) -->
+                <div
+                  v-if="msg.feedback && !msg.feedbackDismissed"
+                  class="mt-3 pt-2.5 border-t border-amber-200/50 flex flex-col gap-2 w-full text-left"
+                >
+                  <div class="bg-amber-50/60 rounded-xl p-3 border border-amber-200/70 w-full space-y-2.5">
+                    <!-- Row 1: Lightbulb + full-width rule text -->
+                    <div class="flex items-start gap-2 min-w-0 w-full">
+                      <span class="text-base select-none shrink-0 mt-0.5" aria-hidden="true">💡</span>
+                      <p class="text-xs sm:text-[13px] font-semibold text-ink leading-relaxed break-words flex-1">
+                        {{ msg.feedback }}
+                      </p>
+                    </div>
+
+                    <!-- Row 2: Action buttons (Why?, Save, Got it) wrapping naturally with >=44px hit targets -->
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-amber-200/40">
+                      <!-- Why? accordion toggle button -->
+                      <button
+                        type="button"
+                        class="min-h-[44px] min-w-[44px] px-3 py-2 rounded-full text-xs font-semibold bg-white hover:bg-slate-50 text-ink border border-amber-300 shadow-2xs transition flex items-center justify-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                        :aria-expanded="expandedTips[msg.id] ? 'true' : 'false'"
+                        :aria-controls="'tip-exp-' + msg.id"
+                        @click="toggleTip(msg.id)"
+                      >
+                        <span>{{ expandedTips[msg.id] ? 'Hide' : 'Why?' }}</span>
+                        <svg
+                          class="w-3.5 h-3.5 transition-transform duration-200"
+                          :class="expandedTips[msg.id] ? 'rotate-180' : ''"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                        >
+                          <path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+
+                      <!-- Save bookmark button -->
+                      <button
+                        type="button"
+                        class="min-h-[44px] min-w-[44px] px-3 py-2 rounded-full text-xs font-semibold border transition flex items-center justify-center gap-1.5 shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                        :class="isMsgSaved(msg) ? 'bg-coral text-white border-coral' : 'bg-white hover:bg-slate-50 text-ink border-amber-300'"
+                        :title="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
+                        :aria-label="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
+                        :aria-pressed="isMsgSaved(msg) ? 'true' : 'false'"
+                        @click="toggleSaveMsg(msg)"
+                      >
+                        <svg
+                          class="w-4 h-4 stroke-[2]"
+                          :class="isMsgSaved(msg) ? 'fill-current' : 'fill-none'"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                        </svg>
+                        <span>{{ isMsgSaved(msg) ? 'Saved' : 'Save' }}</span>
+                      </button>
+
+                      <!-- Got it dismiss button (WCAG AA contrast: text-ink-muted hover:text-ink font-semibold) -->
+                      <button
+                        type="button"
+                        class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-semibold text-ink-muted hover:text-ink hover:bg-black/5 transition flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
+                        title="Got it - dismiss this tip"
+                        aria-label="Got it - dismiss this tip"
+                        @click="dismissTip(msg)"
+                      >
+                        Got it
+                      </button>
+                    </div>
+
+                    <!-- Expandable Explanation Card with Indonesian Toggle (Accordion) -->
+                    <div
+                      v-if="expandedTips[msg.id]"
+                      :id="'tip-exp-' + msg.id"
+                      class="w-full bg-[#FFFBF0] border border-amber-200/90 rounded-xl p-3.5 sm:p-4 shadow-2xs text-ink space-y-2.5 font-ui mt-2 transition-all"
+                    >
+                      <div class="flex items-center justify-between border-b border-amber-200/60 pb-2">
+                        <span class="text-xs uppercase font-bold tracking-wider text-amber-900">Grammar Explanation</span>
+                        <button
+                          type="button"
+                          class="text-xs font-semibold text-coral hover:text-[#D9381E] underline cursor-pointer focus:outline-none"
+                          @click="toggleLang(msg.id)"
+                        >
+                          {{ isIndo[msg.id] ? 'Show in English' : 'Show in Bahasa Indonesia' }}
+                        </button>
+                      </div>
+
+                      <!-- Explanation Rule text -->
+                      <p class="text-xs sm:text-sm text-ink leading-relaxed font-normal">
+                        {{ isIndo[msg.id] ? getExplanation(msg).ruleId : getExplanation(msg).rule }}
+                      </p>
+
+                      <!-- One Correct and One Incorrect Example -->
+                      <div class="space-y-2 pt-1">
+                        <div class="flex items-start gap-2 text-xs sm:text-sm text-emerald-950 bg-emerald-50/90 p-2.5 rounded-lg border border-emerald-200/80">
+                          <span class="font-bold text-emerald-700 shrink-0 select-none">✓ Correct:</span>
+                          <span class="font-medium">{{ getExplanation(msg).correctExample }}</span>
+                        </div>
+                        <div class="flex items-start gap-2 text-xs sm:text-sm text-rose-950 bg-rose-50/90 p-2.5 rounded-lg border border-rose-200/80">
+                          <span class="font-bold text-rose-700 shrink-0 select-none">✗ Incorrect:</span>
+                          <span class="line-through decoration-rose-500 font-medium">{{ getExplanation(msg).incorrectExample }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 <!-- Feedback status indicator on user bubble -->
                 <div
                   v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction)"
@@ -309,100 +431,6 @@ onMounted(() => {
                       <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                     <span>Looks good</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Interactive Learning Feedback Tip Chip (Priority 1.3, 1.4, 1.5) -->
-              <div
-                v-if="msg.feedback && !msg.feedbackDismissed"
-                class="flex flex-col items-end gap-2 w-full max-w-[88%] sm:max-w-[80%]"
-              >
-                <div
-                  class="bg-yellow text-ink px-3.5 py-2 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] font-ui font-medium shadow-2xs border border-[#f5dc82] w-full"
-                >
-                  <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                    <span class="text-base select-none shrink-0" aria-hidden="true">💡</span>
-                    <span class="break-words font-semibold">{{ msg.feedback }}</span>
-                  </div>
-
-                  <div class="flex items-center gap-1.5 shrink-0">
-                    <!-- Why? button -->
-                    <button
-                      type="button"
-                      class="px-2.5 py-1 rounded-full text-xs font-semibold bg-white/90 hover:bg-white text-ink border border-amber-300 shadow-2xs transition focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
-                      :aria-expanded="expandedTips[msg.id] ? 'true' : 'false'"
-                      :aria-controls="'tip-exp-' + msg.id"
-                      @click="toggleTip(msg.id)"
-                    >
-                      {{ expandedTips[msg.id] ? 'Hide' : 'Why?' }}
-                    </button>
-
-                    <!-- Save / Bookmark button -->
-                    <button
-                      type="button"
-                      class="p-1 sm:px-2.5 sm:py-1 rounded-full text-xs font-semibold border transition flex items-center gap-1 shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
-                      :class="isMsgSaved(msg) ? 'bg-coral text-white border-coral' : 'bg-white/90 hover:bg-white text-ink border-amber-300'"
-                      :title="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
-                      :aria-label="isMsgSaved(msg) ? 'Remove saved correction' : 'Save correction for later'"
-                      @click="toggleSaveMsg(msg)"
-                    >
-                      <svg
-                        class="w-3.5 h-3.5 stroke-[2]"
-                        :class="isMsgSaved(msg) ? 'fill-current' : 'fill-none'"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
-                      </svg>
-                      <span class="hidden sm:inline">{{ isMsgSaved(msg) ? 'Saved' : 'Save' }}</span>
-                    </button>
-
-                    <!-- Got it / dismiss button -->
-                    <button
-                      type="button"
-                      class="px-2.5 py-1 rounded-full text-xs font-medium text-ink/75 hover:text-ink hover:bg-black/5 transition focus:outline-none focus:ring-2 focus:ring-coral/40 cursor-pointer"
-                      title="Got it - dismiss this tip"
-                      aria-label="Got it - dismiss this tip"
-                      @click="dismissTip(msg)"
-                    >
-                      Got it
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Expandable Explanation Card with Indonesian Toggle -->
-                <div
-                  v-if="expandedTips[msg.id]"
-                  :id="'tip-exp-' + msg.id"
-                  class="w-full bg-[#FFFBF0] border border-amber-200/90 rounded-2xl p-4 sm:p-5 shadow-xs text-ink space-y-3 font-ui transition-all"
-                >
-                  <div class="flex items-center justify-between border-b border-amber-200/60 pb-2">
-                    <span class="text-xs uppercase font-bold tracking-wider text-amber-900">Grammar Explanation</span>
-                    <button
-                      type="button"
-                      class="text-xs font-semibold text-coral hover:text-[#D9381E] underline cursor-pointer focus:outline-none"
-                      @click="toggleLang(msg.id)"
-                    >
-                      {{ isIndo[msg.id] ? 'Show in English' : 'Show in Bahasa Indonesia' }}
-                    </button>
-                  </div>
-
-                  <!-- Explanation Rule text -->
-                  <p class="text-xs sm:text-sm text-ink leading-relaxed font-normal">
-                    {{ isIndo[msg.id] ? getExplanation(msg).ruleId : getExplanation(msg).rule }}
-                  </p>
-
-                  <!-- One Correct and One Incorrect Example -->
-                  <div class="space-y-2 pt-1">
-                    <div class="flex items-start gap-2 text-xs sm:text-sm text-emerald-950 bg-emerald-50/90 p-2.5 rounded-xl border border-emerald-200/80">
-                      <span class="font-bold text-emerald-700 shrink-0 select-none">✓ Correct:</span>
-                      <span class="font-medium">{{ getExplanation(msg).correctExample }}</span>
-                    </div>
-                    <div class="flex items-start gap-2 text-xs sm:text-sm text-rose-950 bg-rose-50/90 p-2.5 rounded-xl border border-rose-200/80">
-                      <span class="font-bold text-rose-700 shrink-0 select-none">✗ Incorrect:</span>
-                      <span class="line-through decoration-rose-500 font-medium">{{ getExplanation(msg).incorrectExample }}</span>
-                    </div>
                   </div>
                 </div>
               </div>
