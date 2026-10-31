@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import type { ConversationState } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
+import { useScreenState } from '~/composables/useScreenState'
 
 type NavStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -9,6 +10,7 @@ const props = withDefaults(
   defineProps<{
     status: NavStatus | string
     conversationState?: ConversationState | string
+    isTalking?: boolean
     persona?: string
     targetLanguage?: string
     userLevel?: string
@@ -17,6 +19,7 @@ const props = withDefaults(
     persona: 'Kai',
     targetLanguage: 'English',
     userLevel: 'Intermediate',
+    isTalking: false,
   }
 )
 
@@ -43,54 +46,13 @@ const canHangUp = computed(
     props.conversationState === 'thinking'
 )
 
-const activeState = computed(() => {
-  if (props.conversationState) return props.conversationState
-  if (props.status === 'speaking') return 'ai_speaking'
-  return props.status
-})
-
-const statusLabel = computed(() => {
-  switch (activeState.value) {
-    case 'ai_speaking':
-      return `${props.persona} is speaking…`
-    case 'thinking':
-      return 'Thinking…'
-    case 'listening':
-      return 'Listening…'
-    case 'idle':
-      return canHangUp.value ? 'Ready' : 'Ended'
-    case 'muted':
-      return 'Muted'
-    case 'connecting':
-      return 'Connecting…'
-    case 'reconnecting':
-      return 'Reconnecting…'
-    case 'error':
-      return 'Error'
-    default:
-      return 'Listening…'
-  }
-})
-
-const statusDotClass = computed(() => {
-  switch (activeState.value) {
-    case 'ai_speaking':
-      return 'bg-sky-500 animate-pulse'
-    case 'thinking':
-      return 'bg-amber-500 animate-pulse'
-    case 'listening':
-      return 'bg-coral animate-pulse'
-    case 'muted':
-      return 'bg-rose-400'
-    case 'connecting':
-    case 'reconnecting':
-      return 'bg-amber-400 animate-pulse'
-    case 'error':
-      return 'bg-rose-600'
-    case 'idle':
-    default:
-      return 'bg-ink-muted'
-  }
+// Single source of truth: screenState drives header + mic together.
+// Only `recording` uses a red dot; listening-ready (feedback) stays neutral gray.
+const { screenState, statusLabel, statusDotClass } = useScreenState({
+  status: toRef(props, 'status'),
+  conversationState: toRef(props, 'conversationState'),
+  isTalking: toRef(props, 'isTalking'),
+  persona: toRef(props, 'persona'),
 })
 
 const onEndClick = () => {
@@ -158,7 +120,7 @@ const cancelEnd = () => {
           </svg>
           <span
             v-if="savedCount > 0"
-            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-coral text-white text-[10px] font-bold flex items-center justify-center shadow-xs pointer-events-none"
+            class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-coral text-white text-xs font-bold flex items-center justify-center shadow-xs pointer-events-none"
           >
             {{ savedBadgeText }}
           </span>

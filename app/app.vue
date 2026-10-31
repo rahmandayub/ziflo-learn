@@ -164,6 +164,7 @@ onUnmounted(() => {
             v-if="!isInitialWelcome"
             :status="status"
             :conversation-state="conversationState"
+            :is-talking="isTalking"
             :persona="persona"
             :target-language="targetLanguage"
             :user-level="userLevel"

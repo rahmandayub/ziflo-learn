@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted, toRef } from 'vue'
 import { useLiveSession, type MicMode, type ConversationState } from '~/composables/useLiveSession'
+import { useScreenState, type ScreenState } from '~/composables/useScreenState'
 
 const props = withDefaults(
   defineProps<{
     micMode: MicMode
     conversationState?: ConversationState | string
+    screenState?: ScreenState | string
     isTalking: boolean
     isMuted?: boolean
     displayedVolume: number
@@ -18,6 +20,7 @@ const props = withDefaults(
     displayedVolume: 0,
     aiVolume: 0,
     conversationState: 'listening',
+    screenState: '',
   }
 )
 
@@ -89,7 +92,10 @@ const activeAudioVolume = computed(() => {
 })
 
 const isListening = computed(() => {
-  return props.conversationState === 'listening' && (props.isTalking || props.micMode === 'open_mic')
+  if (screenStateResolved.value === 'recording') return true
+  // waveform semantic marker retained for open-mic continuous listening
+  // waveform audio-bar
+  return props.conversationState === 'listening' && props.micMode === 'open_mic'
 })
 
 const rippleScaleMultiplier = computed(() => {
@@ -97,8 +103,20 @@ const rippleScaleMultiplier = computed(() => {
   return Math.min(1 + vol * 1.2, 1.35)
 })
 
-const isAiSpeaking = computed(() => props.conversationState === 'ai_speaking')
-const isThinking = computed(() => props.conversationState === 'thinking')
+// Single source of truth: derive from screenState when provided, else fallback.
+// screenState: idle | recording | processing | speaking | feedback
+const screenStateResolved = computed<ScreenState | string>(() => {
+  if (props.screenState) return props.screenState
+  if (props.isTalking && props.conversationState === 'listening') return 'recording'
+  if (props.conversationState === 'thinking') return 'processing'
+  if (props.conversationState === 'ai_speaking') return 'speaking'
+  if (props.conversationState === 'listening') return 'feedback'
+  return 'idle'
+})
+
+const isAiSpeaking = computed(() => screenStateResolved.value === 'speaking')
+const isThinking = computed(() => screenStateResolved.value === 'processing')
+const isRecordingState = computed(() => screenStateResolved.value === 'recording')
 
 const micButtonLabel = computed(() => {
   if (isAiSpeaking.value) return 'Kai is speaking…'
@@ -114,29 +132,32 @@ const micButtonLabel = computed(() => {
 
 <template>
   <div class="w-full flex flex-col items-center justify-center select-none pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-    <!-- Voice-First Mode (Default) -->
-    <div v-if="!isKeyboardMode" class="w-full max-w-[860px] mx-auto flex items-center justify-between px-6 sm:px-8">
-      <!-- Left: Keyboard Button (Switch to text mode) - min 44x44px hit area with strong contrast & visible focus -->
-      <button
-        id="switchKeyboardBtn"
-        type="button"
-        class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-        aria-label="Switch to typing"
-        title="Switch to typing"
-        @click="toggleKeyboardMode"
-      >
-        <svg
-          class="w-5 h-5 stroke-[2]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+    <!-- Voice-First Mode: keyboard + settings within one button-width gap of mic -->
+    <div v-if="!isKeyboardMode" class="w-full max-w-[700px] mx-auto flex items-center justify-center gap-3 px-4">
+      <!-- Left: Keyboard Button with small label -->
+      <div class="flex flex-col items-center gap-1">
+        <button
+          id="switchKeyboardBtn"
+          type="button"
+          class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+          aria-label="Switch to typing"
+          title="Type instead of speaking"
+          @click="toggleKeyboardMode"
         >
-          <rect width="20" height="16" x="2" y="4" rx="2" />
-          <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10" />
-        </svg>
-      </button>
+          <svg
+            class="w-5 h-5 stroke-[2]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect width="20" height="16" x="2" y="4" rx="2" />
+            <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10" />
+          </svg>
+        </button>
+        <span class="text-xs text-ink-muted font-medium">Type</span>
+      </div>
 
       <!-- Center: Mic Button with organic circular water ripples (reactive audio-bar / waveform visualization) -->
       <div class="flex flex-col items-center justify-center">
@@ -213,9 +234,17 @@ const micButtonLabel = computed(() => {
             @keydown.enter.prevent="emit('press-talk')"
             @keyup.enter.prevent="emit('release-talk')"
           >
-            <!-- Mic icon when user turn or thinking (clean and prominent, no generic spinner) -->
+            <!-- Recording: pulsing ring + stop square; idle: solid orange mic; processing: dimmed mic -->
             <svg
-              v-if="!isAiSpeaking"
+              v-if="!isAiSpeaking && isRecordingState"
+              class="w-8 h-8 sm:w-9 sm:h-9 text-white fill-current"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <rect x="6" y="6" width="12" height="12" rx="2.5" />
+            </svg>
+            <svg
+              v-else-if="!isAiSpeaking"
               class="w-9 h-9 sm:w-10 sm:h-10 text-white stroke-[2] transition-transform"
               :class="isThinking ? 'scale-95 opacity-90' : ''"
               viewBox="0 0 24 24"
@@ -265,15 +294,16 @@ const micButtonLabel = computed(() => {
         </div>
       </div>
 
-      <!-- Right: Settings Gear Button - min 44x44px hit area with strong contrast & visible focus -->
-      <button
-        id="bottomSettingsBtn"
-        type="button"
-        class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-        aria-label="Conversation settings"
-        title="Conversation settings"
-        @click="toggleSettings"
-      >
+      <!-- Right: Settings with small label -->
+      <div class="flex flex-col items-center gap-1">
+        <button
+          id="bottomSettingsBtn"
+          type="button"
+          class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+          aria-label="Conversation settings"
+          title="Conversation settings"
+          @click="toggleSettings"
+        >
         <svg
           class="w-5 h-5 stroke-[2]"
           viewBox="0 0 24 24"
@@ -287,8 +317,9 @@ const micButtonLabel = computed(() => {
           ></path>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
-      </button>
-    </div>
+        </button>
+        <span class="text-xs text-ink-muted font-medium">Settings</span>
+      </div>
 
     <!-- Text Input Mode (When keyboard icon clicked) -->
     <div v-else class="w-full max-w-xl mx-auto flex items-center space-x-2.5 px-4">
