@@ -14,7 +14,6 @@ import (
 
 	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/config"
-	"ziflo/backend/internal/gemini"
 	"ziflo/backend/internal/session"
 )
 
@@ -81,33 +80,6 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
 	})
 
-	mux.HandleFunc("/api/suggest-help", func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		}
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		if r.Method != http.MethodPost {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		var req gemini.SuggestHelpRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "Invalid JSON", http.StatusBadRequest)
-			return
-		}
-
-		resp := gemini.FetchHelpSuggestions(r.Context(), cfg.GeminiAPIKey, req)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	})
-
 	mux.HandleFunc("/ws/live", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -151,4 +123,3 @@ func main() {
 	}
 	log.Println("[SERVER] Shutdown complete")
 }
-

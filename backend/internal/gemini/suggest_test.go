@@ -36,26 +36,3 @@ func TestBuildFallbackSuggestionsByLevelAndStage(t *testing.T) {
 		}
 	}
 }
-
-func TestFetchHelpSuggestionsFallbackWhenNoAPIKey(t *testing.T) {
-	req := SuggestHelpRequest{
-		Level:    "Intermediate",
-		Stage:    2,
-		Question: "What is your favorite hobby?",
-		Topic:    "hobbies",
-		History: []ChatMessageTurn{
-			{Role: "user", Text: "Hello"},
-			{Role: "kai", Text: "What is your favorite hobby?"},
-		},
-	}
-	resp := FetchHelpSuggestions(nil, "", "gemini-2.5-flash", req)
-	if resp.Stage != 2 {
-		t.Errorf("Expected stage 2, got %d", resp.Stage)
-	}
-	if len(resp.Suggestions) == 0 {
-		t.Fatalf("Expected suggestions, got none")
-	}
-	if resp.Suggestions[0].TranslationID == "" {
-		t.Errorf("Expected translation_id for Intermediate fallback, got empty")
-	}
-}

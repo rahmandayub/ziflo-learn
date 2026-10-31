@@ -9,14 +9,14 @@ import (
 )
 
 type Config struct {
-	Port            string
-	GeminiAPIKey    string
-	GeminiModel     string
-	VoiceName       string
-	AllowedOrigins  []string
-	MaxTextLen      int
-	MaxAudioBytes   int
-	MaxSessionMins  int
+	Port           string
+	GeminiAPIKey   string
+	GeminiModel    string
+	VoiceName      string
+	AllowedOrigins []string
+	MaxTextLen     int
+	MaxAudioBytes  int
+	MaxSessionMins int
 }
 
 func LoadConfig() *Config {
@@ -75,4 +75,3 @@ func LoadConfig() *Config {
 		MaxSessionMins: 30,
 	}
 }
-
