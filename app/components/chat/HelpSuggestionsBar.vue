@@ -11,6 +11,7 @@ const props = defineProps<{
   userLevel: string
   tryWithoutHelp: boolean
   activeReadText: string | null
+  activeReadTranslation?: string | null
   showIndonesian: boolean
 }>()
 
@@ -39,20 +40,26 @@ const stageLabel = computed(() => {
 
 <template>
   <div class="w-full flex flex-col items-center pointer-events-auto px-4 select-none">
-    <!-- Active suggestion display to read aloud -->
+    <!-- Active suggestion display to say to Kai -->
     <div
       v-if="activeReadText"
       class="mb-2 max-w-xl mx-auto w-full bg-emerald-50 border border-emerald-200 text-ink rounded-2xl px-4 py-2.5 shadow-xs flex items-center justify-between gap-3 animate-fade-in"
       role="region"
-      aria-label="Sentence to read aloud"
+      aria-label="Sentence to say to Kai"
       aria-live="polite"
     >
       <div class="flex items-center gap-2 min-w-0">
         <span class="text-base select-none shrink-0" aria-hidden="true">🗣️</span>
         <div class="min-w-0">
-          <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Read aloud to Kai:</p>
+          <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Say this to Kai:</p>
           <p class="text-xs sm:text-sm font-semibold text-ink break-words leading-relaxed">
             "{{ activeReadText }}"
+          </p>
+          <p
+            v-if="showIndonesian && activeReadTranslation"
+            class="text-xs text-emerald-900/80 italic mt-0.5 break-words"
+          >
+            {{ activeReadTranslation }}
           </p>
         </div>
       </div>
@@ -75,8 +82,8 @@ const stageLabel = computed(() => {
         <button
           type="button"
           class="p-1 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer focus:outline-none"
-          title="Clear read aloud display"
-          aria-label="Clear read aloud display"
+          title="Clear suggestion display"
+          aria-label="Clear suggestion display"
           @click="emit('dismiss')"
         >
           <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -131,20 +138,20 @@ const stageLabel = computed(() => {
         </div>
       </div>
 
-      <!-- Suggestion chips (Clicking displays for read-aloud, does NOT auto-send) -->
+      <!-- Suggestion chips (Clicking displays suggestion, does NOT auto-send) -->
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <button
           v-for="(s, sIdx) in suggestions"
           :key="'sugg-' + sIdx"
           type="button"
-          class="px-3 py-1.5 rounded-full text-xs sm:text-[13px] font-medium bg-canvas hover:bg-coral-soft hover:text-coral hover:border-coral/40 border border-border text-ink transition-all shadow-2xs cursor-pointer flex items-center gap-1.5 text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
-          :title="'Display to read aloud: ' + s.text"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-[13px] font-medium bg-canvas hover:bg-coral-soft hover:text-coral hover:border-coral/40 border border-border text-ink transition-all shadow-2xs cursor-pointer flex flex-col items-start gap-0.5 text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
+          :title="'Select suggestion: ' + s.text"
           @click="emit('select-suggestion', s)"
         >
           <span class="leading-snug">"{{ s.text }}"</span>
           <span
             v-if="showIndonesian && s.translation_id"
-            class="text-[11px] text-ink-muted font-normal block pl-1 border-l border-border/60"
+            class="text-[11px] text-ink-muted font-normal block leading-tight italic"
           >
             {{ s.translation_id }}
           </span>
@@ -172,8 +179,6 @@ const stageLabel = computed(() => {
         >
           <span>{{ tryWithoutHelp ? '✓ Extended silence mode active (+6s)' : 'Try without help (extend timer)' }}</span>
         </button>
-
-        <span class="text-[10px] text-ink-muted select-none">Tap to read aloud</span>
       </div>
     </div>
 

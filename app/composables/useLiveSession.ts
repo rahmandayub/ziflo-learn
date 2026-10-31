@@ -18,6 +18,12 @@ export type ConversationState =
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
 export type FeedbackStatus = 'pending' | 'good' | 'corrected' | 'not_applicable'
 
+export interface TurnSuggestions {
+  stage_1?: Array<{ text: string; translation_id?: string }>
+  stage_2?: Array<{ text: string; translation_id?: string }>
+  stage_3?: Array<{ text: string; translation_id?: string }>
+}
+
 export type ChatMsg = {
   id: number
   role: 'kai' | 'user' | 'system'
@@ -137,6 +143,7 @@ function createLiveSession() {
   let nextMsgId = 1
   const greetingText = () => greetingFor(persona.value)
   const messages = ref<ChatMsg[]>([])
+  const currentTurnSuggestions = ref<TurnSuggestions | null>(null)
 
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
@@ -545,6 +552,7 @@ function createLiveSession() {
     isTalking.value = false
     aiTurnActive.value = false
     expectingMoreChunks = false
+    currentTurnSuggestions.value = null
     if (aiGapTimer) {
       clearTimeout(aiGapTimer)
       aiGapTimer = null
@@ -841,6 +849,9 @@ function createLiveSession() {
 
             case 'learning_feedback': {
               console.log('[LIVE] Received learning_feedback:', msg)
+              if (msg.suggestions) {
+                currentTurnSuggestions.value = msg.suggestions
+              }
               let target: ChatMsg | undefined
               for (let i = messages.value.length - 1; i >= 0; i--) {
                 const candidate = messages.value[i]
@@ -1098,6 +1109,7 @@ function createLiveSession() {
     closeSettings,
     toggleMute: recorder.toggleMute,
     messages,
+    currentTurnSuggestions,
     clearMessages,
     focusSpeaker,
     focusText,

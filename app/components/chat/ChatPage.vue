@@ -19,7 +19,7 @@ const emit = defineEmits<{
 // (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
 // Settings entry points (WelcomeView row, footer gears) call the shared store
 // directly via native listeners, so ChatPage has no settings wiring at all.
-const { messages, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
+const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
 
 const {
@@ -29,6 +29,7 @@ const {
   isRequesting,
   tryWithoutHelp,
   activeSuggestionToRead,
+  activeSuggestionTranslation,
   showIndonesian,
   triggerHelpManually,
   advanceStage,
@@ -41,6 +42,7 @@ const {
   conversationState,
   userLevel,
   messages,
+  turnSuggestions: currentTurnSuggestions,
   isMuted,
   isTalking,
 })
@@ -220,6 +222,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             :user-level="userLevel"
             :try-without-help="tryWithoutHelp"
             :active-read-text="activeSuggestionToRead"
+            :active-read-translation="activeSuggestionTranslation"
             :show-indonesian="showIndonesian"
             @select-suggestion="selectSuggestionToRead"
             @advance-stage="advanceStage"

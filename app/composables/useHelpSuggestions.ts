@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
-import type { ChatMsg, ConversationState, SessionStatus } from './useLiveSession'
+import type { ChatMsg, ConversationState, SessionStatus, TurnSuggestions } from './useLiveSession'
 import { isMetaUtterance } from '../utils/analysisValidator.ts'
 
 export interface HelpSuggestion {
@@ -57,15 +57,15 @@ const FALLBACK_SUGGESTIONS: Record<string, Record<number, HelpSuggestion[]>> = {
     ]
   },
   Intermediate: {
-    1: [{ text: "Think about your daily routine and personal habits." }],
+    1: [{ text: "Think about your daily routine and personal habits.", translation_id: "Pikirkan tentang rutinitas harian dan kebiasaan pribadimu." }],
     2: [
-      { text: "I usually tend to..." },
-      { text: "To be honest, I think..." },
-      { text: "In my experience..." }
+      { text: "I usually tend to...", translation_id: "Saya biasanya cenderung..." },
+      { text: "To be honest, I think...", translation_id: "Sejujurnya, menurut saya..." },
+      { text: "In my experience...", translation_id: "Dari pengalaman saya..." }
     ],
     3: [
-      { text: "I'd definitely say I'm more of a morning person these days." },
-      { text: "It really depends on my work schedule throughout the week." }
+      { text: "I'd definitely say I'm more of a morning person these days.", translation_id: "Saya pasti mengatakan saya lebih suka pagi hari akhir-akhir ini." },
+      { text: "It really depends on my work schedule throughout the week.", translation_id: "Itu sangat tergantung pada jadwal kerja saya sepanjang minggu." }
     ]
   },
   Advanced: {
@@ -86,10 +86,11 @@ export function useHelpSuggestions(options: {
   userLevel: Ref<string>
   topic?: Ref<string>
   messages: Ref<ChatMsg[]>
+  turnSuggestions?: Ref<TurnSuggestions | null | undefined>
   isMuted: Ref<boolean>
   isTalking: Ref<boolean>
 }) {
-  const { status, conversationState, userLevel, topic, messages, isMuted, isTalking } = options
+  const { status, conversationState, userLevel, topic, messages, turnSuggestions, isMuted, isTalking } = options
 
   const currentStage = ref<1 | 2 | 3>(1)
   const currentSuggestions = ref<HelpSuggestion[]>([])
@@ -97,11 +98,9 @@ export function useHelpSuggestions(options: {
   const isRequesting = ref(false)
   const tryWithoutHelp = ref(false)
   const activeSuggestionToRead = ref<string | null>(null)
+  const activeSuggestionTranslation = ref<string | null>(null)
   const showIndonesian = ref(false)
   const hasUsedHelpThisTurn = ref(false)
-
-  // Cache per question + level + stage
-  const cache = new Map<string, HelpSuggestion[]>()
 
   // Latency adaptivity
   const latencySamples = ref<number[]>([])
@@ -109,7 +108,6 @@ export function useHelpSuggestions(options: {
 
   // Timer reference
   let timerId: ReturnType<typeof setTimeout> | null = null
-  let currentAbortController: AbortController | null = null
 
   const averageLatency = computed(() => {
     if (latencySamples.value.length === 0) return 0
@@ -134,86 +132,49 @@ export function useHelpSuggestions(options: {
     }
   }
 
-  const cancelInFlight = () => {
-    if (currentAbortController) {
-      currentAbortController.abort()
-      currentAbortController = null
-    }
-    isRequesting.value = false
-  }
-
   const resetForNewQuestion = () => {
     clearTimer()
-    cancelInFlight()
     currentStage.value = 1
     currentSuggestions.value = []
     isHelpVisible.value = false
     activeSuggestionToRead.value = null
+    activeSuggestionTranslation.value = null
     hasUsedHelpThisTurn.value = false
   }
 
-  const fetchSuggestions = async (stage: 1 | 2 | 3) => {
-    const question = currentQuestion.value
+  const loadSuggestionsForStage = (stage: 1 | 2 | 3) => {
+    currentStage.value = stage
     const levelKey = (userLevel.value in LEVEL_TIMEOUTS ? userLevel.value : 'Intermediate') as keyof typeof LEVEL_TIMEOUTS
-    const cacheKey = `${question}::${levelKey}::${stage}`
 
-    if (cache.has(cacheKey)) {
-      currentSuggestions.value = cache.get(cacheKey)!
-      isHelpVisible.value = true
-      return
+    let items: HelpSuggestion[] | undefined
+    const liveSugg = turnSuggestions?.value
+    if (liveSugg) {
+      if (stage === 1 && Array.isArray(liveSugg.stage_1) && liveSugg.stage_1.length > 0) {
+        items = liveSugg.stage_1
+      } else if (stage === 2 && Array.isArray(liveSugg.stage_2) && liveSugg.stage_2.length > 0) {
+        items = liveSugg.stage_2
+      } else if (stage === 3 && Array.isArray(liveSugg.stage_3) && liveSugg.stage_3.length > 0) {
+        items = liveSugg.stage_3
+      }
     }
 
-    cancelInFlight()
-    const controller = new AbortController()
-    currentAbortController = controller
-    isRequesting.value = true
-
-    try {
-      const host = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost'
-      const res = await fetch(`http://${host}:8080/api/suggest-help`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level: userLevel.value,
-          stage,
-          question,
-          topic: topic?.value || '',
-          history: messages.value.slice(-6).map((m) => ({ role: m.role, text: m.text })),
-        }),
-        signal: controller.signal,
-      })
-
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`)
-      const data = await res.json()
-      if (data && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
-        cache.set(cacheKey, data.suggestions)
-        currentSuggestions.value = data.suggestions
-        isHelpVisible.value = true
-      } else {
-        throw new Error('Empty suggestions')
-      }
-    } catch (e: any) {
-      if (e?.name !== 'AbortError') {
-        const fallback = FALLBACK_SUGGESTIONS[levelKey]?.[stage] || FALLBACK_SUGGESTIONS.Intermediate[stage]
-        currentSuggestions.value = fallback
-        isHelpVisible.value = true
-      }
-    } finally {
-      isRequesting.value = false
-      currentAbortController = null
+    if (!items || items.length === 0) {
+      items = FALLBACK_SUGGESTIONS[levelKey]?.[stage] || FALLBACK_SUGGESTIONS.Intermediate[stage]
     }
+
+    currentSuggestions.value = items
+    isHelpVisible.value = true
   }
 
   const advanceStage = () => {
     if (currentStage.value < 3) {
-      currentStage.value = (currentStage.value + 1) as 1 | 2 | 3
-      fetchSuggestions(currentStage.value)
+      loadSuggestionsForStage((currentStage.value + 1) as 1 | 2 | 3)
     }
   }
 
   const triggerImmediately = () => {
     clearTimer()
-    fetchSuggestions(currentStage.value)
+    loadSuggestionsForStage(currentStage.value)
   }
 
   const triggerHelpManually = () => {
@@ -222,12 +183,14 @@ export function useHelpSuggestions(options: {
 
   const selectSuggestionToRead = (s: HelpSuggestion) => {
     activeSuggestionToRead.value = s.text
+    activeSuggestionTranslation.value = s.translation_id || null
     hasUsedHelpThisTurn.value = true
   }
 
   const dismissHelp = () => {
     isHelpVisible.value = false
     activeSuggestionToRead.value = null
+    activeSuggestionTranslation.value = null
   }
 
   const toggleTryWithoutHelp = () => {
@@ -258,7 +221,7 @@ export function useHelpSuggestions(options: {
       timerId = null
       if (conversationState.value === 'listening' && !isTalking.value && !isMuted.value) {
         if (!isHelpVisible.value) {
-          fetchSuggestions(1)
+          loadSuggestionsForStage(1)
         } else if (currentStage.value < 3) {
           advanceStage()
         }
@@ -274,7 +237,6 @@ export function useHelpSuggestions(options: {
       }
     } else {
       clearTimer()
-      cancelInFlight()
       if (state === 'ai_speaking') {
         // Record latency if user just finished answering
         if (listeningStartedAt !== null) {
@@ -312,7 +274,6 @@ export function useHelpSuggestions(options: {
   watch(isMuted, (muted) => {
     if (muted) {
       clearTimer()
-      cancelInFlight()
     } else if (conversationState.value === 'listening') {
       armTimer()
     }
@@ -347,7 +308,6 @@ export function useHelpSuggestions(options: {
 
   onUnmounted(() => {
     clearTimer()
-    cancelInFlight()
   })
 
   return {
@@ -357,6 +317,7 @@ export function useHelpSuggestions(options: {
     isRequesting,
     tryWithoutHelp,
     activeSuggestionToRead,
+    activeSuggestionTranslation,
     showIndonesian,
     hasUsedHelpThisTurn,
     averageLatency,

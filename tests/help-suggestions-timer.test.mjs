@@ -36,3 +36,32 @@ test('computeHelpTimeout adapts to learner latency if available', () => {
   const adapted = computeHelpTimeout('Intermediate', false, 8000)
   assert.ok(adapted >= 11000, 'Adapted timeout respects learner pacing')
 })
+
+test('HelpSuggestionsBar does not display non-functional Tap to read aloud label', async () => {
+  const fs = await import('node:fs')
+  const content = fs.readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf-8')
+  assert.equal(
+    content.includes('Tap to read aloud'),
+    false,
+    'Static non-functional Tap to read aloud label must be removed'
+  )
+})
+
+test('useHelpSuggestions does not make HTTP fetch calls and consumes live turn suggestions in-memory', async () => {
+  const fs = await import('node:fs')
+  const content = fs.readFileSync('app/composables/useHelpSuggestions.ts', 'utf-8')
+  assert.equal(
+    content.includes('/api/suggest-help'),
+    false,
+    'useHelpSuggestions must not call /api/suggest-help REST endpoint'
+  )
+  assert.equal(
+    content.includes('fetch('),
+    false,
+    'useHelpSuggestions must not use fetch() during timer'
+  )
+  assert.ok(
+    content.includes('turnSuggestions'),
+    'useHelpSuggestions must accept turnSuggestions from Gemini Live WebSocket'
+  )
+})
