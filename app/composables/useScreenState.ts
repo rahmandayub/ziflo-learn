@@ -32,10 +32,13 @@ export function getScreenState(
   }
   if (conversationState === 'thinking') return 'processing'
   if (conversationState === 'ai_speaking') return 'speaking'
-  if (conversationState === 'listening') return 'feedback'
+  // Backend `listening` means the session is open and waiting for the user,
+  // NOT that the mic is capturing. Only isTalking (above) is recording.
+  // Map waiting-for-user to idle so the header reads Ready (gray).
+  if (conversationState === 'listening') return 'idle'
   // Fall back to raw status for transitional states.
   if (status === 'speaking') return 'speaking'
-  if (status === 'listening') return 'feedback'
+  if (status === 'listening') return 'idle'
   return 'idle'
 }
 
@@ -52,7 +55,9 @@ export function getStatusMeta(
     case 'speaking':
       return { label: `${persona} is speaking…`, dot: 'bg-sky-500 animate-pulse' }
     case 'feedback':
-      return { label: 'Listening…', dot: 'bg-ink-muted' }
+      // Legacy alias of idle: waiting-for-user also reads Ready, never Listening….
+      // Only `recording` may label Listening….
+      return { label: 'Ready', dot: 'bg-ink-muted' }
     case 'idle':
     default:
       if (rawState === 'connecting') return { label: 'Connecting…', dot: 'bg-amber-400 animate-pulse' }

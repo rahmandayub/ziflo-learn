@@ -140,15 +140,16 @@ const formatSuggestionText = (text: string) => {
         </div>
 
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <!-- Translate toggle: labeled control with active state -->
+          <!-- Hint translation toggle: translates hint suggestions only, never the tutor's message.
+               The single tutor-message control lives on the latest Kai bubble (ChatStream). -->
           <button
             v-if="hasTranslation"
             type="button"
             class="min-h-[44px] px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
             :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
             :aria-pressed="showIndonesian ? 'true' : 'false'"
-            title="Translate tutor's message to Indonesian"
-            :aria-label="showIndonesian ? 'Hide Indonesian translation' : 'Translate tutor\u2019s message to Indonesian'"
+            title="Translate hint suggestions to Indonesian"
+            :aria-label="showIndonesian ? 'Hide hint translation' : 'Translate hint suggestions to Indonesian'"
             @click="emit('toggle-indonesian')"
           >
             <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -159,7 +160,7 @@ const formatSuggestionText = (text: string) => {
               <path d="m22 22-5-10-5 10"/>
               <path d="M14 18h6"/>
             </svg>
-            <span class="font-bold">{{ showIndonesian ? '✓ Terjemahkan' : 'Terjemahkan' }}</span>
+            <span class="font-bold">{{ showIndonesian ? '✓ Hint translated' : 'Translate hint' }}</span>
           </button>
 
           <!-- Dismiss help bar (min 44x44px target) -->

@@ -42,12 +42,36 @@ test('Hint is compact button anchored above mic with spacing', () => {
   assert.match(all, /title=.*(more|time|help)/i, 'hint actions must have tooltips')
 })
 
-// Item 6: translate labeled
-test('Translate control is labeled with tooltip and active state', () => {
+// Item 4b: Hint expands on tap, never an always-open large card
+test('Hint is a tap-to-expand button, panel gated on visibility', () => {
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
-  assert.match(help, /Terjemahkan/, 'must use Terjemahkan label, not bare ID')
-  assert.match(help, /Translate tutor/, 'must have Translate tooltip')
-  assert.match(help, /aria-pressed/, 'must show active/selected state')
+  assert.match(help, /💡/, 'must render compact Hint affordance')
+  assert.match(help, /manual-trigger/, 'Hint button must expand on tap via manual-trigger')
+  assert.match(help, /v-if="isVisible && suggestions\.length/, 'hint panel must render only when explicitly visible')
+})
+
+// Item 6: exactly ONE tutor-message translate control (latest Kai bubble)
+test('Translate control is labeled with tooltip and active state', () => {
+  const chat = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+  const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
+  // The tutor-message control lives on the Kai bubble only.
+  assert.match(chat, /Terjemahkan/, 'Kai bubble must keep the Terjemahkan control')
+  assert.match(chat, /Translate tutor/, 'Kai bubble must keep the tutor tooltip')
+  assert.match(chat, /aria-pressed/, 'Kai translate must show active/selected state')
+  // The Hint card must not duplicate it: its own toggle is clearly a hint control.
+  assert.doesNotMatch(help, /Translate tutor's message/, 'Hint card must not duplicate the tutor control')
+  assert.doesNotMatch(help, /Terjemahkan/, 'Hint card must not reuse the Terjemahkan label')
+  assert.match(help, /Translate hint/, 'Hint toggle must carry a distinct hint label')
+})
+
+// Item 8-scope (PTT captions, tap-toggle untouched): mic caption follows screenState
+test('PTT mic caption: Hold to talk idle, Release to send recording, Processing', () => {
+  const input = readFileSync('app/components/chat/InputBar.vue', 'utf8')
+  assert.match(input, /Hold Space to talk/, 'PTT idle caption must be Hold Space to talk')
+  assert.match(input, /Hold mic to talk/, 'PTT touch caption must be Hold mic to talk')
+  assert.match(input, /Release to send/, 'PTT recording caption must be Release to send')
+  assert.match(input, /Processing…/, 'PTT processing caption must be Processing…')
+  assert.doesNotMatch(input, /or tap to talk/, 'must not promise tap-to-talk that does not exist')
 })
 
 // Items 10/11: panel single save, Why? chevron, tip integrated, original sentence

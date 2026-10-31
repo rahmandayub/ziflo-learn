@@ -103,14 +103,14 @@ const rippleScaleMultiplier = computed(() => {
   return Math.min(1 + vol * 1.2, 1.35)
 })
 
-// Single source of truth: derive from screenState when provided, else fallback.
-// screenState: idle | recording | processing | speaking | feedback
+// Single source of truth: derive from screenState when provided, else fallback
+// mirroring useScreenState (waiting-for-user is idle, never recording).
+// screenState: idle | recording | processing | speaking | feedback (legacy alias of idle)
 const screenStateResolved = computed<ScreenState | string>(() => {
   if (props.screenState) return props.screenState
   if (props.isTalking && props.conversationState === 'listening') return 'recording'
   if (props.conversationState === 'thinking') return 'processing'
   if (props.conversationState === 'ai_speaking') return 'speaking'
-  if (props.conversationState === 'listening') return 'feedback'
   return 'idle'
 })
 
@@ -120,12 +120,15 @@ const isRecordingState = computed(() => screenStateResolved.value === 'recording
 
 const micButtonLabel = computed(() => {
   if (isAiSpeaking.value) return 'Kai is speaking…'
-  if (isThinking.value) return 'Thinking…'
   if (props.isMuted) return 'Microphone muted'
+  // PTT is hold-to-talk: a tap alone never sends (pressTalk needs sustained
+  // voice), so never promise "tap to talk".
   if (props.micMode === 'push_to_talk') {
-    if (props.isTalking) return 'Listening to you…'
-    return isTouchDevice.value ? 'Tap to talk' : 'Hold Space or tap to talk'
+    if (props.isTalking) return 'Release to send'
+    if (isThinking.value) return 'Processing…'
+    return isTouchDevice.value ? 'Hold mic to talk' : 'Hold Space to talk'
   }
+  if (isThinking.value) return 'Thinking…'
   return 'Listening…'
 })
 </script>

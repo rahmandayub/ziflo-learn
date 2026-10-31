@@ -6,11 +6,11 @@ test('Bottom voice controls match reference design', () => {
   const chatPageContent = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
   const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
 
-  // Helper text
+  // Helper text (PTT hold-to-talk: tap alone does not send)
   assert.match(
     chatPageContent + inputBarContent,
-    /Hold Space or tap to talk/,
-    'Must display exact helper text "Hold Space or tap to talk"'
+    /Hold Space to talk/,
+    'Must display exact helper text "Hold Space to talk"'
   )
 
   // Mic button styling: coral color and circular dimensions
@@ -38,11 +38,11 @@ test('Bottom voice controls match reference design', () => {
 test('Voice controls adapt helper text for touch devices and respect safe-area', () => {
   const inputBarContent = readFileSync('app/components/chat/InputBar.vue', 'utf8')
 
-  // Touch helper text
+  // Touch helper text (press-and-hold, not tap)
   assert.match(
     inputBarContent,
-    /Tap to talk/,
-    'Must display "Tap to talk" on touch devices'
+    /Hold mic to talk/,
+    'Must display "Hold mic to talk" on touch devices'
   )
 
   // Safe area bottom inset

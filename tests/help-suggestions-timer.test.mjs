@@ -145,9 +145,9 @@ test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and 
   // Stage dots indicator
   assert.match(content, /stage-dot|dots|●/, 'Help panel must render stage dots')
 
-  // Language toggle has aria-pressed and labeled Terjemahkan (Tahap1, not bare ID)
+  // Hint translation toggle is distinct from the Kai-bubble tutor control
   assert.match(content, /aria-pressed/, 'Language toggle must have aria-pressed')
-  assert.match(content, /Terjemahkan/, 'Translate toggle must use Terjemahkan label')
+  assert.match(content, /Translate hint/, 'Hint toggle must use a distinct Translate-hint label')
 
   // "Give me more time" button replacing the small link with min 44px target
   assert.match(content, /Give me more time/, 'Must have Give me more time button')

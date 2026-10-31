@@ -35,25 +35,19 @@ const savedBadgeText = computed(() => (savedCount.value > 9 ? '9+' : String(save
 
 const showConfirmEnd = ref(false)
 
-const canHangUp = computed(
-  () =>
-    props.status === 'connecting' ||
-    props.status === 'reconnecting' ||
-    props.status === 'listening' ||
-    props.status === 'speaking' ||
-    props.conversationState === 'listening' ||
-    props.conversationState === 'ai_speaking' ||
-    props.conversationState === 'thinking'
-)
-
 // Single source of truth: screenState drives header + mic together.
-// Only `recording` uses a red dot; listening-ready (feedback) stays neutral gray.
-const { screenState, statusLabel, statusDotClass } = useScreenState({
+// Only `recording` labels Listening… with a red dot; waiting-for-user reads Ready.
+// props.status / props.conversationState feed useScreenState only — never branch on
+// them directly for display. canHangUp derives from the computed label so the End
+// action stays consistent with what the header shows (Error → Exit path).
+const { statusLabel, statusDotClass } = useScreenState({
   status: toRef(props, 'status'),
   conversationState: toRef(props, 'conversationState'),
   isTalking: toRef(props, 'isTalking'),
   persona: toRef(props, 'persona'),
 })
+
+const canHangUp = computed(() => statusLabel.value !== 'Error')
 
 const onEndClick = () => {
   if (canHangUp.value) {

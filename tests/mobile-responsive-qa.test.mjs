@@ -56,7 +56,7 @@ test('Mobile UI/UX Fix Pass - Structural & Layout Verification', async (t) => {
     assert.match(inputBar, /safe-area-inset-bottom/, 'InputBar must support safe-area-inset-bottom')
     // Touch detection
     assert.match(inputBar, /pointer:\s*coarse/, 'Must detect touch devices via pointer: coarse')
-    assert.match(inputBar, /Tap to talk/, 'Must provide "Tap to talk" text')
+    assert.match(inputBar, /Hold mic to talk|Hold Space to talk/, 'Must provide hold-to-talk guidance')
     // Canonical bookmark SVG: single Save in panel (bubble has zero Save per Tahap1)
     const canonicalPath = 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'
     const panel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')

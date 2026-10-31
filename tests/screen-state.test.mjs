@@ -35,3 +35,55 @@ test('TopNav red dot only in recording', () => {
   const hasBareListeningCoral = /case 'listening':\s*\n?\s*return 'bg-coral/.test(top)
   assert.equal(hasBareListeningCoral, false, 'listening idle must not use coral/red dot')
 })
+
+test('TopNav display reads ONLY useScreenState (no legacy status branches)', () => {
+  const top = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+  // Passing props into useScreenState via toRef is the single allowed legacy touch-point.
+  const withoutToRef = top
+    .split('\n')
+    .filter((l) => !l.includes('toRef(props'))
+    .join('\n')
+  assert.doesNotMatch(
+    withoutToRef,
+    /props\.(status|conversationState)\s*===/,
+    'TopNav must not branch on legacy status/conversationState for display outside useScreenState'
+  )
+})
+
+test('PTT idle with backend listening shows Ready + gray (not Listening)', async () => {
+  const { getScreenState, getStatusMeta } = await import('../app/composables/useScreenState.ts')
+  // Session open, waiting for user, mic NOT pressed.
+  const state = getScreenState('listening', 'listening', false)
+  assert.equal(state, 'idle', 'backend listening without mic capture must be idle')
+  const meta = getStatusMeta(state, 'Kai', 'listening')
+  assert.equal(meta.label, 'Ready', 'idle header label must be Ready')
+  assert.equal(meta.dot, 'bg-ink-muted', 'idle dot must be neutral gray')
+})
+
+test('pressTalk moves header to Listening + red recording', async () => {
+  const { getScreenState, getStatusMeta } = await import('../app/composables/useScreenState.ts')
+  const state = getScreenState('listening', 'listening', true)
+  assert.equal(state, 'recording', 'pressTalk (isTalking) must yield recording')
+  const meta = getStatusMeta(state, 'Kai', 'listening')
+  assert.equal(meta.label, 'Listening…', 'recording label must be Listening…')
+  assert.match(meta.dot, /rose-600/, 'recording dot must be pulsing red')
+  assert.match(meta.dot, /animate-pulse/, 'recording dot must pulse')
+})
+
+test('releaseTalk into thinking shows Thinking (not Listening)', async () => {
+  const { getScreenState, getStatusMeta } = await import('../app/composables/useScreenState.ts')
+  // Mic released, turn sent, waiting on AI.
+  const state = getScreenState('thinking', 'listening', false)
+  assert.equal(state, 'processing', 'thinking must yield processing')
+  const meta = getStatusMeta(state, 'Kai', 'thinking')
+  assert.equal(meta.label, 'Thinking…', 'processing label must be Thinking…')
+})
+
+test('header never shows Listening unless recording', async () => {
+  const { getStatusMeta } = await import('../app/composables/useScreenState.ts')
+  const states = ['idle', 'feedback', 'processing', 'speaking']
+  for (const s of states) {
+    const meta = getStatusMeta(s, 'Kai', s === 'idle' ? 'listening' : s)
+    assert.notEqual(meta.label, 'Listening…', `state ${s} must never label Listening…`)
+  }
+})
