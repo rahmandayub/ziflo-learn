@@ -413,7 +413,6 @@ function createLiveSession() {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (!oldVal && newVal) {
       isWaitingAi.value = false
-    clearWaitingAiTimer()
       clearWaitingAiTimer()
       // Guard: stale Text→PTT switches must not fire a turn_start.
       if (micMode.value !== 'push_to_talk') return
@@ -797,7 +796,7 @@ function createLiveSession() {
           aiGapTimer = null
         }
         isWaitingAi.value = false
-    clearWaitingAiTimer()
+        clearWaitingAiTimer()
         openTurnActive = false
         openSentCount = 0
         openGatedCount = 0
@@ -858,7 +857,7 @@ function createLiveSession() {
             case 'audio':
               if (msg.data) {
                 isWaitingAi.value = false
-    clearWaitingAiTimer()
+                clearWaitingAiTimer()
                 expectingMoreChunks = true
                 if (aiGapTimer) {
                   clearTimeout(aiGapTimer)
@@ -943,7 +942,7 @@ function createLiveSession() {
               player.stopAll()
               aiTurnActive.value = false
               isWaitingAi.value = false
-    clearWaitingAiTimer()
+        clearWaitingAiTimer()
               // §7.7: freeze the cut-off Kai bubble with …; next user
               // transcript starts (or reuses) the barge-in user bubble.
               finalizeInterruptedKai()
@@ -965,7 +964,7 @@ function createLiveSession() {
                 aiTurnActive.value = false
               }
               isWaitingAi.value = false
-    clearWaitingAiTimer()
+        clearWaitingAiTimer()
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               for (const m of messages.value) {
