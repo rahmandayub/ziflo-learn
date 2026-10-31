@@ -14,6 +14,17 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type LearningFeedbackData struct {
+	Status            string
+	Original          string
+	CorrectedFull     string
+	Errors            []ErrorDetail
+	LegacyOriginal    string
+	LegacyReplacement string
+	LegacyFeedback    string
+	LegacyCategory    string
+}
+
 type ClientCallbacks struct {
 	OnSetupComplete    func()
 	OnAudioChunk       func(data string)
@@ -25,7 +36,7 @@ type ClientCallbacks struct {
 	OnClose            func()
 	OnResumptionUpdate func(newHandle string)
 	OnGoAway           func(timeLeft string)
-	OnLearningFeedback func(original, replacement, feedback, category string)
+	OnLearningFeedback func(data LearningFeedbackData)
 }
 
 type Client struct {
@@ -88,8 +99,9 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 		"Rules:\n" +
 		"1. Speak naturally with clear pronunciation and realistic conversational pacing.\n" +
 		"2. Keep spoken responses concise (1 to 2 sentences) to encourage the user to speak more.\n" +
-		"3. If the user makes a minor mistake, gently rephrase naturally in your response without making them feel bad.\n" +
-		"4. Code-switching: When the learner speaks or types non-English words (such as Indonesian 'Iya, sama'), warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
+		"3. If the user makes a mistake, gently acknowledge the intended thought without presupposing facts they did not clearly state. If the utterance was ambiguous, briefly confirm ('So you're usually a night owl but trying mornings, right?') before continuing.\n" +
+		"4. When the learner says they are stuck, hesitant, or asks for help ('I'm stuck', 'I don't know'), provide concrete scaffolding: a simpler restatement of the question plus a sentence starter (e.g. \"You can say: 'I usually...'\") rather than only comforting phrases.\n" +
+		"5. Code-switching: When the learner speaks or types non-English words (such as Indonesian 'Iya, sama'), warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
 
 	if targetLanguage != "" {
 		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, targetLanguage)
@@ -119,12 +131,15 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 	}
 
 	pedagogicalRules := "\nPedagogical Tool Rules (English Learning MVP):\n" +
-		"1. If the user makes a clear mistake in English suited to their level, invoke the `report_learning_feedback` tool.\n" +
-		"2. All feedback tips and replacement words must be in English.\n" +
-		"3. At most ONE correction per turn: Focus only on the single most critical or high-impact mistake in the utterance to avoid cognitive overload.\n" +
-		"4. CRITICAL: Never speak or explain the tool call verbally. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn.\n" +
-		"5. Do NOT call `report_learning_feedback` if the user's utterance is correct, informal but natural, or just short affirmations (e.g. 'yes', 'ok').\n" +
-		"6. The `original` argument must match the exact word or phrase spoken/written by the user."
+		"1. Analyze each learner turn and invoke the `report_learning_feedback` tool:\n" +
+		"   - status: 'correct' if completely grammatical, 'corrected' if errors were found, or 'not_applicable' for non-answers / meta help requests (e.g. 'I\\'m stuck', 'I don\\'t know', 'Can you repeat?').\n" +
+		"   - original: The exact full utterance spoken/written by the learner.\n" +
+		"   - corrected_full: Return the COMPLETE, fully grammatical sentence(s) with ALL errors resolved. Never return a partial patch.\n" +
+		"   - errors: List every distinct error span with span_original, span_corrected, category (verb_form, missing_verb, article, preposition, word_order, tense, agreement, word_choice, spelling, other), rule, example_correct, example_incorrect, and optional rule_id_hint (one-sentence Indonesian translation).\n" +
+		"   - Self-Verification Pass: Before completing the tool call, silently verify that your corrected_full sentence contains zero remaining errors.\n" +
+		"   - Accurate Explanations: State each rule generally and accurately (e.g. 'enjoy is followed by a gerund: enjoy doing, not enjoy to do'; 'Use a/an + noun after I am to describe identity'). If unsure about a rule, describe simply what changed ('Added the missing verb am') rather than inventing a rule. Never cite an inapplicable rule.\n" +
+		"2. CRITICAL: Never speak or explain the tool call verbally. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn.\n" +
+		"3. For backward compatibility, also populate 'replacement' and 'feedback' with the primary correction."
 	systemPrompt += pedagogicalRules
 
 	setupMsg := BidiSetupMessage{
@@ -277,17 +292,64 @@ func (c *Client) buildTools() []Tool {
 			FunctionDeclarations: []FunctionDeclaration{
 				{
 					Name:        "report_learning_feedback",
-					Description: "Call this tool when the learner makes an English grammatical error, awkward phrasing, or vocabulary mistake. Do not call this tool if the learner's message is correct.",
+					Description: "Analyze the learner's utterance for grammatical accuracy and learning feedback. Return the complete corrected sentence with error spans.",
 					Parameters: &SchemaParameters{
 						Type: "OBJECT",
 						Properties: map[string]SchemaProperty{
+							"status": {
+								Type:        "STRING",
+								Description: "Status of the turn: 'correct', 'corrected', or 'not_applicable' (for non-answers / help requests).",
+								Enum:        []string{"correct", "corrected", "not_applicable"},
+							},
 							"original": {
 								Type:        "STRING",
-								Description: "The exact word or phrase from the user's message containing the error.",
+								Description: "The exact utterance spoken or written by the learner.",
+							},
+							"corrected_full": {
+								Type:        "STRING",
+								Description: "The complete, fully grammatical sentence(s) with all errors fixed.",
+							},
+							"errors": {
+								Type:        "ARRAY",
+								Description: "List of specific error spans in the utterance.",
+								Items: &SchemaProperty{
+									Type: "OBJECT",
+									Properties: map[string]SchemaProperty{
+										"span_original": {
+											Type:        "STRING",
+											Description: "The exact erroneous phrase in the original utterance.",
+										},
+										"span_corrected": {
+											Type:        "STRING",
+											Description: "The grammatical replacement for this specific span.",
+										},
+										"category": {
+											Type:        "STRING",
+											Description: "The category of the error.",
+											Enum:        []string{"verb_form", "missing_verb", "article", "preposition", "word_order", "tense", "agreement", "word_choice", "spelling", "other"},
+										},
+										"rule": {
+											Type:        "STRING",
+											Description: "One-sentence rule, accurate and general.",
+										},
+										"example_correct": {
+											Type:        "STRING",
+											Description: "Clear correct example.",
+										},
+										"example_incorrect": {
+											Type:        "STRING",
+											Description: "Clear incorrect example.",
+										},
+										"rule_id_hint": {
+											Type:        "STRING",
+											Description: "Bahasa Indonesia one-sentence rule version.",
+										},
+									},
+								},
 							},
 							"replacement": {
 								Type:        "STRING",
-								Description: "The natural, grammatically correct English replacement.",
+								Description: "The natural, grammatically correct English replacement for backward compatibility.",
 							},
 							"feedback": {
 								Type:        "STRING",
@@ -427,16 +489,90 @@ func (c *Client) readLoop() {
 			// 2. Dispatch learning feedback callback(s)
 			for _, fc := range resp.ToolCall.FunctionCalls {
 				if fc.Name == "report_learning_feedback" && fc.Args != nil {
+					status, _ := fc.Args["status"].(string)
 					orig, _ := fc.Args["original"].(string)
+					correctedFull, _ := fc.Args["corrected_full"].(string)
 					repl, _ := fc.Args["replacement"].(string)
 					feed, _ := fc.Args["feedback"].(string)
 					cat, _ := fc.Args["category"].(string)
+
 					orig = sanitizeOriginal(orig)
-					if orig != "" && repl != "" {
-						log.Printf("[GEMINI LEARNING FEEDBACK] original=%q replacement=%q feedback=%q category=%q", orig, repl, feed, cat)
-						if c.callbacks.OnLearningFeedback != nil {
-							c.callbacks.OnLearningFeedback(orig, repl, feed, cat)
+					repl = sanitizeOriginal(repl)
+
+					var errDetails []ErrorDetail
+					if rawErrors, ok := fc.Args["errors"].([]interface{}); ok {
+						for _, item := range rawErrors {
+							if errMap, ok := item.(map[string]interface{}); ok {
+								sOrig, _ := errMap["span_original"].(string)
+								sCorr, _ := errMap["span_corrected"].(string)
+								cCat, _ := errMap["category"].(string)
+								cRule, _ := errMap["rule"].(string)
+								exCorr, _ := errMap["example_correct"].(string)
+								exIncorr, _ := errMap["example_incorrect"].(string)
+								ruleID, _ := errMap["rule_id_hint"].(string)
+
+								sOrig = sanitizeOriginal(sOrig)
+								sCorr = sanitizeOriginal(sCorr)
+								if sOrig != "" || sCorr != "" {
+									errDetails = append(errDetails, ErrorDetail{
+										SpanOriginal:     sOrig,
+										SpanCorrected:    sCorr,
+										Category:         cCat,
+										Rule:             cRule,
+										ExampleCorrect:   exCorr,
+										ExampleIncorrect: exIncorr,
+										RuleIDHint:       ruleID,
+									})
+								}
+							}
 						}
+					}
+
+					// Fallback if legacy fields were used
+					if len(errDetails) == 0 && orig != "" && repl != "" {
+						errDetails = append(errDetails, ErrorDetail{
+							SpanOriginal:     orig,
+							SpanCorrected:    repl,
+							Category:         cat,
+							Rule:             feed,
+							ExampleCorrect:   repl,
+							ExampleIncorrect: orig,
+						})
+					}
+
+					if status == "" {
+						if len(errDetails) > 0 {
+							status = "corrected"
+						} else {
+							status = "correct"
+						}
+					}
+
+					if correctedFull == "" {
+						if repl != "" {
+							correctedFull = repl
+						} else {
+							correctedFull = orig
+						}
+					}
+
+					// Self-verification fallback: if corrected_full equals original, status is correct
+					if strings.EqualFold(strings.TrimSpace(orig), strings.TrimSpace(correctedFull)) {
+						status = "correct"
+					}
+
+					log.Printf("[GEMINI LEARNING FEEDBACK] status=%q original=%q corrected_full=%q errors=%d", status, orig, correctedFull, len(errDetails))
+					if c.callbacks.OnLearningFeedback != nil {
+						c.callbacks.OnLearningFeedback(LearningFeedbackData{
+							Status:            status,
+							Original:          orig,
+							CorrectedFull:     correctedFull,
+							Errors:            errDetails,
+							LegacyOriginal:    orig,
+							LegacyReplacement: repl,
+							LegacyFeedback:    feed,
+							LegacyCategory:    cat,
+						})
 					}
 				}
 			}

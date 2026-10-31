@@ -334,8 +334,8 @@ func (s *Session) Start() {
 				Type: "turn_complete",
 			})
 		},
-		OnLearningFeedback: func(original, replacement, feedback, category string) {
-			s.handleLearningFeedback(original, replacement, feedback, category)
+		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
+			s.handleLearningFeedback(data)
 		},
 		OnError: func(err error) {
 			log.Printf("[SESSION] Gemini error: %v", err)
@@ -545,15 +545,20 @@ func (s *Session) Start() {
 	}
 }
 
-func (s *Session) handleLearningFeedback(original, replacement, feedback, category string) {
-	log.Printf("[SESSION] Forwarding learning feedback to client: original=%q replacement=%q feedback=%q category=%q", original, replacement, feedback, category)
+func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
+	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q original=%q corrected_full=%q errors=%d",
+		data.Status, data.Original, data.CorrectedFull, len(data.Errors))
 	s.sendClientMessage(gemini.ServerMessage{
-		Type: "learning_feedback",
+		Type:          "learning_feedback",
+		Status:        data.Status,
+		Original:      data.Original,
+		CorrectedFull: data.CorrectedFull,
+		Errors:        data.Errors,
 		Correction: &gemini.CorrectionDetail{
-			Original:    original,
-			Replacement: replacement,
+			Original:    data.LegacyOriginal,
+			Replacement: data.LegacyReplacement,
 		},
-		Feedback: feedback,
+		Feedback: data.LegacyFeedback,
 	})
 }
 

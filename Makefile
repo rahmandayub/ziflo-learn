@@ -60,7 +60,7 @@ dev-backend: ## Run backend only (go run, port $$PORT default 8080)
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/server
 
 dev-frontend: ## Run frontend only (nuxt dev, port 3000)
-	$(NPM) run dev -- --port $(FRONTEND_PORT)
+	$(NPM) run dev -- --port $(FRONTEND_PORT) --host
 
 # ───────────────────────────────────────────────────────────────
 # Production run / preview

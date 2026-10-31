@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { getGrammarExplanation, type GrammarExplanation } from '~/utils/grammarExplanation'
+import { splitFullCorrection } from '~/utils/analysisValidator'
 
 const props = withDefaults(
   defineProps<{ messages: ChatMsg[]; persona?: string; status?: string }>(),
@@ -34,26 +35,36 @@ const dismissTip = (msg: ChatMsg) => {
 }
 
 const isMsgSaved = (msg: ChatMsg): boolean => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    return isSaved(msg.analysis.original, msg.analysis.corrected_full)
+  }
   if (!msg.correction) return false
   return isSaved(msg.correction.original, msg.correction.replacement)
 }
 
 const toggleSaveMsg = (msg: ChatMsg) => {
-  if (!msg.correction) return
-  const exp = getGrammarExplanation(
-    msg.correction.original,
-    msg.correction.replacement,
-    msg.feedback,
-    msg.text
-  )
+  if (!msg.correction && !msg.analysis) return
+  const exp = getExplanation(msg)
+  const orig = msg.analysis?.original || msg.correction?.original || msg.text
+  const corr = msg.analysis?.corrected_full || msg.correction?.replacement || ''
   toggle({
-    original: msg.correction.original,
-    corrected: msg.correction.replacement,
+    original: orig,
+    corrected: corr,
     explanation: exp.rule,
+    explanationId: exp.ruleId,
   })
 }
 
 const getExplanation = (msg: ChatMsg): GrammarExplanation => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    const err = msg.analysis.errors[0]
+    return {
+      rule: err.rule || msg.feedback || 'Grammar correction',
+      ruleId: err.rule_id_hint || err.rule || msg.feedback || 'Koreksi tata bahasa',
+      correctExample: err.example_correct || msg.analysis.corrected_full,
+      incorrectExample: err.example_incorrect || msg.text,
+    }
+  }
   return getGrammarExplanation(
     msg.correction?.original,
     msg.correction?.replacement,
@@ -62,7 +73,25 @@ const getExplanation = (msg: ChatMsg): GrammarExplanation => {
   )
 }
 
-const PIN_THRESHOLD_PX = 60
+const getCorrectionSegments = (msg: ChatMsg) => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    return splitFullCorrection(msg.text, msg.analysis.corrected_full, msg.analysis.errors)
+  }
+  const orig = msg.correction?.original || ''
+  const repl = msg.correction?.replacement || ''
+  const dummyErrors = orig && repl ? [{
+    span_original: orig,
+    span_corrected: repl,
+    category: (msg.correction?.category || 'other') as any,
+    rule: msg.feedback || '',
+    example_correct: repl,
+    example_incorrect: orig,
+  }] : []
+  const correctedFull = repl && msg.text.includes(orig) ? msg.text.replace(orig, repl) : (repl || msg.text)
+  return splitFullCorrection(msg.text, correctedFull, dummyErrors)
+}
+
+const PIN_THRESHOLD_PX = 80
 
 const isPinned = (el: HTMLElement) =>
   el.scrollHeight - el.scrollTop - el.clientHeight <= PIN_THRESHOLD_PX
@@ -184,7 +213,9 @@ onMounted(() => {
             <!-- User message bubble -->
             <div v-else class="flex flex-col items-end space-y-2">
               <div
-                class="bg-surface text-ink border border-border px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[88%] sm:max-w-[80%] font-ui text-base sm:text-lg md:text-[19px] leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col"
+                :id="'msg-' + msg.id"
+                tabindex="-1"
+                class="bg-surface text-ink border border-border px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] sm:rounded-[30px] max-w-[88%] sm:max-w-[80%] font-ui text-base sm:text-lg md:text-[19px] leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none"
                 :class="msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : ''"
               >
                 <!-- Voice message without text transcription -->
@@ -207,34 +238,28 @@ onMounted(() => {
                 </div>
 
                 <!-- Message with non-overlapping grammar correction -->
-                <template v-else-if="msg.correction">
-                  <!-- Original utterance with struck-through error -->
-                  <div class="leading-relaxed">
-                    <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="pIdx">
-                      <span v-if="!part.isMatch">{{ part.text }}</span>
-                      <span v-else class="inline-block mx-0.5">
-                        <span class="line-through decoration-coral decoration-2 text-ink-muted bg-coral-soft/90 px-1 py-0.5 rounded font-medium" aria-hidden="true">
-                          {{ part.text }}
-                        </span>
-                        <span class="sr-only">({{ part.text }} corrected to {{ msg.correction.replacement }})</span>
-                      </span>
+                <template v-else-if="msg.correction || (msg.analysis && msg.analysis.status === 'corrected')">
+                  <span class="sr-only">Original: {{ msg.text }}. Corrected sentence: {{ getCorrectionSegments(msg).correctedFull }}</span>
+                  <!-- Original utterance with struck-through error (single treatment: muted text with single strikethrough, no filled background, inline for punctuation attachment) -->
+                  <div class="leading-relaxed text-ink" aria-hidden="true">
+                    <template v-for="(part, pIdx) in getCorrectionSegments(msg).originalSegments" :key="'orig-' + pIdx">
+                      <span v-if="!part.isError">{{ part.text }}</span>
+                      <span v-else class="line-through decoration-rose-400 text-ink-muted font-normal inline">{{ part.text }}</span>
                     </template>
                   </div>
 
-                  <!-- Dedicated, non-overlapping corrected display below -->
-                  <div class="mt-3 pt-2.5 border-t border-border/80 flex flex-col gap-1 w-full">
-                    <div class="flex items-center gap-1.5 text-xs font-bold text-[#D9381E] uppercase tracking-wider" aria-hidden="true">
+                  <!-- Dedicated, non-overlapping corrected display below (neutral dark text with changed spans in bold success-green) -->
+                  <div class="mt-2 pt-1.5 border-t border-border/80 flex flex-col gap-0.5 w-full" aria-hidden="true">
+                    <div class="flex items-center gap-1.5 text-xs font-bold text-emerald-700 uppercase tracking-wider">
                       <svg class="w-3.5 h-3.5 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                         <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                       <span>Corrected</span>
                     </div>
-                    <div class="text-sm sm:text-base font-semibold text-ink leading-relaxed">
-                      <template v-for="(part, pIdx) in splitCorrection(msg.text, msg.correction.original)" :key="'corr-' + pIdx">
-                        <span v-if="!part.isMatch">{{ part.text }}</span>
-                        <span v-else class="text-[#D9381E] bg-coral-soft px-1.5 py-0.5 rounded font-bold underline decoration-[#D9381E] decoration-2">
-                          {{ msg.correction.replacement }}
-                        </span>
+                    <div class="text-sm sm:text-base text-ink leading-relaxed font-normal">
+                      <template v-for="(part, pIdx) in getCorrectionSegments(msg).correctedSegments" :key="'corr-' + pIdx">
+                        <span v-if="!part.isChanged">{{ part.text }}</span>
+                        <span v-else class="text-emerald-700 font-bold inline">{{ part.text }}</span>
                       </template>
                     </div>
                   </div>
@@ -248,14 +273,17 @@ onMounted(() => {
                 <!-- Code-switching UI indicator (Priority 6.1) -->
                 <div
                   v-if="msg.nonEnglishSegment"
-                  class="mt-2.5 pt-2 border-t border-border/60 flex items-center gap-1.5 text-xs font-medium text-amber-900 bg-amber-50 px-2.5 py-1 rounded-lg"
+                  class="mt-2 pt-1.5 border-t border-border/60 flex items-center gap-1.5 text-xs font-medium text-amber-900 bg-amber-50 px-2.5 py-1 rounded-lg"
                 >
                   <span class="font-bold text-amber-700">Translate:</span>
                   <span>"{{ msg.nonEnglishSegment.english }}"</span>
                 </div>
 
-                <!-- Feedback status indicator on every user bubble (Priority 1.2) -->
-                <div class="self-end mt-2 pt-1 flex items-center min-h-[20px]">
+                <!-- Feedback status indicator on user bubble -->
+                <div
+                  v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction)"
+                  class="self-end mt-1.5 pt-0.5 flex items-center min-h-[18px]"
+                >
                   <!-- Pending state: subtle spinner / checking -->
                   <div
                     v-if="msg.streaming || msg.feedbackStatus === 'pending'"
@@ -401,15 +429,16 @@ onMounted(() => {
         </div>
 
         <!-- Bottom spacer so final bubble is never clipped by gradient or controls -->
-        <div class="h-14 sm:h-16 w-full shrink-0" aria-hidden="true"></div>
+        <div class="h-10 sm:h-12 w-full shrink-0" aria-hidden="true"></div>
       </template>
     </div>
 
-    <!-- Jump-to-latest pill: centered just above controls area, shown only when unpinned -->
-    <div v-if="showJump" class="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+    <!-- Jump-to-latest row: centered in layout flow just above bottom controls with >=12px clearance, never overlaying message text -->
+    <div class="shrink-0 flex items-center justify-center min-h-[38px] py-1.5 px-4 pointer-events-auto">
       <button
+        v-if="showJump"
         type="button"
-        class="px-4 py-2 bg-white/95 backdrop-blur-xs border border-border text-xs font-semibold text-ink rounded-full shadow-md hover:bg-white hover:border-coral/40 transition-all cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="px-4 py-1.5 bg-white/95 backdrop-blur-xs border border-border text-xs font-semibold text-ink rounded-full shadow-md hover:bg-white hover:border-coral/40 transition-all cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40 animate-fade-in"
         aria-label="Jump to latest message"
         @click="jumpToLatest"
       >

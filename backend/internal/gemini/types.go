@@ -35,9 +35,12 @@ type SchemaParameters struct {
 }
 
 type SchemaProperty struct {
-	Type        string   `json:"type"` // "STRING", "BOOLEAN", etc.
-	Description string   `json:"description,omitempty"`
-	Enum        []string `json:"enum,omitempty"`
+	Type        string                    `json:"type"` // "STRING", "BOOLEAN", "ARRAY", "OBJECT"
+	Description string                    `json:"description,omitempty"`
+	Enum        []string                  `json:"enum,omitempty"`
+	Items       *SchemaProperty           `json:"items,omitempty"`
+	Properties  map[string]SchemaProperty `json:"properties,omitempty"`
+	Required    []string                  `json:"required,omitempty"`
 }
 
 type SessionResumptionConfig struct {
@@ -183,12 +186,25 @@ type CorrectionDetail struct {
 	Replacement string `json:"replacement"`
 }
 
+type ErrorDetail struct {
+	SpanOriginal     string `json:"span_original"`
+	SpanCorrected    string `json:"span_corrected"`
+	Category         string `json:"category"`
+	Rule             string `json:"rule"`
+	ExampleCorrect   string `json:"example_correct"`
+	ExampleIncorrect string `json:"example_incorrect"`
+	RuleIDHint       string `json:"rule_id_hint,omitempty"`
+}
+
 type ServerMessage struct {
-	Type       string            `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
-	Status     string            `json:"status,omitempty"`
-	Message    string            `json:"message,omitempty"`
-	Data       string            `json:"data,omitempty"`       // base64 audio chunk
-	Speaker    string            `json:"speaker,omitempty"`    // "kai" | "user" for transcript messages
-	Correction *CorrectionDetail `json:"correction,omitempty"` // for learning_feedback
-	Feedback   string            `json:"feedback,omitempty"`   // for learning_feedback
+	Type          string            `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
+	Status        string            `json:"status,omitempty"`
+	Message       string            `json:"message,omitempty"`
+	Data          string            `json:"data,omitempty"`       // base64 audio chunk
+	Speaker       string            `json:"speaker,omitempty"`    // "kai" | "user" for transcript messages
+	Original      string            `json:"original,omitempty"`   // for learning_feedback
+	CorrectedFull string            `json:"corrected_full,omitempty"` // for learning_feedback
+	Errors        []ErrorDetail     `json:"errors,omitempty"`     // for learning_feedback
+	Correction    *CorrectionDetail `json:"correction,omitempty"` // for backward compatibility
+	Feedback      string            `json:"feedback,omitempty"`   // for backward compatibility
 }

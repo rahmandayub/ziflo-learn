@@ -31,6 +31,12 @@ const correctionsMade = computed(() =>
 
 const correctionsCount = computed(() => correctionsMade.value.length)
 
+const assistedSentences = computed(() =>
+  userMessages.value.filter((m) => m.assisted)
+)
+
+const assistedCount = computed(() => assistedSentences.value.length)
+
 // Compute top 3 mistake categories
 const topCategories = computed(() => {
   const counts: Record<string, number> = {}
@@ -130,6 +136,20 @@ const newVocabulary = computed(() => {
             <span class="block text-2xl sm:text-3xl font-extrabold text-coral">{{ correctionsCount }}</span>
             <span class="text-xs font-semibold text-ink-muted uppercase tracking-wider">Corrections Made</span>
           </div>
+        </div>
+
+        <!-- Assisted turns indicator if help was used -->
+        <div
+          v-if="assistedCount > 0"
+          class="flex items-center justify-between px-4 py-2.5 rounded-xl bg-surface-soft border border-border/70 text-xs"
+        >
+          <span class="font-semibold text-ink flex items-center gap-1.5">
+            <span aria-hidden="true">💡</span>
+            Scaffolded Help
+          </span>
+          <span class="text-ink-muted">
+            Used for {{ assistedCount }} of {{ sentencesSpoken }} {{ sentencesSpoken === 1 ? 'sentence' : 'sentences' }}
+          </span>
         </div>
 
         <!-- Top 3 Mistake Categories -->

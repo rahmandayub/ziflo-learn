@@ -8,9 +8,10 @@ test('Correction bubble renders dedicated non-overlapping section with bold repl
   // Dedicated corrected container below original with border divider and Corrected badge
   assert.match(content, /border-t border-border/, 'Correction must have dedicated separated section')
   assert.match(content, /Corrected/, 'Must display "Corrected" badge or label')
-  assert.match(content, /text-sm sm:text-base font-semibold/, 'Corrected replacement text must be at least 14px (text-sm/text-base) and semi-bold')
+  assert.match(content, /text-sm sm:text-base/, 'Corrected replacement text must be at least 14px (text-sm/text-base)')
+  assert.match(content, /font-bold text-emerald-700/, 'Corrected changed spans must be bold success-green')
   assert.match(content, /line-through/, 'Superseded original must be struck through')
-  assert.match(content, /decoration-coral/, 'Strikethrough uses coral styling')
+  assert.match(content, /decoration-rose-400|decoration-coral/, 'Strikethrough uses subtle red/rose styling without background fill')
 })
 
 test('Every user bubble displays appropriate feedback state indicator', () => {

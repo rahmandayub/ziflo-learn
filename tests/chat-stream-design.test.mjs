@@ -8,9 +8,9 @@ test('ChatStream matches conversation reference specifications', () => {
   // Sans-serif UI typography used for dialogue
   assert.match(content, /font-ui/, 'Chat bubbles must use sans-serif typography')
 
-  // Correction markup support: strikethrough and coral annotation
+  // Correction markup support: strikethrough for superseded word and bold green for corrected replacement
   assert.match(content, /line-through|correction-muted/, 'Must have strikethrough for superseded word')
-  assert.match(content, /text-coral|text-\[#FF654A\]/, 'Must have coral text for corrected replacement')
+  assert.match(content, /text-emerald-700|text-success/, 'Must have success-green text for corrected replacement')
 
   // Feedback tip chip
   assert.match(content, /bg-yellow|bg-\[#FFE58A\]|bg-\[#FFF3C7\]/, 'Must have yellow feedback chip')

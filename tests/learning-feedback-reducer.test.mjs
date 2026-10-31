@@ -3,13 +3,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('useLiveSession handles learning_feedback message type', () => {
+test('useLiveSession handles learning_feedback message type and not_applicable status', () => {
   const code = readFileSync('app/composables/useLiveSession.ts', 'utf8')
 
   assert.match(
     code,
     /case\s+['"]learning_feedback['"]:/,
     'useLiveSession must handle learning_feedback message type'
+  )
+
+  // Must support not_applicable in FeedbackStatus
+  assert.match(
+    code,
+    /FeedbackStatus\s*=\s*['"]pending['"]\s*\|\s*['"]good['"]\s*\|\s*['"]corrected['"]\s*\|\s*['"]not_applicable['"]/,
+    'FeedbackStatus must include not_applicable'
   )
 
   // Must attach to the latest user message
@@ -31,6 +38,13 @@ test('useLiveSession handles learning_feedback message type', () => {
     code,
     /cancelEmptyVoiceSweeper\(\)/,
     'learning_feedback must cancel empty voice sweeper when feedback arrives'
+  )
+
+  // Must validate with parseAndValidateAnalysis
+  assert.match(
+    code,
+    /parseAndValidateAnalysis/,
+    'learning_feedback must parse and validate payload'
   )
 })
 

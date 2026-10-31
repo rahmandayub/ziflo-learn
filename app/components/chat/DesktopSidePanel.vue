@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
+import { splitFullCorrection, type ErrorSpan } from '~/utils/analysisValidator'
 
 const props = defineProps<{
   messages: ChatMsg[]
@@ -12,43 +13,204 @@ const emit = defineEmits<{
 }>()
 
 const isCollapsed = ref(false)
+const expandedExamples = ref<Record<number, boolean>>({})
+const tipDismissed = ref(false)
+const toastText = ref<string | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
 const { isSaved, toggle } = useSavedCorrections()
 
 const sessionCorrections = computed(() =>
-  props.messages.filter((m) => m.role === 'user' && m.correction && !m.hidden)
+  props.messages.filter(
+    (m) => m.role === 'user' && (m.correction || (m.analysis && m.analysis.status === 'corrected')) && !m.hidden
+  )
 )
 
+const showToast = (msg: string) => {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastText.value = msg
+  toastTimer = setTimeout(() => {
+    toastText.value = null
+    toastTimer = null
+  }, 2200)
+}
+
+const toggleExamples = (msgId: number) => {
+  expandedExamples.value[msgId] = !expandedExamples.value[msgId]
+}
+
+const isMsgSaved = (m: ChatMsg): boolean => {
+  if (m.analysis && m.analysis.errors.length > 0) {
+    return isSaved(m.analysis.original, m.analysis.corrected_full)
+  }
+  if (!m.correction) return false
+  return isSaved(m.correction.original, m.correction.replacement)
+}
+
 const toggleSave = (m: ChatMsg) => {
-  if (!m.correction) return
+  const orig = m.analysis?.original || m.correction?.original || m.text
+  const corr = m.analysis?.corrected_full || m.correction?.replacement || ''
+  const rule = m.analysis?.errors[0]?.rule || m.feedback || ''
+  const ruleId = m.analysis?.errors[0]?.rule_id_hint
+  const wasSaved = isMsgSaved(m)
+
   toggle({
-    original: m.correction.original,
-    corrected: m.correction.replacement,
-    explanation: m.feedback,
+    original: orig,
+    corrected: corr,
+    explanation: rule,
+    ...(ruleId ? { explanationId: ruleId } : {}),
   })
+
+  showToast(wasSaved ? 'Removed from saved' : 'Saved to practice list')
+}
+
+const scrollToMessage = (messageId: number) => {
+  if (typeof document === 'undefined') return
+  const el = document.getElementById(`msg-${messageId}`)
+  if (!el) {
+    showToast('Message scrolled out of view')
+    return
+  }
+
+  const prefersReduced =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' })
+  el.focus({ preventScroll: true })
+  el.classList.add('ring-4', 'ring-coral/50', 'ring-offset-2')
+  setTimeout(() => {
+    el.classList.remove('ring-4', 'ring-coral/50', 'ring-offset-2')
+  }, 1500)
+}
+
+const formatCategory = (cat?: string): string => {
+  if (!cat) return 'GRAMMAR'
+  return cat.replace('_', ' ').toUpperCase()
+}
+
+const getPanelSegments = (msg: ChatMsg) => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    return splitFullCorrection(msg.text, msg.analysis.corrected_full, msg.analysis.errors).correctedSegments
+  }
+  const orig = msg.correction?.original || ''
+  const repl = msg.correction?.replacement || ''
+  const dummyErrors: ErrorSpan[] = orig && repl ? [{
+    span_original: orig,
+    span_corrected: repl,
+    category: (msg.correction?.category || 'other') as any,
+    rule: msg.feedback || '',
+    example_correct: repl,
+    example_incorrect: orig,
+  }] : []
+  const correctedFull = repl && msg.text.includes(orig) ? msg.text.replace(orig, repl) : (repl || msg.text)
+  return splitFullCorrection(msg.text, correctedFull, dummyErrors).correctedSegments
+}
+
+const getRule = (msg: ChatMsg): string => {
+  return msg.analysis?.errors[0]?.rule || msg.feedback || 'Rephrased for standard English grammar.'
+}
+
+const getExamples = (msg: ChatMsg): { correct: string; incorrect: string } => {
+  if (msg.analysis && msg.analysis.errors.length > 0) {
+    const err = msg.analysis.errors[0]
+    return {
+      correct: err.example_correct || msg.analysis.corrected_full,
+      incorrect: err.example_incorrect || msg.text,
+    }
+  }
+  return {
+    correct: msg.correction?.replacement || msg.text,
+    incorrect: msg.correction?.original || msg.text,
+  }
+}
+
+// Contextual Speaking Tip based on recent error categories or learner state
+const contextualTip = computed(() => {
+  // Check if learner recently expressed stuckness
+  const lastUserMsg = [...props.messages].reverse().find((m) => m.role === 'user')
+  if (lastUserMsg && lastUserMsg.feedbackStatus === 'not_applicable') {
+    return {
+      title: 'Speaking Tip: Feeling Stuck?',
+      text: "Start your reply with 'I think...' or 'I usually...' to get your thoughts flowing naturally.",
+    }
+  }
+
+  // Count error categories in this session
+  const categoryCounts: Record<string, number> = {}
+  for (const m of sessionCorrections.value) {
+    const cat = m.analysis?.errors[0]?.category || m.correction?.category || 'other'
+    categoryCounts[cat] = (categoryCounts[cat] || 0) + 1
+  }
+
+  if (categoryCounts['missing_verb'] || categoryCounts['verb_form']) {
+    return {
+      title: 'Speaking Tip: Complete Verbs',
+      text: "Every English sentence needs a verb. When describing yourself or identity, remember 'I am a...' or 'I feel...'.",
+    }
+  }
+  if (categoryCounts['tense']) {
+    return {
+      title: 'Speaking Tip: Past Tense',
+      text: "When talking about yesterday or finished actions, shift your action words to past forms (went, bought, was).",
+    }
+  }
+  if (categoryCounts['preposition']) {
+    return {
+      title: 'Speaking Tip: Prepositions',
+      text: "Pair prepositions naturally: use 'on' for days (on Monday), 'at' for specific points (at school), 'in' for areas (in town).",
+    }
+  }
+  if (categoryCounts['article']) {
+    return {
+      title: 'Speaking Tip: Articles',
+      text: "Use 'a' or 'an' before singular countable nouns (e.g., 'a night owl', 'an early bird').",
+    }
+  }
+
+  return {
+    title: 'Speaking Tip: Keep It Conversational',
+    text: 'Keep your answers to 1-2 complete sentences. Kai will naturally bounce questions back to you!',
+  }
+})
+
+const dismissTip = () => {
+  tipDismissed.value = true
 }
 </script>
 
 <template>
   <!-- Rendered only on wide screens (>= 1200px / xl breakpoint) -->
   <aside
-    class="hidden xl:flex flex-col border-l border-border/80 bg-surface/80 backdrop-blur-xs transition-all duration-300 shrink-0 h-full overflow-hidden select-none"
-    :class="isCollapsed ? 'w-14' : 'w-72 2xl:w-80'"
+    class="hidden xl:flex flex-col border-l border-border/80 bg-canvas transition-all duration-300 shrink-0 h-full overflow-hidden select-none relative"
+    :class="isCollapsed ? 'w-14' : 'w-80 2xl:w-[340px]'"
     aria-label="Practice notes and corrections side panel"
   >
-    <!-- Header with Collapse Toggle -->
-    <div class="p-3.5 border-b border-border/70 flex items-center justify-between">
+    <!-- Live Toast Banner inside side panel -->
+    <div
+      v-if="toastText"
+      class="absolute top-14 left-3 right-3 z-30 bg-ink text-white text-xs py-1.5 px-3 rounded-lg shadow-md flex items-center justify-between animate-fade-in"
+      role="status"
+      aria-live="polite"
+    >
+      <span>{{ toastText }}</span>
+    </div>
+
+    <!-- Header with Clear Collapse Toggle (WCAG AA accessible) -->
+    <div class="p-3.5 border-b border-border/70 flex items-center justify-between bg-canvas shrink-0">
       <div v-if="!isCollapsed" class="flex items-center space-x-2 min-w-0">
-        <span class="text-base select-none">📝</span>
+        <span class="text-base select-none" aria-hidden="true">📝</span>
         <h2 class="text-xs font-bold uppercase tracking-wider text-ink">Live Notes</h2>
       </div>
 
       <button
         type="button"
-        class="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-slate-100 transition cursor-pointer mx-auto"
-        :title="isCollapsed ? 'Expand panel' : 'Collapse panel'"
-        :aria-label="isCollapsed ? 'Expand panel' : 'Collapse panel'"
+        class="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        :class="isCollapsed ? 'mx-auto' : ''"
+        :title="isCollapsed ? 'Show live notes' : 'Hide notes'"
+        :aria-label="isCollapsed ? 'Show live notes' : 'Hide notes'"
+        :aria-expanded="!isCollapsed"
         @click="isCollapsed = !isCollapsed"
       >
+        <span v-if="!isCollapsed" class="text-xs font-semibold text-ink-muted hover:text-ink">Hide notes</span>
         <svg
           class="w-4 h-4 stroke-[2] transition-transform duration-200"
           :class="isCollapsed ? 'rotate-180' : ''"
@@ -63,20 +225,28 @@ const toggleSave = (m: ChatMsg) => {
 
     <!-- Collapsed View Indicator -->
     <div v-if="isCollapsed" class="flex-1 flex flex-col items-center py-6 space-y-4">
-      <div class="relative">
-        <span class="text-lg select-none">💡</span>
+      <button
+        type="button"
+        class="relative p-2 rounded-xl text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+        title="Show live notes"
+        aria-label="Show live notes"
+        @click="isCollapsed = false"
+      >
+        <span class="text-lg select-none" aria-hidden="true">💡</span>
         <span
           v-if="sessionCorrections.length > 0"
-          class="absolute -top-1 -right-1.5 w-4 h-4 rounded-full bg-coral text-white text-[10px] font-bold flex items-center justify-center"
+          class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-coral text-white text-[10px] font-bold flex items-center justify-center shadow-xs"
+          :aria-label="sessionCorrections.length + ' corrections'"
         >
           {{ sessionCorrections.length }}
         </span>
-      </div>
+      </button>
 
       <button
         type="button"
-        class="p-2 rounded-xl text-ink-muted hover:text-coral hover:bg-coral-soft transition cursor-pointer"
+        class="p-2 rounded-xl text-ink-muted hover:text-coral hover:bg-coral-soft transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
         title="Open Saved Corrections"
+        aria-label="Open Saved Corrections"
         @click="emit('open-saved')"
       >
         <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -88,7 +258,7 @@ const toggleSave = (m: ChatMsg) => {
     <!-- Expanded View Content -->
     <div v-else class="flex-1 overflow-y-auto p-4 space-y-5">
       <!-- Live Corrections Section -->
-      <div class="space-y-2.5">
+      <div class="space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-xs font-bold uppercase tracking-wider text-ink-muted">
             Corrections ({{ sessionCorrections.length }})
@@ -96,62 +266,153 @@ const toggleSave = (m: ChatMsg) => {
 
           <button
             type="button"
-            class="text-[11px] font-semibold text-coral hover:underline cursor-pointer"
+            class="text-xs font-semibold text-coral hover:text-[#D9381E] hover:underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 rounded px-1"
             @click="emit('open-saved')"
           >
             Saved list →
           </button>
         </div>
 
-        <div v-if="sessionCorrections.length === 0" class="p-3.5 rounded-xl bg-canvas border border-border/70 text-center">
-          <p class="text-xs text-ink-muted">No errors yet! Speaking fluently.</p>
+        <div v-if="sessionCorrections.length === 0" class="p-4 rounded-xl bg-surface border border-border/70 text-center shadow-2xs">
+          <p class="text-[13px] text-ink-muted">No errors yet! Speaking fluently.</p>
         </div>
 
-        <div v-else class="space-y-2">
+        <div v-else class="space-y-2.5">
           <div
             v-for="msg in sessionCorrections"
             :key="'panel-' + msg.id"
-            class="p-3 rounded-xl bg-canvas border border-border text-xs space-y-1.5 shadow-2xs"
+            class="p-3.5 rounded-xl bg-surface border border-border text-[13px] space-y-2 shadow-2xs transition-all hover:border-border/90"
           >
-            <div class="flex items-start justify-between gap-1.5">
-              <div class="space-y-0.5">
-                <span class="line-through decoration-rose-500 text-ink-muted font-medium">{{ msg.correction?.original }}</span>
-                <span class="mx-1 text-ink-muted">→</span>
-                <span class="font-bold text-coral">{{ msg.correction?.replacement }}</span>
-              </div>
-
+            <!-- Header row: Category pill + Bookmark button -->
+            <div class="flex items-center justify-between gap-2">
               <button
                 type="button"
-                class="p-1 rounded text-ink-muted hover:text-coral transition cursor-pointer"
-                :title="isSaved(msg.correction!.original, msg.correction!.replacement) ? 'Saved' : 'Save'"
-                @click="toggleSave(msg)"
+                class="px-2 py-0.5 rounded-full text-[11px] font-bold tracking-wider bg-surface-soft text-ink-muted border border-border/60 hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
+                :title="'Click to view in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
+                @click="scrollToMessage(msg.id)"
               >
-                <svg
-                  class="w-3.5 h-3.5"
-                  :class="isSaved(msg.correction!.original, msg.correction!.replacement) ? 'fill-coral text-coral' : 'stroke-[2] text-ink-muted'"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
+                {{ formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}
+              </button>
+
+              <div class="flex items-center gap-1">
+                <!-- Jump to bubble link button -->
+                <button
+                  type="button"
+                  class="p-1 rounded text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+                  title="Scroll to bubble in chat"
+                  aria-label="Scroll to bubble in chat"
+                  @click="scrollToMessage(msg.id)"
                 >
-                  <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                  <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+
+                <!-- Bookmark Save/Saved Toggle button -->
+                <button
+                  type="button"
+                  class="p-1 rounded transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+                  :class="isMsgSaved(msg) ? 'text-coral' : 'text-ink-muted hover:text-coral hover:bg-coral-soft/50'"
+                  :title="isMsgSaved(msg) ? 'Saved' : 'Save'"
+                  :aria-label="isMsgSaved(msg) ? 'Saved' : 'Save'"
+                  :aria-pressed="isMsgSaved(msg) ? 'true' : 'false'"
+                  @click="toggleSave(msg)"
+                >
+                  <svg
+                    class="w-4 h-4"
+                    :class="isMsgSaved(msg) ? 'fill-coral text-coral' : 'stroke-[2] fill-none'"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Compact corrected sentence: NO strikethrough, changed spans bolded -->
+            <div
+              class="text-[13px] sm:text-sm text-ink leading-relaxed cursor-pointer select-text"
+              @click="scrollToMessage(msg.id)"
+            >
+              <template v-for="(part, pIdx) in getPanelSegments(msg)" :key="'pcorr-' + pIdx">
+                <span v-if="!part.isChanged">{{ part.text }}</span>
+                <span v-else class="font-bold text-ink underline decoration-emerald-500 decoration-2 underline-offset-2">{{ part.text }}</span>
+              </template>
+            </div>
+
+            <!-- One-line general rule -->
+            <p class="text-xs text-ink-muted leading-relaxed font-normal">
+              {{ getRule(msg) }}
+            </p>
+
+            <!-- Why? toggle button to show example pair -->
+            <div class="pt-1 flex items-center justify-between border-t border-border/40">
+              <button
+                type="button"
+                class="text-xs font-semibold text-coral hover:text-[#D9381E] cursor-pointer focus:outline-none focus:underline flex items-center gap-1"
+                :aria-expanded="expandedExamples[msg.id] ? 'true' : 'false'"
+                @click="toggleExamples(msg.id)"
+              >
+                <span>Why?</span>
+                <svg
+                  class="w-3 h-3 transition-transform duration-150"
+                  :class="expandedExamples[msg.id] ? 'rotate-180' : ''"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                >
+                  <path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
               </button>
             </div>
 
-            <p v-if="msg.feedback" class="text-[11px] text-ink-muted leading-snug">
-              {{ msg.feedback }}
-            </p>
+            <!-- Expanded Example Pair -->
+            <div
+              v-if="expandedExamples[msg.id]"
+              class="pt-2 space-y-1.5 text-xs animate-fade-in"
+            >
+              <div class="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/70 text-emerald-950 flex items-start gap-1.5">
+                <span class="font-bold text-emerald-700 shrink-0">✓</span>
+                <span class="font-medium leading-relaxed">{{ getExamples(msg).correct }}</span>
+              </div>
+              <div class="p-2 rounded-lg bg-rose-50/80 border border-rose-200/70 text-rose-950 flex items-start gap-1.5">
+                <span class="font-bold text-rose-700 shrink-0">✗</span>
+                <span class="font-medium leading-relaxed">{{ getExamples(msg).incorrect }}</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Quick Helpful Reference -->
-      <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/70 space-y-1 text-xs">
-        <span class="font-bold text-amber-950 block">Speaking Tip</span>
-        <p class="text-amber-800 leading-relaxed text-[11px]">
-          Keep your answers to 1-2 complete sentences. Kai will naturally bounce questions back to you!
+      <!-- Contextual, Rotating, Dismissible Speaking Tip -->
+      <div
+        v-if="!tipDismissed"
+        class="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200/80 space-y-1.5 text-xs shadow-2xs relative"
+      >
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-950 text-xs flex items-center gap-1.5">
+            <span aria-hidden="true">💡</span>
+            {{ contextualTip.title }}
+          </span>
+          <button
+            type="button"
+            class="p-1 rounded text-amber-800 hover:text-amber-950 hover:bg-amber-100/60 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
+            title="Dismiss tip"
+            aria-label="Dismiss tip"
+            @click="dismissTip"
+          >
+            <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <p class="text-amber-900 leading-relaxed text-xs font-normal">
+          {{ contextualTip.text }}
         </p>
       </div>
     </div>
   </aside>
 </template>
-

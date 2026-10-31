@@ -49,12 +49,23 @@ func TestSessionForwardsLearningFeedback(t *testing.T) {
 	sess := NewSession(clientConn, &config.Config{}, "English", "Intermediate", "Aoede", "Kai", "")
 
 	// Simulate learning feedback callback
-	sess.handleLearningFeedback("go", "went", "Try 'went' for past actions", "grammar")
+	sess.handleLearningFeedback(gemini.LearningFeedbackData{
+		Status:            "corrected",
+		Original:          "Yesterday I go to market",
+		CorrectedFull:     "Yesterday I went to the market",
+		LegacyOriginal:    "go",
+		LegacyReplacement: "went",
+		LegacyFeedback:    "Try 'went' for past actions",
+		LegacyCategory:    "grammar",
+	})
 
 	select {
 	case msg := <-receivedMsgs:
 		if msg.Type != "learning_feedback" {
 			t.Errorf("Expected type learning_feedback, got %s", msg.Type)
+		}
+		if msg.Status != "corrected" {
+			t.Errorf("Expected status 'corrected', got %s", msg.Status)
 		}
 		if msg.Correction == nil || msg.Correction.Original != "go" || msg.Correction.Replacement != "went" {
 			t.Errorf("Unexpected correction: %+v", msg.Correction)

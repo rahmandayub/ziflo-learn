@@ -255,20 +255,21 @@ onUnmounted(() => {
     font-family: var(--font-ui);
 }
 
-/* Custom scrollbar for clean UI */
+/* Thin, hover-revealed scrollbar with clean spacing */
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
 }
 ::-webkit-scrollbar-track {
     background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: rgba(148, 163, 184, 0.35);
     border-radius: 9999px;
+    transition: background 0.2s ease;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
+    background: rgba(100, 116, 139, 0.75);
 }
 
 /* Soundwave bars animation */
@@ -336,16 +337,16 @@ onUnmounted(() => {
     );
 }
 
-/* Gradient fade mask for smooth chat scroll under sticky footer */
+/* Gradient fade mask for smooth chat scroll under sticky footer (short <=24px fade) */
 .chat-scroll-mask {
     mask-image: linear-gradient(
         to bottom,
-        black calc(100% - 14px),
+        black calc(100% - 24px),
         transparent 100%
     );
     -webkit-mask-image: linear-gradient(
         to bottom,
-        black calc(100% - 14px),
+        black calc(100% - 24px),
         transparent 100%
     );
 }

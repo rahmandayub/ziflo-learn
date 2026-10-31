@@ -4,7 +4,9 @@ import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
 import DesktopSidePanel from './DesktopSidePanel.vue'
+import HelpSuggestionsBar from './HelpSuggestionsBar.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
+import { useHelpSuggestions } from '~/composables/useHelpSuggestions'
 
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
@@ -19,6 +21,29 @@ const emit = defineEmits<{
 // directly via native listeners, so ChatPage has no settings wiring at all.
 const { messages, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
+
+const {
+  currentStage,
+  currentSuggestions,
+  isHelpVisible,
+  isRequesting,
+  tryWithoutHelp,
+  activeSuggestionToRead,
+  showIndonesian,
+  triggerHelpManually,
+  advanceStage,
+  selectSuggestionToRead,
+  dismissHelp,
+  toggleTryWithoutHelp,
+  playSuggestionAudio,
+} = useHelpSuggestions({
+  status,
+  conversationState,
+  userLevel,
+  messages,
+  isMuted,
+  isTalking,
+})
 
 // Welcome-view topic choice is forwarded to startCall so the backend builds
 // a topic-aware prompt. No arg (avatar tap / Surprise me) = surprise mode;
@@ -138,8 +163,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
 <template>
   <main
-    class="w-full flex-1 flex flex-col overflow-hidden"
-    :class="isInitialWelcome ? 'h-full' : 'max-w-5xl mx-auto px-4 pt-2 pb-0'"
+    class="w-full flex-1 flex flex-col overflow-hidden h-full"
   >
     <!-- Initial Welcome State: zero chat UI until user starts -->
     <WelcomeView
@@ -152,9 +176,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
     <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
-      <div class="flex-1 flex overflow-hidden w-full h-full">
-        <!-- Main Chat column (centered) -->
-        <div class="flex-1 flex flex-col min-w-0 max-w-5xl mx-auto px-4 pt-2 pb-0 overflow-hidden w-full h-full">
+      <div class="flex-1 flex overflow-hidden w-full h-full relative">
+        <!-- Main Chat column (centered in available space with spacing to panel) -->
+        <div class="flex-1 flex flex-col min-w-0 max-w-4xl mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full xl:pr-6">
           <ChatStream :messages="messages" :persona="props.persona" :status="status" />
 
           <div
@@ -185,6 +209,26 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               Try Again
             </button>
           </div>
+
+          <!-- Scaffolded Help Suggestions Bar (Priority 6) -->
+          <HelpSuggestionsBar
+            v-if="status !== 'idle' && status !== 'error'"
+            :suggestions="currentSuggestions"
+            :stage="currentStage"
+            :is-visible="isHelpVisible"
+            :is-requesting="isRequesting"
+            :user-level="userLevel"
+            :try-without-help="tryWithoutHelp"
+            :active-read-text="activeSuggestionToRead"
+            :show-indonesian="showIndonesian"
+            @select-suggestion="selectSuggestionToRead"
+            @advance-stage="advanceStage"
+            @dismiss="dismissHelp"
+            @toggle-try-without-help="toggleTryWithoutHelp"
+            @toggle-indonesian="showIndonesian = !showIndonesian"
+            @play-audio="playSuggestionAudio"
+            @manual-trigger="triggerHelpManually"
+          />
 
           <!-- Voice-First Bottom Controls Footer -->
           <footer class="w-full shrink-0 bg-canvas pt-1 pb-4">

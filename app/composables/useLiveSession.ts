@@ -1,6 +1,7 @@
 import { ref, computed, watch } from 'vue'
 import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
+import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/utils/analysisValidator'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -15,7 +16,7 @@ export type ConversationState =
   | 'error'
 
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
-export type FeedbackStatus = 'pending' | 'good' | 'corrected'
+export type FeedbackStatus = 'pending' | 'good' | 'corrected' | 'not_applicable'
 
 export type ChatMsg = {
   id: number
@@ -28,6 +29,7 @@ export type ChatMsg = {
   // this is what makes a noise-only hold structurally unable to paint a
   // "Voice note" pill.
   hidden?: boolean
+  analysis?: TurnAnalysis
   correction?: {
     original: string
     replacement: string
@@ -36,6 +38,7 @@ export type ChatMsg = {
   feedback?: string
   feedbackDismissed?: boolean
   feedbackStatus?: FeedbackStatus
+  assisted?: boolean
   nonEnglishSegment?: {
     original: string
     english: string
@@ -259,7 +262,11 @@ function createLiveSession() {
       dropEmptyVoicePlaceholders()
       for (const m of messages.value) {
         if (m.role === 'user' && !m.streaming && !m.correction && m.feedbackStatus === 'pending') {
-          m.feedbackStatus = 'good'
+          if (isMetaUtterance(m.text)) {
+            m.feedbackStatus = 'not_applicable'
+          } else {
+            m.feedbackStatus = 'good'
+          }
         }
       }
     }
@@ -427,7 +434,40 @@ function createLiveSession() {
 
   // Server turn state stays true across inter-chunk network gaps so the
   // UI does not flicker speaking -> listening mid-response.
-  let aiTurnActive = false
+  // Declared as reactive ref so computed status and conversationState recompute reliably.
+  const aiTurnActive = ref(false)
+  let aiGapTimer: ReturnType<typeof setTimeout> | null = null
+  let expectingMoreChunks = false
+
+  // Watch player.isPlaying to handle playout queue drain smoothly
+  watch(player.isPlaying, (playing) => {
+    if (!playing) {
+      if (!expectingMoreChunks) {
+        // Playout drained and turn_complete already arrived: Kai is done speaking now.
+        if (aiGapTimer) {
+          clearTimeout(aiGapTimer)
+          aiGapTimer = null
+        }
+        aiTurnActive.value = false
+      } else {
+        // Playout drained but server hasn't sent turn_complete yet:
+        // Hold aiTurnActive for a brief gap window (400ms) to bridge network jitter.
+        // If no new audio chunk arrives within 400ms, clear aiTurnActive.
+        if (aiGapTimer) clearTimeout(aiGapTimer)
+        aiGapTimer = setTimeout(() => {
+          aiGapTimer = null
+          expectingMoreChunks = false
+          aiTurnActive.value = false
+        }, 400)
+      }
+    } else {
+      // Audio is actively playing through speakers
+      if (aiGapTimer) {
+        clearTimeout(aiGapTimer)
+        aiGapTimer = null
+      }
+    }
+  })
 
   const resolveWsUrl = (params: URLSearchParams): string => {
     const cfg = useRuntimeConfig()
@@ -475,7 +515,7 @@ function createLiveSession() {
     if (status.value === 'idle' || status.value === 'connecting' || status.value === 'reconnecting' || status.value === 'error') {
       return status.value
     }
-    if (player.isPlaying.value || aiTurnActive) return 'speaking'
+    if (player.isPlaying.value || aiTurnActive.value) return 'speaking'
     if (isWaitingAi.value) return 'thinking'
     return 'listening'
   })
@@ -486,7 +526,7 @@ function createLiveSession() {
     if (status.value === 'connecting') return 'connecting'
     if (status.value === 'reconnecting') return 'reconnecting'
     if (recorder.isMuted.value) return 'muted'
-    if (player.isPlaying.value || aiTurnActive) return 'ai_speaking'
+    if (player.isPlaying.value || aiTurnActive.value) return 'ai_speaking'
     if (isWaitingAi.value) return 'thinking'
     return 'listening'
   })
@@ -503,7 +543,12 @@ function createLiveSession() {
     const effectiveTopic = selectedTopic.value
 
     isTalking.value = false
-    aiTurnActive = false
+    aiTurnActive.value = false
+    expectingMoreChunks = false
+    if (aiGapTimer) {
+      clearTimeout(aiGapTimer)
+      aiGapTimer = null
+    }
     isWaitingAi.value = false
     openTurnActive = false
     openSentCount = 0
@@ -547,6 +592,16 @@ function createLiveSession() {
         if (micMode.value === 'push_to_talk') {
           // In push-to-talk, only send when user is holding the button
           if (isTalking.value) {
+            // User is speaking: if Kai audio is not physically playing, clear lingering AI turn state
+            if (!player.isPlaying.value && aiTurnActive.value) {
+              aiTurnActive.value = false
+              expectingMoreChunks = false
+              if (aiGapTimer) {
+                clearTimeout(aiGapTimer)
+                aiGapTimer = null
+              }
+            }
+
             // If Kai is speaking: respect interruption toggle + RMS debounce.
             if (player.isPlaying.value) {
               if (!allowInterruption.value) {
@@ -625,6 +680,14 @@ function createLiveSession() {
 
         // Kai is listening: normal voice gate.
         if (rms >= thresh) {
+          if (aiTurnActive.value) {
+            aiTurnActive.value = false
+            expectingMoreChunks = false
+            if (aiGapTimer) {
+              clearTimeout(aiGapTimer)
+              aiGapTimer = null
+            }
+          }
           const isNewUserTurn = !openTurnActive
           openSentCount++
           openTurnActive = true
@@ -688,7 +751,12 @@ function createLiveSession() {
         try {
           player.stopAll()
         } catch {}
-        aiTurnActive = false
+        aiTurnActive.value = false
+        expectingMoreChunks = false
+        if (aiGapTimer) {
+          clearTimeout(aiGapTimer)
+          aiGapTimer = null
+        }
         isWaitingAi.value = false
         openTurnActive = false
         openSentCount = 0
@@ -727,7 +795,12 @@ function createLiveSession() {
             case 'status':
               if (msg.status === 'listening') {
                 // Resume path: explicit listening after reconnect.
-                aiTurnActive = false
+                aiTurnActive.value = false
+                expectingMoreChunks = false
+                if (aiGapTimer) {
+                  clearTimeout(aiGapTimer)
+                  aiGapTimer = null
+                }
                 status.value = 'listening'
                 statusMessage.value = msg.message || 'Kai is listening...'
               } else if (msg.status === 'connecting') {
@@ -745,9 +818,14 @@ function createLiveSession() {
             case 'audio':
               if (msg.data) {
                 isWaitingAi.value = false
+                expectingMoreChunks = true
+                if (aiGapTimer) {
+                  clearTimeout(aiGapTimer)
+                  aiGapTimer = null
+                }
                 // New AI turn: allow future barge-in again.
-                if (!aiTurnActive) {
-                  aiTurnActive = true
+                if (!aiTurnActive.value) {
+                  aiTurnActive.value = true
                   interruptedThisTurn = false
                   interruptStreak = 0
                 }
@@ -773,28 +851,53 @@ function createLiveSession() {
                   break
                 }
               }
-              const original = msg.correction?.original
-              const replacement = msg.correction?.replacement
-              if (target && typeof original === 'string' && original && typeof replacement === 'string' && replacement) {
-                target.correction = {
-                  original,
-                  replacement,
-                  ...(typeof msg.correction.category === 'string' ? { category: msg.correction.category } : {}),
+              if (target) {
+                const analysis = parseAndValidateAnalysis(msg, target.text)
+                if (analysis) {
+                  if (analysis.status === 'not_applicable') {
+                    target.feedbackStatus = 'not_applicable'
+                    delete target.correction
+                    delete target.feedback
+                  } else if (analysis.status === 'corrected' && analysis.errors.length > 0) {
+                    target.analysis = analysis
+                    target.correction = {
+                      original: analysis.errors[0]?.span_original || msg.correction?.original || target.text,
+                      replacement: analysis.errors[0]?.span_corrected || msg.correction?.replacement || analysis.corrected_full,
+                      category: analysis.errors[0]?.category,
+                    }
+                    target.feedback = analysis.errors[0]?.rule || (typeof msg.feedback === 'string' ? msg.feedback : '')
+                    target.feedbackStatus = 'corrected'
+                    if (target.hidden) {
+                      target.hidden = false
+                    }
+                    cancelEmptyVoiceSweeper()
+                  } else if (analysis.status === 'correct') {
+                    target.feedbackStatus = 'good'
+                    delete target.correction
+                    delete target.feedback
+                  }
+                } else {
+                  console.warn('[LIVE] Discarded invalid analysis payload')
                 }
-                target.feedback = typeof msg.feedback === 'string' ? msg.feedback : ''
-                target.feedbackStatus = 'corrected'
-                if (target.hidden) {
-                  target.hidden = false
-                }
-                cancelEmptyVoiceSweeper()
+              }
+              // Often learning_feedback is sent at the very end of the AI turn.
+              // If audio has already drained from playout, clear any lingering gap timer and active turn.
+              if (!player.isPlaying.value && !aiGapTimer) {
+                aiTurnActive.value = false
+                expectingMoreChunks = false
               }
               break
             }
 
             case 'interrupted':
               console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
+              expectingMoreChunks = false
+              if (aiGapTimer) {
+                clearTimeout(aiGapTimer)
+                aiGapTimer = null
+              }
               player.stopAll()
-              aiTurnActive = false
+              aiTurnActive.value = false
               isWaitingAi.value = false
               // §7.7: freeze the cut-off Kai bubble with …; next user
               // transcript starts (or reuses) the barge-in user bubble.
@@ -807,13 +910,25 @@ function createLiveSession() {
 
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
-              aiTurnActive = false
+              expectingMoreChunks = false
+              if (aiGapTimer) {
+                clearTimeout(aiGapTimer)
+                aiGapTimer = null
+              }
+              // If audio has already drained from playout queue, clear aiTurnActive immediately
+              if (!player.isPlaying.value) {
+                aiTurnActive.value = false
+              }
               isWaitingAi.value = false
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               for (const m of messages.value) {
                 if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
-                  m.feedbackStatus = 'good'
+                  if (isMetaUtterance(m.text)) {
+                    m.feedbackStatus = 'not_applicable'
+                  } else {
+                    m.feedbackStatus = 'good'
+                  }
                 }
               }
               resetInterruptState()
@@ -863,7 +978,12 @@ function createLiveSession() {
       }
     } catch (err: any) {
       const msg = err?.message || 'Failed to access microphone or audio'
-      aiTurnActive = false
+      aiTurnActive.value = false
+      expectingMoreChunks = false
+      if (aiGapTimer) {
+        clearTimeout(aiGapTimer)
+        aiGapTimer = null
+      }
       openTurnActive = false
       cancelEmptyVoiceSweeper()
       recorder.stopRecording()
@@ -887,7 +1007,12 @@ function createLiveSession() {
     messages.value = []
     syncTranscript()
     errorMessage.value = ''
-    aiTurnActive = false
+    aiTurnActive.value = false
+    expectingMoreChunks = false
+    if (aiGapTimer) {
+      clearTimeout(aiGapTimer)
+      aiGapTimer = null
+    }
     isWaitingAi.value = false
     openTurnActive = false
     openSentCount = 0

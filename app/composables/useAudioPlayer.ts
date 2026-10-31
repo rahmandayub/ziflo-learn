@@ -38,16 +38,25 @@ export function useAudioPlayer() {
         return
       }
       if (isPlaying.value) {
-        if (!vizBuffer || vizBuffer.length !== analyserNode.frequencyBinCount) {
-          vizBuffer = new Uint8Array(analyserNode.frequencyBinCount)
+        // Watchdog: If audio clock has advanced past nextPlayTime + 0.15s,
+        // all scheduled audio buffers have finished their physical playback duration.
+        if (audioContext && nextPlayTime > 0 && audioContext.currentTime > nextPlayTime + 0.15) {
+          activeSources = []
+          nextPlayTime = 0
+          isPlaying.value = false
+          aiVolume.value = 0
+        } else {
+          if (!vizBuffer || vizBuffer.length !== analyserNode.frequencyBinCount) {
+            vizBuffer = new Uint8Array(analyserNode.frequencyBinCount)
+          }
+          analyserNode.getByteFrequencyData(vizBuffer)
+          let sum = 0
+          for (let i = 0; i < vizBuffer.length; i++) {
+            sum += vizBuffer[i]
+          }
+          const avg = sum / vizBuffer.length
+          aiVolume.value = Math.min(100, Math.round((avg / 128) * 100))
         }
-        analyserNode.getByteFrequencyData(vizBuffer)
-        let sum = 0
-        for (let i = 0; i < vizBuffer.length; i++) {
-          sum += vizBuffer[i]
-        }
-        const avg = sum / vizBuffer.length
-        aiVolume.value = Math.min(100, Math.round((avg / 128) * 100))
         animFrameId = requestAnimationFrame(update)
       } else {
         aiVolume.value = 0
@@ -121,6 +130,7 @@ export function useAudioPlayer() {
         if (activeSources.length === 0) {
           isPlaying.value = false
           aiVolume.value = 0
+          nextPlayTime = 0
         }
       }
     } catch (err) {
