@@ -90,7 +90,7 @@ func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error
 	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "", "", "")
 }
 
-func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) error {
+func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic string) string {
 	tutorName := personaName
 	if tutorName == "" {
 		tutorName = "Kai"
@@ -138,16 +138,21 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 		"   - corrected_full: Return the COMPLETE, fully grammatical sentence(s) with ALL errors resolved. Never return a partial patch.\n" +
 		"   - errors: List every distinct error span with span_original, span_corrected, category (verb_form, missing_verb, article, preposition, word_order, tense, agreement, word_choice, spelling, other), rule, example_correct, example_incorrect, and optional rule_id_hint (one-sentence Indonesian translation).\n" +
 		"   - suggestions: Provide scaffolded response options for how the learner can answer Kai's next question:\n" +
-		"     * stage_1: 1-2 guiding hints or ideas.\n" +
+		"     * stage_1: 1-2 guiding hints or ideas (e.g. 'Think about activities to beat the heat indoors'). Never format stage 1 as a first-person quoted sentence.\n" +
 		"     * stage_2: 2-3 sentence starter phrases (e.g. 'I usually prefer...').\n" +
 		"     * stage_3: 2 complete example response sentences.\n" +
 		"     * For Beginner and Intermediate learners: Always provide accurate Indonesian translation in translation_id for every suggestion.\n" +
 		"     * For Advanced learners: English only (translation_id omitted).\n" +
 		"   - Self-Verification Pass: Before completing the tool call, silently verify that your corrected_full sentence contains zero remaining errors.\n" +
-		"   - Accurate Explanations: State each rule generally and accurately (e.g. 'enjoy is followed by a gerund: enjoy doing, not enjoy to do'; 'Use a/an + noun after I am to describe identity'). If unsure about a rule, describe simply what changed ('Added the missing verb am') rather than inventing a rule. Never cite an inapplicable rule.\n" +
+		"   - Accurate Explanations: State each rule generally and accurately (e.g. 'enjoy is followed by a gerund: enjoy doing, not enjoy to do'; 'Use a/an + noun after I am to describe identity'). Whenever the error is an adjective/adverb or noun/verb confusion, state both word classes explicitly in the rule (e.g., ''indoors' is an adverb (stay indoors); 'indoor' is an adjective that comes before a noun (indoor activities)'). If unsure about a rule, describe simply what changed ('Changed 'indoor' to 'indoors'') rather than inventing an inapplicable rule. Never cite an inapplicable rule.\n" +
 		"2. CRITICAL: Never speak or explain the tool call verbally. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn.\n" +
 		"3. For backward compatibility, also populate 'replacement' and 'feedback' with the primary correction."
 	systemPrompt += pedagogicalRules
+	return systemPrompt
+}
+
+func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) error {
+	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
 
 	setupMsg := BidiSetupMessage{
 		Setup: SetupConfig{

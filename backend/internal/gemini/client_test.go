@@ -2,6 +2,7 @@
 package gemini
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -66,3 +67,23 @@ func TestSanitizeOriginalPunctuation(t *testing.T) {
 		}
 	}
 }
+
+func TestPedagogicalRules(t *testing.T) {
+	prompt := BuildSystemPrompt("English", "Intermediate", "", "Kai", "")
+
+	// Check parts of speech requirement
+	if !strings.Contains(prompt, "adjective/adverb or noun/verb") {
+		t.Error("System prompt must require stating both word classes for adjective/adverb or noun/verb confusion")
+	}
+
+	// Check fallback rule
+	if !strings.Contains(prompt, "Changed 'indoor' to 'indoors'") {
+		t.Error("System prompt must include fallback example describing what changed")
+	}
+
+	// Check stage 1 hint rule
+	if !strings.Contains(prompt, "Never format stage 1 as a first-person quoted sentence") {
+		t.Error("System prompt must require stage 1 to be hints/ideas and not first-person quoted sentences")
+	}
+}
+
