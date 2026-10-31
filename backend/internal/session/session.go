@@ -295,9 +295,9 @@ func (s *Session) Start() {
 			// surprise mode hands the topic choice fully to Gemini.
 			var greetPrompt string
 			if s.topic != "" {
-				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about \"" + s.topic + "\". Introduce the topic naturally and invite me to speak about it."
+				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about \"" + s.topic + "\". Introduce the topic naturally and invite me to speak about it. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
 			} else {
-				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice. Choose yourself one engaging topic suited to a " + s.userLevel + " learner, introduce it enthusiastically, and invite me to speak about it. Do not ask me to pick a topic."
+				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice. Choose yourself one engaging topic suited to a " + s.userLevel + " learner, introduce it enthusiastically, and invite me to speak about it. Do not ask me to pick a topic. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
 			}
 			if client := s.getGeminiClient(); client != nil {
 				if err := client.SendRealtimeText(greetPrompt); err != nil {
@@ -546,14 +546,15 @@ func (s *Session) Start() {
 }
 
 func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
-	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q original=%q corrected_full=%q errors=%d",
-		data.Status, data.Original, data.CorrectedFull, len(data.Errors))
+	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q original=%q corrected_full=%q errors=%d suggestions=%v",
+		data.Status, data.Original, data.CorrectedFull, len(data.Errors), data.Suggestions != nil)
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:          "learning_feedback",
 		Status:        data.Status,
 		Original:      data.Original,
 		CorrectedFull: data.CorrectedFull,
 		Errors:        data.Errors,
+		Suggestions:   data.Suggestions,
 		Correction: &gemini.CorrectionDetail{
 			Original:    data.LegacyOriginal,
 			Replacement: data.LegacyReplacement,
