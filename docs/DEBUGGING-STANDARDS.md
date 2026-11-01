@@ -607,8 +607,22 @@ turn completion rate, reconnect rate, error rate by code.
 turn-latency SLO breach, completion-rate collapse. Do not alert on a single
 `gemini.api_error`.
 
-**OBS-11 (SHOULD).** Define SLOs before alerts: e.g. 99% of turns produce
-first audio within 2.5s; 99.5% of sessions survive a provider reset.
+**OBS-11 (SHOULD).** Define SLOs before alerts. The targets for this product
+are fixed below; they are measurable from the Phase 3a metrics.
+
+| SLO | Target | Measured by | Why this number |
+| --- | --- | --- | --- |
+| Turn latency | p95 < 2.5 s, p99 < 4 s | `ziflo_turn_latency_seconds` | Past ~3 s a conversational turn feels broken rather than slow. |
+| Turn completion | > 99% of started turns produce audio | `ziflo_turn_completed_total / ziflo_turn_started_total` | A started turn with no reply means the learner spoke and got silence. |
+| Provider-reset survival | > 99.5% of sessions survive a reset | `ziflo_gemini_reconnects_total` vs `ziflo_sessions_opened_total` | Resume is meant to be invisible; a visible drop is a failure. |
+| Suppression leak | < 1% of turns suppressed by a stale guard | `ziflo_turn_suppressed_total` | Distinguishes "abort worked" from "suppression leaked". |
+
+**Measurement window:** 7 days rolling for alerting, 1 hour for dashboards.
+**Error budget:** 1% of turns may miss the latency SLO per week; exhausting it
+freezes feature work until latency is restored.
+
+These targets are a starting point, not a contract. Revise them once real
+traffic exists — but revise them *deliberately*, not by drifting.
 
 ---
 
@@ -976,7 +990,8 @@ goroutine is contained to that session. Sentinels (ERR-9) remain.
 
 1. ✅ `internal/obs/metrics.go` with a noop + Prometheus text exposition.
 2. ✅ The five signals in §6.2.
-3. 🟡 `/metrics` served; dashboard + SLO still to define.
+3. ✅ `/metrics` served; SLO targets defined in OBS-11. Dashboard waits on
+   monitoring infrastructure (no target chosen yet).
 
 **Phase 3a delivered (metrics):**
 - Hand-rolled Prometheus exposition in `internal/obs` rather than
@@ -996,11 +1011,32 @@ goroutine is contained to that session. Sentinels (ERR-9) remain.
 - Session lifecycle wired: opened/closed, duration histogram, turn started,
   turn completed, turn suppressed, and `activityEnd -> first audio` latency.
 
-**Acceptance (partial):** metrics are scrapeable and turn latency is measured.
-The dashboard and SLO definition remain.
+**Acceptance (met):** metrics are scrapeable, turn latency is measured, and
+the SLO targets are fixed and tied to specific metric names. The dashboard is
+the only remaining item, and it requires a monitoring backend this project
+does not have yet.
 
 > **Deployment note:** `/metrics` is unauthenticated. Mount it behind a
 > network policy or an internal-only listener before exposing the service.
+
+#### Metrics are not protected by user auth
+
+Three different things are routinely conflated once auth lands. Keep them
+separate:
+
+| Concern | Consumer | Correct protection |
+| --- | --- | --- |
+| `/metrics` | Prometheus scraper (a machine) | Network policy, separate port, or mTLS. **Not** user auth — a scraper has no cookie and no role. |
+| Dashboards | Humans (ops) | Grafana/query layer in front of Prometheus. It does **not** hit `/metrics`. |
+| Per-user admin views | Humans (admin role) | A separate authenticated admin API. Not a metrics concern. |
+
+**Adding user auth and an admin role does not secure `/metrics`.** Requiring a
+login there would simply break the scraper. The correct move at deploy time is
+a network boundary, independent of any auth work.
+
+If per-tenant service quality matters later, add a bounded label (e.g.
+`plan="free"`) to the existing histograms; do not expose per-user series
+(OBS-3 forbids it).
 
 ### Phase 4 — Diagnostics product (1 PR)
 
@@ -1097,12 +1133,21 @@ latency is computable from the pair without reading prose.
 
 ---
 
-## Appendix E — Open questions / ADRs to file
+## Appendix E — ADRs
 
-1. **ADR-1** — Metrics backend choice (Prometheus scrape vs OTLP push) and
-   where `/metrics` is exposed.
-2. **ADR-2** — Whether `session_id` is a ULID (sortable) or UUIDv7; pick one
-   and pin the library.
+Decided entries record the date and the rationale. Open entries are questions
+that need an answer before the related work ships.
+
+1. **ADR-1 — DECIDED (2026-11-01):** Prometheus **pull/scrape** in text format
+   on the existing HTTP server, hand-rolled in `internal/obs` rather than
+   `client_golang`. Rationale: one process, two dependencies, and DEC-6 wants a
+   vendor-free interface — swapping to `client_golang` or OTLP later touches one
+   file. Exposure: same port today (localhost only); **before any public
+   deploy** move it to an internal listener or a network policy. Revisit if a
+   collector appears.
+2. **ADR-2 — DECIDED (2026-11-01):** ULID, implemented in
+   `internal/session/id.go` (48-bit ms prefix + 80 bits entropy, monotonic
+   within a millisecond). No external library was needed.
 3. **ADR-3** — Frontend log shipping: console-only vs. beacon to a collector
    endpoint. Beaconing introduces a PII path and needs its own redaction review.
 4. **ADR-4** — Dynamic log level endpoint: is it needed before multi-tenant?
