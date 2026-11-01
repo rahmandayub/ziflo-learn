@@ -960,13 +960,35 @@ session share `session_id`. The `turn_id` half still needs the wire change.
 that session. The induced-500 single-record criterion still needs the error
 taxonomy work in 2b.
 
-### Phase 3 — Metrics (1–2 PRs)
+### Phase 3 — Metrics (1–2 PRs) — 🟡 PARTIAL
 
-1. `internal/obs/metrics.go` with a noop + Prometheus adapter.
-2. The five signals in §6.2.
-3. `/metrics` behind network policy; dashboard + SLO.
+1. ✅ `internal/obs/metrics.go` with a noop + Prometheus text exposition.
+2. ✅ The five signals in §6.2.
+3. 🟡 `/metrics` served; dashboard + SLO still to define.
 
-**Acceptance:** turn-latency p95 is visible per deploy.
+**Phase 3a delivered (metrics):**
+- Hand-rolled Prometheus exposition in `internal/obs` rather than
+  `client_golang`: the repo has two dependencies, and DEC-6 requires a
+  vendor-free interface, so the implementation can be swapped in one file.
+- Counter, gauge and histogram with cumulative buckets, `_sum`, `_count`,
+  label escaping, deterministic (sorted) output, and a `NoopRegistry`.
+- `ZifloMetrics` registers the OBS-5 set:
+  `ziflo_sessions_active`, `ziflo_sessions_opened_total`,
+  `ziflo_session_duration_seconds`, `ziflo_turn_latency_seconds`,
+  `ziflo_turn_started_total`, `ziflo_turn_completed_total`,
+  `ziflo_turn_suppressed_total`, `ziflo_gemini_reconnects_total`,
+  `ziflo_gemini_errors_total`, `ziflo_audio_chunks_dropped_total`.
+- Cardinality is bounded by construction (OBS-3): the drop-reason label is a
+  closed set and unknown reasons fold into `other`.
+- `/metrics` mounted on the main server, `text/plain; version=0.0.4`.
+- Session lifecycle wired: opened/closed, duration histogram, turn started,
+  turn completed, turn suppressed, and `activityEnd -> first audio` latency.
+
+**Acceptance (partial):** metrics are scrapeable and turn latency is measured.
+The dashboard and SLO definition remain.
+
+> **Deployment note:** `/metrics` is unauthenticated. Mount it behind a
+> network policy or an internal-only listener before exposing the service.
 
 ### Phase 4 — Diagnostics product (1 PR)
 

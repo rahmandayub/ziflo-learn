@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/config"
+	"ziflo/backend/internal/obs"
 	"ziflo/backend/internal/session"
 )
 
@@ -60,7 +61,12 @@ func main() {
 	log.Printf("Origins     : %v\n", cfg.AllowedOrigins)
 
 	upgrader := makeUpgrader(cfg)
+	// One registry per process; the scrape endpoint reads it (OBS-4).
+	metrics := obs.NewZifloMetrics(obs.NewRegistry())
 	mux := http.NewServeMux()
+
+	// Prometheus scrape. Not authenticated: mount behind a network policy.
+	mux.Handle("/metrics", obs.Handler(metrics.Registry()))
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -95,6 +101,7 @@ func main() {
 		// Topic is free-form user text; log whether one was set, not its content.
 		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic_set: %v)", conn.RemoteAddr().String(), lang, level, voice, persona, topic != "")
 		sess := session.NewSession(conn, cfg, lang, level, voice, persona, topic)
+		sess.SetMetrics(metrics)
 		// Run session in background goroutine. Session.Start carries its own
 		// panic boundary, so a bad turn closes that call only (ERR-7).
 		go sess.Start()

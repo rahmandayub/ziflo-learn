@@ -23,15 +23,24 @@ type Session struct {
 	sessionID string
 	// log is the injected sink. Business code emits semantic events through it
 	// and never formats log lines itself (LOG-17, DEC-4).
-	log         *obs.Logger
-	targetLang  string
-	userLevel   string
-	voiceName   string
-	personaName string
-	topic       string
-	clientMu    sync.Mutex
-	isClosed    bool
-	closeMu     sync.Mutex
+	log *obs.Logger
+	// metrics is the product metric set (OBS-5). Nil-safe: sessions built in
+	// tests and by embedders carry none.
+	metrics   *obs.ZifloMetrics
+	createdAt time.Time
+	// latencySince marks activityEnd so the first output audio can measure
+	// activityEnd -> first audio, the metric users actually feel (OBS-5).
+	latencySince time.Time
+	latencyMu    sync.Mutex
+	latencyDone  bool
+	targetLang   string
+	userLevel    string
+	voiceName    string
+	personaName  string
+	topic        string
+	clientMu     sync.Mutex
+	isClosed     bool
+	closeMu      sync.Mutex
 	// Manual-VAD turn state. The client signals activityStart on press and
 	// activityEnd on release; this flag keeps the two idempotent so a lost
 	// activityEnd (socket drop, blur, mic loss) can be repaired by the next
@@ -89,6 +98,7 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		clientConn:  clientConn,
 		cfg:         cfg,
 		sessionID:   newSessionID(),
+		createdAt:   time.Now(),
 		targetLang:  targetLang,
 		userLevel:   userLevel,
 		voiceName:   voiceName,
@@ -335,6 +345,7 @@ func (s *Session) beginUserActivity(clientTurnID int) bool {
 		return false
 	}
 	turn := s.adoptTurnID(clientTurnID)
+	s.metrics.TurnStarted()
 	s.markActivityStart(turn)
 	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
 	if sender := s.getActivitySender(); sender != nil {
@@ -361,6 +372,7 @@ func (s *Session) endUserActivity() bool {
 	turn := s.currentTurnID()
 	openFor := s.msSinceActivityStart()
 	s.markActivityEnd(turn)
+	s.markTurnEndLatency()
 	s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
 	if sender := s.getActivitySender(); sender != nil {
 		if err := sender.SendActivityEnd(); err != nil {
@@ -472,6 +484,7 @@ func (s *Session) abortUserActivity() bool {
 	s.markActivityEnd(turn)
 	s.debugf("turn_cancel turn=%d t=%s (held %dms) -> activityEnd, reply suppressed", turn, time.Now().Format("15:04:05.000"), openFor)
 	s.setDiscardResponseReason(true, "turn_cancel")
+	s.metrics.TurnSuppressed()
 	if sender := s.getActivitySender(); sender != nil {
 		if err := sender.SendActivityEnd(); err != nil {
 			log.Printf("[SESSION] Error sending activityEnd (abort): %v", err)
@@ -624,6 +637,7 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 }
 
 func (s *Session) Start() {
+	s.metrics.SessionOpened()
 	// A panic here would otherwise take down the whole process (ERR-7).
 	defer func() {
 		if r := recover(); r != nil {
@@ -682,6 +696,8 @@ func (s *Session) Start() {
 				s.logSuppressedReply("audio")
 				return
 			}
+			s.markFirstAudio()
+			s.metrics.TurnCompleted()
 			s.outChunkCount++
 			if s.outChunkCount%20 == 1 {
 				log.Printf("[SESSION] Outgoing audio chunk #%d to client (%d bytes base64)", s.outChunkCount, len(data))
@@ -1047,6 +1063,38 @@ func (s *Session) Close() {
 		if s.clientConn != nil {
 			_ = s.clientConn.Close()
 		}
+		// Inside the isClosed guard, so a double Close cannot double-count.
+		s.metrics.SessionClosed(time.Since(s.createdAt).Seconds())
 		log.Println("[SESSION] Session closed cleanly")
 	}
+}
+
+// markTurnEndLatency arms the latency measurement when the user finishes
+// speaking. Called from endUserActivity and abortUserActivity.
+func (s *Session) markTurnEndLatency() {
+	s.latencyMu.Lock()
+	s.latencySince = time.Now()
+	s.latencyDone = false
+	s.latencyMu.Unlock()
+}
+
+// markFirstAudio observes activityEnd -> first output audio exactly once per
+// turn. Later chunks in the same turn are ignored.
+func (s *Session) markFirstAudio() {
+	s.latencyMu.Lock()
+	if s.latencyDone || s.latencySince.IsZero() {
+		s.latencyMu.Unlock()
+		return
+	}
+	s.latencyDone = true
+	elapsed := time.Since(s.latencySince).Seconds()
+	s.latencyMu.Unlock()
+	// Never hold the lock across the metric call: the registry locks too.
+	s.metrics.TurnLatency(elapsed)
+}
+
+// SetMetrics injects the product metric set. Optional: a session without one
+// simply records nothing (DEC-5).
+func (s *Session) SetMetrics(m *obs.ZifloMetrics) {
+	s.metrics = m
 }
