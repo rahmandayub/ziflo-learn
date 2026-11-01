@@ -16,7 +16,32 @@ export type ConversationState =
   | 'error'
 
 export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
+// Gesture for push_to_talk. Orthogonal to MicMode on purpose: the turn state
+// machine keys off isTalking edges, so tap mode reuses it verbatim.
+export type TalkTrigger = 'hold' | 'tap'
 export type FeedbackStatus = 'pending' | 'good' | 'corrected' | 'not_applicable'
+
+export const TALK_TRIGGER_KEY = 'ziflo.talkTrigger'
+
+/** Read the persisted gesture. Invalid/missing/unavailable -> 'hold'. */
+export function readStoredTalkTrigger(): TalkTrigger {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'hold'
+    const raw = window.localStorage.getItem(TALK_TRIGGER_KEY)
+    return raw === 'tap' ? 'tap' : 'hold'
+  } catch {
+    return 'hold'
+  }
+}
+
+export function writeStoredTalkTrigger(value: TalkTrigger) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    window.localStorage.setItem(TALK_TRIGGER_KEY, value)
+  } catch {
+    // Private mode / quota: the setting simply does not survive a reload.
+  }
+}
 
 export interface TurnSuggestions {
   stage_1?: Array<{ text: string; translation_id?: string }>
@@ -119,6 +144,9 @@ function createLiveSession() {
   // Topic chosen on the welcome view. '' = surprise / no preset (Gemini picks).
   const selectedTopic = ref('')
   const micMode = ref<MicMode>('push_to_talk')
+  // Gesture for push_to_talk only. Defaults to hold so existing users see no
+  // behaviour change until they opt in via Settings.
+  const talkTrigger = ref<TalkTrigger>(readStoredTalkTrigger())
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
@@ -152,6 +180,10 @@ function createLiveSession() {
 
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
+
+  // Persist the gesture only. micMode is deliberately NOT persisted: a stored
+  // 'text' value would strand users in typing mode after a reload.
+  watch(talkTrigger, (value) => writeStoredTalkTrigger(value))
 
   let ws: WebSocket | null = null
   let pttChunkCount = 0
@@ -1138,6 +1170,7 @@ function createLiveSession() {
     voice,
     selectedTopic,
     micMode,
+    talkTrigger,
     isTalking,
     noiseThreshold,
     allowInterruption,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import type { MicMode } from '~/composables/useLiveSession'
+import type { MicMode, TalkTrigger } from '~/composables/useLiveSession'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
 
@@ -28,6 +28,7 @@ const voice = defineModel<string>('voice', { default: 'Aoede' })
 
 // Live controls: applied instantly mid-call (store reads them live per chunk).
 const micMode = defineModel<MicMode>('micMode', { default: 'push_to_talk' })
+const talkTrigger = defineModel<TalkTrigger>('talkTrigger', { default: 'hold' })
 const allowInterruption = defineModel<boolean>('allowInterruption', { default: true })
 const isMuted = defineModel<boolean>('isMuted', { default: false })
 
@@ -99,6 +100,59 @@ const selectClass =
       <!-- Live controls: work mid-call, never disabled (hidden on welcome) -->
       <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
       <ModeSwitcher v-if="!props.minimal" v-model:micMode="micMode" />
+
+      <!-- Mic mode (gesture): only meaningful for push-to-talk -->
+      <div v-if="!props.minimal && micMode === 'push_to_talk'" class="space-y-1.5">
+        <p class="text-xs font-semibold text-slate-700">Mic mode</p>
+        <div
+          class="w-full bg-slate-200/80 p-1 rounded-2xl flex items-center space-x-1 text-xs font-semibold"
+          role="radiogroup"
+          aria-label="Mic mode"
+        >
+          <button
+            id="talkHoldBtn"
+            type="button"
+            role="radio"
+            :aria-checked="talkTrigger === 'hold'"
+            class="flex-1 flex items-center justify-center space-x-1.5 px-3.5 py-1.5 rounded-xl transition"
+            :class="talkTrigger === 'hold' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'"
+            title="Hold the mic or Space, release to send"
+            @click="talkTrigger = 'hold'"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" x2="12" y1="19" y2="22"></line>
+            </svg>
+            <span>Hold to talk</span>
+          </button>
+
+          <button
+            id="talkTapBtn"
+            type="button"
+            role="radio"
+            :aria-checked="talkTrigger === 'tap'"
+            class="flex-1 flex items-center justify-center space-x-1.5 px-3.5 py-1.5 rounded-xl transition"
+            :class="talkTrigger === 'tap' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'"
+            title="Tap once to start, tap again to send (Space toggles too)"
+            @click="talkTrigger = 'tap'"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11V4a2 2 0 0 1 4 0v7"></path>
+              <path d="M13 11V6a2 2 0 0 1 4 0v9a6 6 0 0 1-6 6h-1a6 6 0 0 1-5.2-3L3 15a2 2 0 0 1 3.4-2.1L9 16"></path>
+            </svg>
+            <span>Tap to talk</span>
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-500">
+          {{
+            talkTrigger === 'tap'
+              ? 'Tap the mic or press Space to start, tap again to send. Stops on its own after 4s of silence.'
+              : 'Hold the mic or Space while you speak, release to send.'
+          }}
+        </p>
+      </div>
+
       <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
 
       <!-- Mute microphone (live, hidden on welcome) -->

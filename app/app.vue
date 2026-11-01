@@ -18,6 +18,7 @@ const {
     voice,
     noiseThreshold,
     micMode,
+    talkTrigger,
     allowInterruption,
     isMuted,
     showSettings,
@@ -193,6 +194,7 @@ onUnmounted(() => {
                     :disabled="settingsDisabled"
                     :minimal="isInitialWelcome"
                     v-model:micMode="micMode"
+                    v-model:talkTrigger="talkTrigger"
                     v-model:allowInterruption="allowInterruption"
                     v-model:isMuted="isMuted"
                     v-model:targetLanguage="targetLanguage"
