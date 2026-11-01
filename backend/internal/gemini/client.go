@@ -136,7 +136,12 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"   - status: 'correct' if completely grammatical, 'corrected' if errors were found, or 'not_applicable' for non-answers / meta help requests (e.g. 'I\\'m stuck', 'I don\\'t know', 'Can you repeat?').\n" +
 		"   - original: The exact full utterance spoken/written by the learner.\n" +
 		"   - corrected_full: Return the COMPLETE, fully grammatical sentence(s) with ALL errors resolved. Never return a partial patch.\n" +
-		"   - errors: List every distinct error span with span_original, span_corrected, category (verb_form, missing_verb, article, preposition, word_order, tense, agreement, word_choice, spelling, other), rule, example_correct, example_incorrect, and optional rule_id_hint (one-sentence Indonesian translation).\n" +
+		"   - errors: Max 2 corrections per turn, most impactful first. Each item has category, original (exact fragment from the utterance), corrected, why_wrong (1 sentence: why the original is wrong, simple English), rule (short reusable rule, beginner-friendly), confidence (0-1), likely_stt_error (bool). Categories: verb_form, preposition, article, word_form, word_choice, contraction, plural, word_order, missing_word, polite_phrase, spelling, vocabulary, other. Use `other` only as last resort.\n" +
+		"   - STT-aware: the input is a speech transcript. If the flagged word sounds like a more plausible word in context (god/goat, hike/like), set likely_stt_error=true and do NOT report it as a learner error.\n" +
+		"   - Do not correct punctuation or capitalization (spoken input).\n" +
+		"   - A short or one-word answer that fits the question is acceptable. Do not flag it as a grammar error. Optionally suggest a fuller sentence as a \"Looks good\" tip.\n" +
+		"   - Never output a correction where original == corrected or where the corrected text only duplicates a word (\"cats, but cats\"). Return an empty list when there are no real errors.\n" +
+		"   - Category guidance: 'Hike the large' -> 'I'd like the large' is polite_phrase (missing polite-request phrase), not word_choice. \"I'm\" problems are contraction, not spelling. Keep why_wrong and rule beginner-friendly.\n" +
 		"   - suggestions: Provide scaffolded response options for how the learner can answer Kai's next question:\n" +
 		"     * stage_1: 1-2 guiding hints or ideas (e.g. 'Think about activities to beat the heat indoors'). Never format stage 1 as a first-person quoted sentence.\n" +
 		"     * stage_2: 2-3 sentence starter phrases (e.g. 'I usually prefer...').\n" +
@@ -327,30 +332,50 @@ func (c *Client) buildTools() []Tool {
 								Items: &SchemaProperty{
 									Type: "OBJECT",
 									Properties: map[string]SchemaProperty{
+										"original": {
+											Type:        "STRING",
+											Description: "The exact erroneous fragment from the original utterance.",
+										},
+										"corrected": {
+											Type:        "STRING",
+											Description: "The grammatical replacement for this specific fragment.",
+										},
 										"span_original": {
 											Type:        "STRING",
-											Description: "The exact erroneous phrase in the original utterance.",
+											Description: "Legacy alias of original (backward compatibility).",
 										},
 										"span_corrected": {
 											Type:        "STRING",
-											Description: "The grammatical replacement for this specific span.",
+											Description: "Legacy alias of corrected (backward compatibility).",
 										},
 										"category": {
 											Type:        "STRING",
-											Description: "The category of the error.",
-											Enum:        []string{"verb_form", "missing_verb", "article", "preposition", "word_order", "tense", "agreement", "word_choice", "spelling", "other"},
+											Description: "The category of the error. Use other only as last resort.",
+											Enum:        []string{"verb_form", "preposition", "article", "word_form", "word_choice", "contraction", "plural", "word_order", "missing_word", "polite_phrase", "spelling", "vocabulary", "other"},
+										},
+										"why_wrong": {
+											Type:        "STRING",
+											Description: "One sentence, simple English: why the original is wrong.",
 										},
 										"rule": {
 											Type:        "STRING",
-											Description: "One-sentence rule, accurate and general.",
+											Description: "Short reusable rule, beginner-friendly.",
+										},
+										"confidence": {
+											Type:        "NUMBER",
+											Description: "Confidence 0-1 that this is a real learner error (not STT noise).",
+										},
+										"likely_stt_error": {
+											Type:        "BOOLEAN",
+											Description: "True if the flagged word sounds like a more plausible word in context (STT mishearing).",
 										},
 										"example_correct": {
 											Type:        "STRING",
-											Description: "Clear correct example.",
+											Description: "Clear correct example (optional, legacy).",
 										},
 										"example_incorrect": {
 											Type:        "STRING",
-											Description: "Clear incorrect example.",
+											Description: "Clear incorrect example (optional, legacy).",
 										},
 										"rule_id_hint": {
 											Type:        "STRING",
@@ -577,11 +602,29 @@ func (c *Client) readLoop() {
 							if errMap, ok := item.(map[string]interface{}); ok {
 								sOrig, _ := errMap["span_original"].(string)
 								sCorr, _ := errMap["span_corrected"].(string)
+								// Tahap-2 canonical keys; fall back to legacy span_*.
+								if o, _ := errMap["original"].(string); o != "" && sOrig == "" {
+									sOrig = o
+								}
+								if co, _ := errMap["corrected"].(string); co != "" && sCorr == "" {
+									sCorr = co
+								}
 								cCat, _ := errMap["category"].(string)
 								cRule, _ := errMap["rule"].(string)
+								whyWrong, _ := errMap["why_wrong"].(string)
 								exCorr, _ := errMap["example_correct"].(string)
 								exIncorr, _ := errMap["example_incorrect"].(string)
 								ruleID, _ := errMap["rule_id_hint"].(string)
+								var conf float64
+								switch v := errMap["confidence"].(type) {
+								case float64:
+									conf = v
+								case float32:
+									conf = float64(v)
+								case int:
+									conf = float64(v)
+								}
+								stt, _ := errMap["likely_stt_error"].(bool)
 
 								sOrig = sanitizeOriginal(sOrig)
 								sCorr = sanitizeOriginal(sCorr)
@@ -589,8 +632,13 @@ func (c *Client) readLoop() {
 									errDetails = append(errDetails, ErrorDetail{
 										SpanOriginal:     sOrig,
 										SpanCorrected:    sCorr,
+										Original:         sOrig,
+										Corrected:        sCorr,
 										Category:         cCat,
 										Rule:             cRule,
+										WhyWrong:         whyWrong,
+										Confidence:       conf,
+										LikelySTTError:   stt,
 										ExampleCorrect:   exCorr,
 										ExampleIncorrect: exIncorr,
 										RuleIDHint:       ruleID,
@@ -605,11 +653,23 @@ func (c *Client) readLoop() {
 						errDetails = append(errDetails, ErrorDetail{
 							SpanOriginal:     orig,
 							SpanCorrected:    repl,
+							Original:         orig,
+							Corrected:        repl,
 							Category:         cat,
 							Rule:             feed,
 							ExampleCorrect:   repl,
 							ExampleIncorrect: orig,
 						})
+					}
+
+					// Tahap-2 server-side validation: drop STT noise,
+					// low-confidence, identical, and duplicate-word corrections.
+					if len(errDetails) > 0 {
+						kept, dropped := FilterCorrections(errDetails)
+						if len(dropped) > 0 {
+							log.Printf("[GEMINI] Validation dropped %d/%d corrections (kept %d)", len(dropped), len(errDetails), len(kept))
+						}
+						errDetails = kept
 					}
 
 					if status == "" {

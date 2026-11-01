@@ -187,13 +187,36 @@ type CorrectionDetail struct {
 }
 
 type ErrorDetail struct {
-	SpanOriginal     string `json:"span_original"`
-	SpanCorrected    string `json:"span_corrected"`
-	Category         string `json:"category"`
-	Rule             string `json:"rule"`
-	ExampleCorrect   string `json:"example_correct"`
-	ExampleIncorrect string `json:"example_incorrect"`
-	RuleIDHint       string `json:"rule_id_hint,omitempty"`
+	SpanOriginal     string  `json:"span_original"`
+	SpanCorrected    string  `json:"span_corrected"`
+	Original         string  `json:"original,omitempty"`
+	Corrected        string  `json:"corrected,omitempty"`
+	Category         string  `json:"category"`
+	Rule             string  `json:"rule"`
+	WhyWrong         string  `json:"why_wrong,omitempty"`
+	Confidence       float64 `json:"confidence,omitempty"`
+	LikelySTTError   bool    `json:"likely_stt_error,omitempty"`
+	ExampleCorrect   string  `json:"example_correct,omitempty"`
+	ExampleIncorrect string  `json:"example_incorrect,omitempty"`
+	RuleIDHint       string  `json:"rule_id_hint,omitempty"`
+}
+
+// OriginalText returns the exact erroneous fragment, accepting both the
+// Tahap-2 `original` key and the legacy `span_original` key.
+func (e ErrorDetail) OriginalText() string {
+	if e.SpanOriginal != "" {
+		return e.SpanOriginal
+	}
+	return e.Original
+}
+
+// CorrectedText returns the replacement fragment, accepting both the
+// Tahap-2 `corrected` key and the legacy `span_corrected` key.
+func (e ErrorDetail) CorrectedText() string {
+	if e.SpanCorrected != "" {
+		return e.SpanCorrected
+	}
+	return e.Corrected
 }
 
 type TurnSuggestions struct {
