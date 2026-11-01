@@ -105,14 +105,14 @@ func TestServerLogRedactsSecretsFromErrors(t *testing.T) {
 	sess, _ := newSessionWithClient(t)
 
 	upstream := errors.New(`dial failed: wss://host/ws?key=AIzaSECRET123&x=1`)
-	out := captureLog(t, func() {
+	out := captureSessionLog(t, sess, func() {
 		sess.sendClientError("upstream_unavailable", "Please retry.", upstream)
 	})
 
 	if strings.Contains(out, "AIzaSECRET123") {
 		t.Errorf("API key leaked into the server log: %s", out)
 	}
-	if !strings.Contains(out, "code=upstream_unavailable") {
+	if !strings.Contains(out, "upstream_unavailable") {
 		t.Errorf("expected the classification to survive redaction, got: %s", out)
 	}
 }

@@ -45,3 +45,42 @@ func TestBackoffHandlesZeroBase(t *testing.T) {
 		t.Errorf("zero base produced a negative delay: %v", got)
 	}
 }
+
+// The retry schedule must be data, not an inline slice, so it is reviewable and
+// testable (ERR-10).
+func TestReconnectPolicyIsData(t *testing.T) {
+	p := DefaultReconnectPolicy()
+	if len(p.Delays) == 0 {
+		t.Fatal("policy must declare its delays")
+	}
+	if p.MaxAttempts() != len(p.Delays) {
+		t.Errorf("MaxAttempts must derive from the schedule, got %d", p.MaxAttempts())
+	}
+	// Delays must be non-decreasing, or a later retry would be more eager than
+	// an earlier one.
+	for i := 1; i < len(p.Delays); i++ {
+		if p.Delays[i] < p.Delays[i-1] {
+			t.Errorf("delays must be non-decreasing: %v", p.Delays)
+		}
+	}
+}
+
+// DelayFor must apply jitter and stay within [base, base+50%).
+func TestPolicyDelayForAppliesJitter(t *testing.T) {
+	p := DefaultReconnectPolicy()
+	for attempt := 0; attempt < p.MaxAttempts(); attempt++ {
+		base := p.Delays[attempt]
+		got := p.DelayFor(attempt)
+		if got < base || got >= base+base/2 {
+			t.Errorf("attempt %d: delay %v outside [%v,%v)", attempt, got, base, base+base/2)
+		}
+	}
+}
+
+// An out-of-range attempt must not panic; it clamps to the last delay.
+func TestPolicyDelayForClamps(t *testing.T) {
+	p := DefaultReconnectPolicy()
+	if got := p.DelayFor(999); got < p.Delays[len(p.Delays)-1] {
+		t.Errorf("out-of-range attempt must clamp to the final delay, got %v", got)
+	}
+}
