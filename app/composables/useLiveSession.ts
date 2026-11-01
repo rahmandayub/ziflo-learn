@@ -676,7 +676,18 @@ function createLiveSession() {
       return
     }
     if (decision.action === 'drop') {
-      debug('correction.dropped', { turn_id: turnId, reason: decision.reason })
+      // Lightweight, production-visible: a dropped correction is a silent
+      // user-facing outcome ("no correction appeared"), so its reason must be
+      // diagnosable without turning on debug logging. Counts only, never text.
+      // Lengths only, and computed before the call so the log line itself
+      // carries no payload identifier (LOG-19).
+      const inputLen = (target?.text || '').length
+      info('correction.dropped', {
+        turn_id: turnId,
+        reason: decision.reason,
+        model_spans: analysis.errors.length,
+        input_len: inputLen,
+      })
       // A correction we cannot place must not leave the bubble spinning.
       if (decision.reason !== 'no-op') applyGoodToTurn(turnId)
       return
@@ -685,7 +696,22 @@ function createLiveSession() {
       turnId,
       createTurnCorrection({ turnId, analysis: decision.analysis })
     )
-    debug('correction.applied', { turn_id: turnId, reason: decision.reason })
+    // A re-anchor means the model's sentence did not match the final
+    // transcript, so the correction was rebuilt from the learner's own words.
+    // Worth recording: it is the signal that ASR and the model disagreed.
+    if (decision.reason === 'reanchored') {
+      const modelLen = analysis.original.length
+      const finalLen = (target?.text || '').length
+      info('correction.reanchored', {
+        turn_id: turnId,
+        reason: decision.reason,
+        spans: decision.analysis.errors.length,
+        model_len: modelLen,
+        final_len: finalLen,
+      })
+    } else {
+      debug('correction.applied', { turn_id: turnId, reason: decision.reason })
+    }
   }
 
   // The transcript has stopped moving: apply anything parked for this turn and

@@ -58,6 +58,11 @@ type Client struct {
 	// logger, so tests and embedders can construct a Client without one
 	// (LOG-17, DEC-4).
 	log *obs.Logger
+
+	// toolResponseDelay simulates a slow tool round-trip for the latency
+	// benchmark (cmd/latencybench). Zero in production, where the response is
+	// acknowledged immediately to keep audio flowing.
+	toolResponseDelay time.Duration
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -77,6 +82,11 @@ func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Clie
 
 // SetLogger injects the sink. Callers set it once after construction.
 func (c *Client) SetLogger(l *obs.Logger) { c.log = l }
+
+// SetToolResponseDelay makes the tool acknowledgement wait before it is sent,
+// so the latency benchmark can measure a slow tool round-trip. Never used in
+// production: zero means "acknowledge immediately".
+func (c *Client) SetToolResponseDelay(d time.Duration) { c.toolResponseDelay = d }
 
 // logDebug emits per-frame detail; dropped unless the sink enables debug.
 func (c *Client) logDebug(event string, args ...any) {
@@ -667,6 +677,10 @@ func (c *Client) readLoop() {
 				})
 			}
 			// 1. Immediately acknowledge tool response(s) in a single batched frame
+			// (optionally delayed, benchmark only).
+			if c.toolResponseDelay > 0 {
+				time.Sleep(c.toolResponseDelay)
+			}
 			if err := c.SendToolResponses(fnResponses); err != nil {
 				c.logError("gemini.tool_response_failed", "err", err.Error())
 			}

@@ -12,7 +12,7 @@ test('the Hint control shows how many are left and disables when spent', () => {
   const h = hint()
   assert.match(h, /hintsRemaining/, 'hint button shows the remaining count')
   assert.match(h, /:disabled="hintsExhausted"/, 'hint button disables when the budget is spent')
-  assert.match(h, /No hints left/, 'the reason is stated, not implied')
+  assert.match(h, /hint\.exhaustedTitle/, 'the reason is stated, not implied')
 })
 
 test('manual hints are bounded per session and never counted twice', () => {
@@ -29,6 +29,6 @@ test('manual hints are bounded per session and never counted twice', () => {
 test('a repeated category is called out with one extra example', () => {
   const p = panel()
   assert.match(p, /repeatNote\(msg\)/, 'panel shows a repeat marker')
-  assert.match(p, /Another example/, 'panel adds a second correct example')
+  assert.match(p, /notes\.anotherExample/, 'panel adds a second correct example')
   assert.match(p, /getExtraExample\(msg\)/, 'the extra example is a different sentence')
 })

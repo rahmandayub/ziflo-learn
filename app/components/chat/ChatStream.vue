@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { splitFullCorrection, categoryLabel } from '~/utils/analysisValidator'
 import { correctionCountLabel } from '~/utils/correctionStore'
+import { t } from '~/utils/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -179,14 +180,14 @@ onMounted(() => {
                     <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
                     <line x1="12" x2="12" y1="19" y2="22"></line>
                   </svg>
-                  <span>Voice note</span>
+                  <span>{{ t('chat.voiceNote') }}</span>
                 </div>
 
                 <!-- Light indicator only: the learner's own sentence with the
                      wrong words marked, then a chip. The corrected sentence and
                      the explanation live in Live Notes. -->
                 <template v-else-if="(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && shouldShowFeedback">
-                  <span class="sr-only">You said {{ msg.text }}. {{ correctionCount(msg) }} {{ correctionCount(msg) === 1 ? 'correction' : 'corrections' }} in Live Notes.</span>
+                  <span class="sr-only">{{ t('correction.screenReader', { text: msg.text, count: correctionCountLabel(correctionCount(msg)) }) }}</span>
                   <div class="leading-relaxed" aria-hidden="true">
                     <template v-for="(part, pIdx) in getCorrectionSegments(msg).originalSegments" :key="'orig-' + pIdx">
                       <span v-if="!part.isError">{{ part.text }}</span>
@@ -196,7 +197,7 @@ onMounted(() => {
                   <button
                     type="button"
                     class="mt-1.5 inline-flex items-center gap-1.5 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
-                    title="See the explanation in Live Notes"
+                    :title="t('correction.chipHint')"
                     :aria-label="'See ' + correctionCountLabel(correctionCount(msg)) + ' in Live Notes'"
                     @click="emit('seek-correction', msg.id)"
                   >
@@ -231,18 +232,18 @@ onMounted(() => {
                       <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                       <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                     </svg>
-                    <span>Checking…</span>
+                    <span>{{ t('chat.checking') }}</span>
                   </div>
                   <div
                     v-else-if="msg.feedbackStatus === 'good' && !msg.correction"
                     class="flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 transition-all duration-200"
-                    title="Looks good"
-                    aria-label="Looks good"
+                    :title="t('chat.looksGood')"
+                    :aria-label="t('chat.looksGood')"
                   >
                     <svg class="w-3 h-3 text-emerald-700 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                       <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
-                    <span>Looks good</span>
+                    <span>{{ t('chat.looksGood') }}</span>
                   </div>
                 </div>
               </div>
@@ -258,7 +259,7 @@ onMounted(() => {
           <div class="bg-white px-5 py-4 rounded-[26px] max-w-[88%] sm:max-w-[85%] shadow-md border border-ink/10 flex items-center space-x-2">
             <span class="w-12 h-2.5 rounded-full bg-border animate-pulse"></span>
             <span class="w-6 h-2.5 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
-            <span class="sr-only">Kai is speaking…</span>
+            <span class="sr-only">{{ t('chat.speakingSkeleton', { persona: persona }) }}</span>
           </div>
         </div>
 

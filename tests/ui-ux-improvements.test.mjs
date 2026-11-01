@@ -21,12 +21,12 @@ test('Every user bubble displays appropriate feedback state indicator', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
   // Checking / pending state
-  assert.match(content, /Checking…/, 'User bubble must support checking/pending state')
+  assert.match(content, /chat\.checking/, 'User bubble must support checking/pending state')
   assert.match(content, /aria-label="Checking grammar"/, 'Pending state must provide accessible aria-label')
 
   // Looks good / correct state
-  assert.match(content, /Looks good/, 'User bubble must support "Looks good" state')
-  assert.match(content, /aria-label="Looks good"/, 'Looks good must have accessible label')
+  assert.match(content, /chat\.looksGood/, 'User bubble must support "Looks good" state')
+  assert.match(content, /:aria-label="t\('chat\.looksGood'\)"/, 'Looks good must have accessible label')
 })
 
 test('Grammar actions live in Live Notes panel, bubble stays compact (Tahap1)', () => {

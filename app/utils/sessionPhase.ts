@@ -18,6 +18,8 @@
  *   reset      - call ended
  */
 
+import { t } from './i18n.ts'
+
 export type SessionPhase =
   | 'idle'
   | 'ready'
@@ -102,20 +104,19 @@ export function nextPhase(current: SessionPhase, event: PhaseEvent): SessionPhas
 export function phaseLabel(phase: SessionPhase, persona = 'Kai'): string {
   switch (phase) {
     case 'listening':
-      return 'Listening…'
+      return t('status.listening')
     case 'thinking':
-      return 'Thinking…'
+      return t('status.thinking')
     case 'speaking':
-      return `${persona} is speaking…`
+      return t('status.speaking', { persona })
     case 'reconnecting':
-      return 'Reconnecting…'
+      return t('status.reconnecting')
     case 'error':
-      return 'Error'
+      return t('status.error')
     case 'ready':
-      return 'Ready'
     case 'idle':
     default:
-      return 'Ready'
+      return t('status.ready')
   }
 }
 
@@ -143,17 +144,17 @@ export function phaseDot(phase: SessionPhase): string {
 export function phaseCaption(phase: SessionPhase, persona = 'Kai'): string {
   switch (phase) {
     case 'listening':
-      return 'Listening…'
+      return t('status.listening')
     case 'thinking':
-      return 'Thinking…'
+      return t('status.thinking')
     case 'speaking':
-      return `${persona} is speaking…`
+      return t('status.speaking', { persona })
     case 'reconnecting':
-      return 'Reconnecting…'
+      return t('status.reconnecting')
     case 'error':
-      return 'Connection problem'
+      return t('status.caption.error')
     default:
-      return 'Ready when you are'
+      return t('status.caption.ready')
   }
 }
 

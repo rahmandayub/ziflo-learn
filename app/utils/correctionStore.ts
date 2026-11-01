@@ -16,6 +16,7 @@
 // Explicit .ts extension: this module is imported by node:test as well as Nuxt.
 import type { ErrorSpan, TurnAnalysis } from './analysisValidator.ts'
 import { normalizeCategory } from './analysisValidator.ts'
+import { t } from './i18n.ts'
 
 export interface TurnCorrection {
   /** Stable id: one correction per turn, so re-delivery cannot duplicate it. */
@@ -35,18 +36,9 @@ export interface TurnCorrection {
   saved: boolean
 }
 
-/**
- * How long a user turn may stay "Checking…" before it resolves silently.
- * Bounds the spinner when the model never calls the tool (or the call is lost).
- */
-export const CORRECTION_WINDOW_MS = 12_000
-
-/**
- * A user turn's transcript is final once no new words have arrived for this
- * long. Gemini streams input transcription in pieces after activityEnd, so
- * "the turn ended" is not the same as "the words are all in".
- */
-export const TRANSCRIPT_SETTLE_MS = 1_200
+// Thresholds live in correctionLimits.ts (single source); re-exported here so
+// callers that only need the model keep one import.
+export { TRANSCRIPT_SETTLE_MS, CORRECTION_WINDOW_MS } from './correctionLimits.ts'
 
 export type CorrectionDecision =
   | { action: 'apply'; analysis: TurnAnalysis; reason: 'exact' | 'extended' | 'reanchored' }
@@ -177,7 +169,7 @@ export function createTurnCorrection(input: {
 
 export function correctionCountLabel(count: number): string {
   if (count <= 0) return ''
-  return count === 1 ? '1 correction' : `${count} corrections`
+  return count === 1 ? t('correction.count.one') : t('correction.count.other', { count })
 }
 
 /** 1-based position of a category among the session's corrections. */
@@ -193,6 +185,6 @@ export function categoryOccurrence(corrections: TurnCorrection[], category?: str
  */
 export function repeatMarker(occurrence: number, label: string): string | null {
   if (occurrence < 2) return null
-  const suffix = occurrence === 2 ? '2nd' : occurrence === 3 ? '3rd' : `${occurrence}th`
-  return `This is the ${suffix} time this session you've hit ${label}.`
+  const key = occurrence === 2 ? 'repeat.2' : occurrence === 3 ? 'repeat.3' : 'repeat.n'
+  return t(key, { category: label, n: occurrence })
 }

@@ -19,13 +19,13 @@ test('chat bubble shows the sentence and a chip; panel shows the corrected sente
   // Bubble: original sentence only, with marked errors and a count chip.
   assert.match(c, /getCorrectionSegments\(msg\)\.originalSegments/, 'bubble renders the learner sentence')
   assert.doesNotMatch(c, /correctedSegments/, 'bubble must not render the corrected sentence')
-  assert.doesNotMatch(c, /Why\?/, 'bubble must not carry the explanation')
+  assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
   assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
 
   const p = panel()
-  assert.match(p, /You said:/, 'panel shows the original sentence')
-  assert.match(p, /Better:/, 'panel shows the corrected sentence')
-  assert.match(p, /Why\?/, 'panel owns the explanation')
+  assert.match(p, /notes\.youSaid/, 'panel shows the original sentence')
+  assert.match(p, /notes\.better/, 'panel shows the corrected sentence')
+  assert.match(p, /notes\.why/, 'panel owns the explanation')
 })
 
 test('the bubble chip names a count, not the category alone', () => {

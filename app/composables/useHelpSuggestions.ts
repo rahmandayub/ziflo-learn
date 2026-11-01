@@ -1,18 +1,17 @@
 import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { ChatMsg, ConversationState, SessionStatus, TurnSuggestions } from './useLiveSession'
 import { isMetaUtterance } from '../utils/analysisValidator.ts'
+// Relative + explicit extension: this module is imported directly by node:test,
+// which does not resolve the Nuxt `~/` alias.
+import { MAX_MANUAL_HINTS } from '../utils/correctionLimits.ts'
 
 export interface HelpSuggestion {
   text: string
   translation_id?: string
 }
 
-/**
- * How many times the learner may press Hint in one session. The suggestions
- * themselves keep coming from the model; the budget only bounds the explicit
- * "give me the answer" shortcut.
- */
-export const MAX_MANUAL_HINTS = 6
+// The hint budget is a product threshold: it lives with the other limits.
+export { MAX_MANUAL_HINTS } from '../utils/correctionLimits.ts'
 
 export const LEVEL_TIMEOUTS = {
   Beginner: 7000,

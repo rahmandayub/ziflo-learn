@@ -63,6 +63,9 @@ type Session struct {
 	// Test seam: when set, browser frames go here instead of the socket, so a
 	// test can model a slow consumer without depending on OS buffer sizes.
 	clientWrite func(gemini.ServerMessage) error
+	// Bench seam: delay the tool acknowledgement to model a slow tool
+	// round-trip (cmd/latencybench). Zero in production.
+	toolResponseDelay time.Duration
 	// Debug diagnostics (ZIFLO_DEBUG). Turn ids let a live acceptance run line
 	// up client, backend and Gemini events without any audio content.
 	turnMu        sync.Mutex
@@ -111,6 +114,11 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 	s.log = obs.NewLogger(cfg != nil && cfg.Debug).WithSession(s.sessionID)
 	return s
 }
+
+// SetToolResponseDelay models a slow tool round-trip for the latency
+// benchmark. It must be called before Start. Zero means "acknowledge
+// immediately", which is the production behaviour.
+func (s *Session) SetToolResponseDelay(d time.Duration) { s.toolResponseDelay = d }
 
 // normalizeTopic maps empty / "surprise me" to surprise mode ("") and bounds length.
 func normalizeTopic(topic string) string {
@@ -555,6 +563,8 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 	if s.log != nil {
 		client.SetLogger(s.log)
 	}
+	// Benchmark instrumentation only; zero in production.
+	client.SetToolResponseDelay(s.toolResponseDelay)
 	if err := client.Connect(); err != nil {
 		return nil, err
 	}

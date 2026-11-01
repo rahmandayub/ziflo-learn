@@ -4,6 +4,7 @@ import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { splitFullCorrection, normalizeCategory, categoryLabel, type ErrorSpan } from '~/utils/analysisValidator'
 import { categoryOccurrence, repeatMarker } from '~/utils/correctionStore'
+import { t } from '~/utils/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -399,7 +400,7 @@ const dismissTip = () => {
         </div>
 
         <div v-if="sessionCorrections.length === 0" class="p-4 rounded-xl bg-surface border border-border/70 text-center shadow-2xs">
-          <p class="text-sm text-ink-muted">No errors yet! Speaking fluently. 🌱</p>
+          <p class="text-sm text-ink-muted">{{ t('notes.noErrors') }}</p>
         </div>
 
         <div v-else class="space-y-2.5">
@@ -448,7 +449,7 @@ const dismissTip = () => {
                   class="text-xs font-medium text-ink-muted italic px-1"
                   title="Maybe misheard"
                 >
-                  Maybe misheard
+                  {{ t('notes.maybeMisheard') }}
                 </span>
                 <!-- Bookmark Save/Saved Toggle button (hidden for STT items) -->
                 <button
@@ -456,8 +457,8 @@ const dismissTip = () => {
                   type="button"
                   class="p-1 rounded transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
                   :class="isMsgSaved(msg) ? 'text-coral' : 'text-ink-muted hover:text-coral hover:bg-coral-soft/50'"
-                  :title="isMsgSaved(msg) ? 'Saved' : 'Save'"
-                  :aria-label="isMsgSaved(msg) ? 'Saved' : 'Save'"
+                  :title="isMsgSaved(msg) ? t('notes.saved') : t('notes.save')"
+                  :aria-label="isMsgSaved(msg) ? t('notes.saved') : t('notes.save')"
                   :aria-pressed="isMsgSaved(msg) ? 'true' : 'false'"
                   @click="toggleSave(msg)"
                 >
@@ -477,7 +478,7 @@ const dismissTip = () => {
                  struck), what it should be, and the rule. The chat bubble only
                  marks the sentence and links here, so nothing is printed twice. -->
             <div class="leading-relaxed">
-              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">You said:</span>
+              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">{{ t('notes.youSaid') }}</span>
               <div class="mt-0.5 text-sm text-ink">
                 <template v-for="(part, pIdx) in getOriginalSegments(msg)" :key="'porig-' + pIdx">
                   <span v-if="!part.isError">{{ part.text }}</span>
@@ -486,7 +487,7 @@ const dismissTip = () => {
               </div>
             </div>
             <div class="leading-relaxed">
-              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">Better:</span>
+              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">{{ t('notes.better') }}</span>
               <div
                 class="mt-0.5 text-sm text-ink cursor-pointer select-text"
                 @click="scrollToMessage(msg.id)"
@@ -520,7 +521,7 @@ const dismissTip = () => {
                 :aria-controls="'why-' + msg.id"
                 @click="toggleExamples(msg.id)"
               >
-                <span>Why?</span>
+                <span>{{ t('notes.why') }}</span>
                 <svg
                   class="w-3 h-3 transition-transform duration-150"
                   :class="isWhyOpen(msg) ? 'rotate-180' : ''"
@@ -544,7 +545,7 @@ const dismissTip = () => {
                 {{ getWhyWrong(msg) }}
               </p>
               <p class="text-sm text-ink-muted leading-relaxed">
-                <span class="font-semibold">Rule:</span> {{ getRule(msg) }}
+                <span class="font-semibold">{{ t('notes.rule') }}</span> {{ getRule(msg) }}
               </p>
               <div class="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/70 text-emerald-950 flex items-start gap-1.5">
                 <span class="font-bold text-emerald-700 shrink-0">✓</span>
@@ -562,7 +563,7 @@ const dismissTip = () => {
               >
                 <span class="font-bold text-emerald-700 shrink-0">✓</span>
                 <span class="font-medium leading-relaxed">
-                  <span class="block text-xs font-bold uppercase tracking-wide text-emerald-800">Another example</span>
+                  <span class="block text-xs font-bold uppercase tracking-wide text-emerald-800">{{ t('notes.anotherExample') }}</span>
                   {{ getExtraExample(msg) }}
                 </span>
               </div>
@@ -571,7 +572,7 @@ const dismissTip = () => {
                 class="p-2 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-950 flex items-start gap-1.5 text-xs"
               >
                 <span aria-hidden="true">💡</span>
-                <span class="leading-relaxed"><strong>Speaking tip:</strong> {{ tipForCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}</span>
+                <span class="leading-relaxed"><strong>{{ t('notes.speakingTip') }}</strong> {{ tipForCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}</span>
               </div>
             </div>
           </div>

@@ -31,3 +31,4 @@ logs
 backend/server
 backend/*.exe
 /backend/bin/
+/backend/latencybench

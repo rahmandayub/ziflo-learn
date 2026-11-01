@@ -121,11 +121,11 @@ test('legacy data without new fields still parses (fallback to explanation)', ()
 
 test('panel card shows chip, You said, corrected, why_wrong and rule in Why?', () => {
   const panel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
-  assert.match(panel, /You said:/, 'must show You said')
+  assert.match(panel, /t\('notes\.youSaid'\)/, 'must show You said')
   assert.match(panel, /why_wrong/, 'must render why_wrong')
   // rule already rendered one-line + inside Why?; ensure Why? section exists
-  assert.match(panel, /Why\?/, 'must have Why? toggle')
-  assert.match(panel, /Maybe misheard/, 'STT note must exist')
+  assert.match(panel, /t\('notes\.why'\)/, 'must have Why? toggle')
+  assert.match(panel, /t\('notes\.maybeMisheard'\)/, 'STT note must exist')
   // STT items must not offer save
   assert.match(panel, /likely_stt|LikelySTT|misheard/i, 'must handle STT flag')
 })

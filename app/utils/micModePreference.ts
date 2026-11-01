@@ -13,6 +13,7 @@
  */
 
 import type { MicMode } from './useLiveSession'
+import { t } from './i18n.ts'
 
 /** True when the device is primarily touch-driven. */
 export function isTouchFirstEnvironment(input: {
@@ -39,11 +40,11 @@ export function defaultMicMode(input: {
 export function micModeDescription(mode: MicMode): string {
   switch (mode) {
     case 'open_mic':
-      return 'Hands-free: just speak. The turn ends on its own after a pause.'
+      return t('micMode.open_mic')
     case 'push_to_talk':
-      return 'Hold the mic (or Space) while you speak, release to send.'
+      return t('micMode.push_to_talk')
     case 'text':
-      return 'Type your replies instead of speaking.'
+      return t('micMode.text')
     default:
       return ''
   }

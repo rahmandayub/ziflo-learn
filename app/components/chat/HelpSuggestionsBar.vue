@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { HelpSuggestion } from '~/composables/useHelpSuggestions'
 import { LEVEL_CONFIGS } from '~/composables/useHelpSuggestions'
+import { t } from '~/utils/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -252,12 +253,12 @@ const formatSuggestionText = (text: string) => {
         "
         :disabled="hintsExhausted"
         :aria-disabled="hintsExhausted ? 'true' : 'false'"
-        :title="hintsExhausted ? 'No hints left this session — try answering in your own words' : 'Get suggestions or sentence starters'"
-        :aria-label="hintsExhausted ? 'No hints left this session' : 'Show hint suggestions, ' + hintsRemaining + ' left'"
+        :title="hintsExhausted ? t('hint.exhaustedTitle') : t('hint.showTitle')"
+        :aria-label="hintsExhausted ? t('hint.exhausted') : t('hint.show', { count: hintsRemaining })"
         @click="emit('manual-trigger')"
       >
         <span class="select-none" aria-hidden="true">💡</span>
-        <span>Hint</span>
+        <span>{{ t('hint.label') }}</span>
         <span
           v-if="!hintsExhausted"
           class="text-[11px] font-bold tabular-nums text-ink-muted bg-canvas border border-border/70 rounded-full px-1.5 py-0.5 leading-none"
