@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { splitFullCorrection, normalizeCategory, categoryLabel, type ErrorSpan } from '~/utils/analysisValidator'
+import { categoryOccurrence, repeatMarker } from '~/utils/correctionStore'
 
 const props = withDefaults(
   defineProps<{
     messages: ChatMsg[]
     screenState?: string
     highlightId?: number | null
+    // Turn id hovered in the chat stream, so the matching card can answer.
+    hoveredTurnId?: number | null
     forceVisible?: boolean
   }>(),
-  { screenState: '', highlightId: null, forceVisible: false }
+  { screenState: '', highlightId: null, hoveredTurnId: null, forceVisible: false }
 )
 
 const emit = defineEmits<{
   (e: 'open-saved'): void
+  (e: 'hover-correction', id: number | null): void
 }>()
 
 const isCollapsed = ref(false)
@@ -31,6 +35,31 @@ const sessionCorrections = computed(() =>
     (m) => m.role === 'user' && (m.correction || (m.analysis && m.analysis.status === 'corrected')) && !m.hidden
   )
 )
+
+// The newest correction explains itself without a click; older ones collapse so
+// a long session does not turn the panel into a wall of prose.
+const newestCorrectionId = computed<number | null>(() => {
+  const last = sessionCorrections.value[sessionCorrections.value.length - 1]
+  return last ? last.id : null
+})
+
+const isWhyOpen = (msg: ChatMsg): boolean =>
+  expandedExamples.value[msg.id] === undefined
+    ? msg.id === newestCorrectionId.value
+    : expandedExamples.value[msg.id] === true
+
+// Repeat marker: "this is the 3rd time you've hit Verb Form". Counted over the
+// corrections that came before this one, in session order.
+const repeatNote = (msg: ChatMsg): string | null => {
+  const records = sessionCorrections.value
+    .filter((m) => m.id <= msg.id)
+    .map((m) => m.turnCorrection)
+    .filter(Boolean) as { category: string }[]
+  const category = msg.turnCorrection?.category || msg.analysis?.errors[0]?.category || msg.correction?.category
+  if (!category || records.length < 2) return null
+  const occurrence = categoryOccurrence(records as any, category)
+  return repeatMarker(occurrence, formatCategory(category))
+}
 
 const showToast = (msg: string) => {
   if (toastTimer) clearTimeout(toastTimer)
@@ -80,6 +109,8 @@ const toggleSave = (m: ChatMsg) => {
     ...(ruleId ? { explanationId: ruleId } : {}),
     ...(category ? { category } : {}),
     ...(whyWrong && rule && whyWrong !== rule ? { whyWrong, rule } : {}),
+    // A saved item stays anchored to the turn it came from.
+    ...(m.turnId !== undefined ? { turnId: m.turnId } : {}),
   } as any)
 
   showToast(wasSaved ? 'Removed from saved' : 'Saved to practice list')
@@ -169,6 +200,18 @@ const getWhyWrong = (msg: ChatMsg): string | null => {
   const err: any = msg.analysis?.errors[0] as any
   const w = err?.why_wrong
   if (typeof w === 'string' && w.trim()) return w.trim()
+  return null
+}
+
+// A second, different correct example for a category the learner keeps
+// hitting (P3.15). Reuses the model's own example when it differs from the
+// sentence on screen; otherwise falls back to the category tip's pattern.
+const getExtraExample = (msg: ChatMsg): string | null => {
+  if (!repeatNote(msg)) return null
+  const err: any = msg.analysis?.errors[0] as any
+  const candidate = typeof err?.example_correct === 'string' ? err.example_correct.trim() : ''
+  const alreadyShown = getExamples(msg).correct.trim()
+  if (candidate && candidate.toLowerCase() !== alreadyShown.toLowerCase()) return candidate
   return null
 }
 
@@ -357,13 +400,18 @@ const dismissTip = () => {
             :id="'panel-' + msg.id"
             tabindex="-1"
             class="p-3.5 rounded-xl bg-surface border text-sm space-y-2 shadow-2xs transition-all hover:border-border/90 focus:outline-none focus:ring-2 focus:ring-coral/40"
-            :class="highlightId === msg.id ? 'border-coral ring-4 ring-coral/40' : 'border-border'"
+            :class="[
+              highlightId === msg.id ? 'border-coral ring-4 ring-coral/40' : 'border-border',
+              hoveredTurnId !== null && hoveredTurnId === msg.id ? 'border-coral/70 ring-2 ring-coral/25' : '',
+            ]"
+            @mouseenter="emit('hover-correction', msg.id)"
+            @mouseleave="emit('hover-correction', null)"
           >
             <!-- Header row: Category pill + Bookmark button -->
             <div class="flex items-center justify-between gap-2">
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-full text-xs font-bold tracking-wider bg-surface-soft text-ink-muted border border-border/60 hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="px-2 py-0.5 rounded-full text-xs font-bold tracking-wider bg-surface-soft text-ink border border-border hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :title="'Click to view in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
                 :aria-label="'View correction in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
                 @click="scrollToMessage(msg.id)"
@@ -416,29 +464,42 @@ const dismissTip = () => {
               </div>
             </div>
 
-            <!-- Original sentence with error marked, then corrected -->
-            <div class="text-sm text-ink-muted leading-relaxed">
+            <!-- Full explanation lives here: what was said (wrong words
+                 struck), what it should be, and the rule. The chat bubble only
+                 marks the sentence and links here, so nothing is printed twice. -->
+            <div class="leading-relaxed">
               <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">You said:</span>
-              <div class="mt-0.5">
+              <div class="mt-0.5 text-sm text-ink">
                 <template v-for="(part, pIdx) in getOriginalSegments(msg)" :key="'porig-' + pIdx">
                   <span v-if="!part.isError">{{ part.text }}</span>
-                  <span v-else class="line-through decoration-rose-400 font-medium">{{ part.text }}</span>
+                  <span v-else class="line-through decoration-rose-500 decoration-2 font-semibold text-rose-900">{{ part.text }}</span>
                 </template>
               </div>
             </div>
-            <div
-              class="text-sm text-ink leading-relaxed cursor-pointer select-text"
-              @click="scrollToMessage(msg.id)"
-            >
-              <template v-for="(part, pIdx) in getPanelSegments(msg)" :key="'pcorr-' + pIdx">
-                <span v-if="!part.isChanged">{{ part.text }}</span>
-                <span v-else class="font-bold text-ink underline decoration-emerald-500 decoration-2 underline-offset-2">{{ part.text }}</span>
-              </template>
+            <div class="leading-relaxed">
+              <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">Better:</span>
+              <div
+                class="mt-0.5 text-sm text-ink cursor-pointer select-text"
+                @click="scrollToMessage(msg.id)"
+              >
+                <template v-for="(part, pIdx) in getPanelSegments(msg)" :key="'pcorr-' + pIdx">
+                  <span v-if="!part.isChanged">{{ part.text }}</span>
+                  <span v-else class="font-bold text-emerald-900 bg-emerald-50 px-0.5 rounded">{{ part.text }}</span>
+                </template>
+              </div>
             </div>
 
             <!-- One-line general rule -->
-            <p class="text-sm text-ink-muted leading-relaxed font-normal">
+            <p class="text-sm text-ink leading-relaxed font-normal">
               {{ getRule(msg) }}
+            </p>
+
+            <!-- Repeat marker: the same category keeps coming back -->
+            <p
+              v-if="repeatNote(msg)"
+              class="text-xs font-semibold text-[#B3301A] bg-coral-soft border border-coral/30 rounded-lg px-2 py-1 leading-relaxed"
+            >
+              {{ repeatNote(msg) }}
             </p>
 
             <!-- Why? text/secondary with chevron -->
@@ -446,14 +507,14 @@ const dismissTip = () => {
               <button
                 type="button"
                 class="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 rounded flex items-center gap-1 px-1 py-1"
-                :aria-expanded="expandedExamples[msg.id] ? 'true' : 'false'"
+                :aria-expanded="isWhyOpen(msg) ? 'true' : 'false'"
                 :aria-controls="'why-' + msg.id"
                 @click="toggleExamples(msg.id)"
               >
                 <span>Why?</span>
                 <svg
                   class="w-3 h-3 transition-transform duration-150"
-                  :class="expandedExamples[msg.id] ? 'rotate-180' : ''"
+                  :class="isWhyOpen(msg) ? 'rotate-180' : ''"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -466,7 +527,7 @@ const dismissTip = () => {
 
             <!-- Expanded Why?: why_wrong + rule + examples + related speaking tip inside -->
             <div
-              v-if="expandedExamples[msg.id]"
+              v-if="isWhyOpen(msg)"
               :id="'why-' + msg.id"
               class="pt-2 space-y-1.5 text-sm animate-fade-in"
             >
@@ -483,6 +544,18 @@ const dismissTip = () => {
               <div class="p-2 rounded-lg bg-rose-50/80 border border-rose-200/70 text-rose-950 flex items-start gap-1.5">
                 <span class="font-bold text-rose-700 shrink-0">✗</span>
                 <span class="font-medium leading-relaxed">{{ getExamples(msg).incorrect }}</span>
+              </div>
+              <!-- Repeated category: one more correct example so the pattern,
+                   not just this sentence, is what gets learned. -->
+              <div
+                v-if="getExtraExample(msg)"
+                class="p-2 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-950 flex items-start gap-1.5"
+              >
+                <span class="font-bold text-emerald-700 shrink-0">✓</span>
+                <span class="font-medium leading-relaxed">
+                  <span class="block text-xs font-bold uppercase tracking-wide text-emerald-800">Another example</span>
+                  {{ getExtraExample(msg) }}
+                </span>
               </div>
               <div
                 v-if="tipForCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"

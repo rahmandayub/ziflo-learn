@@ -13,6 +13,9 @@ export interface SavedCorrection {
   likely_stt_error?: boolean
   savedAt: number
   sessionId?: string
+  // The conversation turn this correction came from, so a saved item can be
+  // traced back to the bubble that produced it.
+  turnId?: number
 }
 
 export const SAVED_CORRECTIONS_KEY = 'ziflo:saved-corrections:v1'
@@ -89,6 +92,7 @@ export function useSavedCorrections() {
     whyWrong?: string
     rule?: string
     likely_stt_error?: boolean
+    turnId?: number
   }): SavedCorrection | null => {
     // Tahap-2: STT-misheard items are never saved by default.
     if ((data as any).likely_stt_error === true || (data as any).likelySttError === true) {
@@ -109,6 +113,7 @@ export function useSavedCorrections() {
       ...(data.rule ? { rule: data.rule } : {}),
       savedAt: Date.now(),
       sessionId: data.sessionId,
+      ...(typeof data.turnId === 'number' ? { turnId: data.turnId } : {}),
     }
 
     const updated = [newItem, ...items.value].slice(0, MAX_SAVED_CORRECTIONS)
@@ -146,6 +151,7 @@ export function useSavedCorrections() {
     whyWrong?: string
     rule?: string
     likely_stt_error?: boolean
+    turnId?: number
   }): boolean => {
     if ((data as any).likely_stt_error === true || (data as any).likelySttError === true) {
       return false

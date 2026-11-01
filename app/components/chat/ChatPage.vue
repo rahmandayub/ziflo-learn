@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
@@ -38,6 +38,8 @@ const {
   dismissHelp,
   toggleTryWithoutHelp,
   playSuggestionAudio,
+  hintsRemaining,
+  hintsExhausted,
 } = useHelpSuggestions({
   status,
   conversationState,
@@ -59,17 +61,31 @@ const { screenState } = useScreenState({ status, conversationState, isTalking, p
 const showMobileNotes = ref(false)
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
-// Highlight sync: clicking corrected text in bubble scrolls to panel card.
+// Cross-highlight: clicking corrected text in a bubble focuses the matching
+// notes card, and hovering either one highlights the other. Both directions
+// share one turn id so the two areas always point at the same correction.
 const highlightId = ref<number | null>(null)
+const hoveredTurnId = ref<number | null>(null)
+
 const onSeekCorrection = (id: number) => {
   highlightId.value = id
+  // On mobile the notes live in a bottom sheet; open it so the seek has a
+  // visible destination instead of scrolling to a card that is not mounted.
+  if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1280px)').matches) {
+    showMobileNotes.value = true
+  }
   if (typeof document === 'undefined') return
-  const el = document.getElementById(`panel-${id}`) || document.getElementById(`msg-${id}`)
-  if (!el) return
-  const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-  el.classList.add('ring-4', 'ring-coral/50', 'ring-offset-2')
-  setTimeout(() => el.classList.remove('ring-4', 'ring-coral/50', 'ring-offset-2'), 1500)
+  nextTick(() => {
+    const el = document.getElementById(`panel-${id}`) || document.getElementById(`msg-${id}`)
+    if (!el) return
+    const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    el.focus?.({ preventScroll: true })
+  })
+}
+
+const onHoverCorrection = (id: number | null) => {
+  hoveredTurnId.value = id
 }
 
 // Single volume source for footer/focus visuals.
@@ -233,14 +249,16 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     <template v-if="!isInitialWelcome">
       <div class="flex-1 flex overflow-hidden w-full h-full relative">
         <!-- Main Chat column: balanced center ~700px, re-centers when panel hidden -->
-        <div class="flex-1 flex flex-col min-w-0 max-w-[700px] mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full">
+        <div class="chat-column flex-1 flex flex-col min-w-0 max-w-[720px] mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full">
           <ChatStream
             :messages="messages"
             :persona="props.persona"
             :status="status"
             :screen-state="screenState"
             :hint-open="isHelpVisible"
+            :highlight-id="hoveredTurnId ?? highlightId"
             @seek-correction="onSeekCorrection"
+            @hover-correction="onHoverCorrection"
           />
 
           <div
@@ -285,6 +303,8 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             :active-read-translation="activeSuggestionTranslation"
             :show-indonesian="showIndonesian"
             :screen-state="screenState"
+            :hints-remaining="hintsRemaining"
+            :hints-exhausted="hintsExhausted"
             @select-suggestion="selectSuggestionToRead"
             @advance-stage="advanceStage"
             @dismiss="dismissHelp"
@@ -329,12 +349,14 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
         </div>
 
         <!-- Desktop Side Panel: collapsible >=1200px, chat re-centers when hidden -->
-        <div class="hidden xl:flex shrink-0 h-full overflow-hidden">
+        <div class="notes-column hidden xl:flex shrink-0 h-full overflow-hidden">
           <DesktopSidePanel
             :messages="messages"
             :screen-state="screenState"
             :highlight-id="highlightId"
+            :hovered-turn-id="hoveredTurnId"
             @open-saved="emit('open-saved')"
+            @hover-correction="onHoverCorrection"
           />
         </div>
         <!-- Mobile bottom sheet for Live Notes (<xl) -->
@@ -348,8 +370,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             :messages="messages"
             :screen-state="screenState"
             :highlight-id="highlightId"
+            :hovered-turn-id="hoveredTurnId"
             force-visible
             @open-saved="emit('open-saved')"
+            @hover-correction="onHoverCorrection"
           />
           <div class="sticky bottom-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
             <button
@@ -366,3 +390,22 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     </template>
   </main>
 </template>
+
+<style scoped>
+/* Wide screens: the chat column and the notes panel are one working surface,
+   so the empty gutter between them is trimmed rather than left as dead space.
+   The panel keeps its own padding, so nothing is cramped. */
+@media (min-width: 1280px) {
+  .notes-column {
+    margin-left: -1rem;
+  }
+}
+
+/* Very wide screens: let the conversation breathe wider instead of leaving a
+   large void on either side. */
+@media (min-width: 1920px) {
+  .chat-column {
+    max-width: 860px;
+  }
+}
+</style>

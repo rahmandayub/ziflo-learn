@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { splitFullCorrection, categoryLabel } from '~/utils/analysisValidator'
+import { correctionCountLabel } from '~/utils/correctionStore'
 
 const props = withDefaults(
   defineProps<{
@@ -10,12 +11,15 @@ const props = withDefaults(
     status?: string
     screenState?: string
     hintOpen?: boolean
+    // Turn id currently highlighted from the notes panel (cross-highlight).
+    highlightId?: number | null
   }>(),
-  { persona: 'Kai', status: 'idle', screenState: '', hintOpen: false }
+  { persona: 'Kai', status: 'idle', screenState: '', hintOpen: false, highlightId: null }
 )
 
 const emit = defineEmits<{
   (e: 'seek-correction', id: number): void
+  (e: 'hover-correction', id: number | null): void
 }>()
 
 const scrollEl = ref<HTMLElement | null>(null)
@@ -27,29 +31,44 @@ const isRecording = computed(() => props.screenState === 'recording')
 const shouldShowFeedback = computed(() => !isRecording.value && !props.hintOpen)
 
 const formatCategoryChip = (msg: ChatMsg): string => {
-  const raw = msg.analysis?.errors[0]?.category || msg.correction?.category || 'grammar'
+  const raw = msg.turnCorrection?.category || msg.analysis?.errors[0]?.category || msg.correction?.category || 'grammar'
   // categoryLabel maps to Title Case; keep word-boundary capitalization as
   // defense so custom/legacy categories still render as separate words.
   return categoryLabel(raw).replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+/**
+ * Chat is a light indicator, not a second explanation.
+ *
+ * The bubble shows the learner's sentence with the wrong words marked, plus a
+ * count chip. The corrected sentence and the rule belong to Live Notes, so the
+ * same content is never printed twice on one screen.
+ */
 const getCorrectionSegments = (msg: ChatMsg) => {
-  if (msg.analysis && msg.analysis.errors.length > 0) {
-    return splitFullCorrection(msg.text, msg.analysis.corrected_full, msg.analysis.errors)
-  }
-  const orig = msg.correction?.original || ''
-  const repl = msg.correction?.replacement || ''
-  const dummyErrors = orig && repl ? [{
-    span_original: orig,
-    span_corrected: repl,
-    category: (msg.correction?.category || 'other') as any,
-    rule: msg.feedback || '',
-    example_correct: repl,
-    example_incorrect: orig,
-  }] : []
-  const correctedFull = repl && msg.text.includes(orig) ? msg.text.replace(orig, repl) : (repl || msg.text)
-  return splitFullCorrection(msg.text, correctedFull, dummyErrors)
+  const analysis = msg.analysis && msg.analysis.errors.length > 0 ? msg.analysis : null
+  const errors = analysis
+    ? analysis.errors
+    : msg.correction?.original && msg.correction?.replacement
+      ? [{
+          span_original: msg.correction.original,
+          span_corrected: msg.correction.replacement,
+          category: (msg.correction.category || 'other') as any,
+          rule: msg.feedback || '',
+          example_correct: msg.correction.replacement,
+          example_incorrect: msg.correction.original,
+        }]
+      : []
+  const correctedFull = analysis?.corrected_full || msg.correction?.replacement || msg.text
+  return splitFullCorrection(msg.text, correctedFull, errors)
 }
+
+const correctionCount = (msg: ChatMsg): number => {
+  const n = msg.turnCorrection?.errorSpans.length ?? msg.analysis?.errors.length ?? (msg.correction ? 1 : 0)
+  return n
+}
+
+const isHighlighted = (msg: ChatMsg): boolean =>
+  props.highlightId !== null && props.highlightId !== undefined && props.highlightId === msg.id
 
 const PIN_THRESHOLD_PX = 80
 
@@ -135,13 +154,20 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- User: secondary, lighter -->
+            <!-- User: distinct accent surface so the two voices are never
+                 confused by position alone; width follows the content. -->
             <div v-else class="flex flex-col items-end">
               <div
                 :id="'msg-' + msg.id"
                 tabindex="-1"
-                class="bg-surface-soft text-ink/90 border border-border/60 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-0 max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
-                :class="[msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : '', isRecording ? 'opacity-70' : '']"
+                class="user-bubble bg-coral-soft text-ink border-l-[3px] border-coral/70 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-[8.5rem] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
+                :class="[
+                  msg.streaming ? 'ring-2 ring-coral/15' : '',
+                  isRecording ? 'opacity-70' : '',
+                  isHighlighted(msg) ? 'ring-2 ring-coral/50' : '',
+                ]"
+                @mouseenter="emit('hover-correction', msg.id)"
+                @mouseleave="emit('hover-correction', null)"
               >
                 <div
                   v-if="msg.isVoice && !msg.text"
@@ -156,31 +182,29 @@ onMounted(() => {
                   <span>Voice note</span>
                 </div>
 
-                <!-- Compact correction only: struck original → corrected + category chip -->
+                <!-- Light indicator only: the learner's own sentence with the
+                     wrong words marked, then a chip. The corrected sentence and
+                     the explanation live in Live Notes. -->
                 <template v-else-if="(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && shouldShowFeedback">
-                  <span class="sr-only">Original: {{ msg.text }}. Corrected sentence: {{ getCorrectionSegments(msg).correctedFull }}</span>
+                  <span class="sr-only">You said {{ msg.text }}. {{ correctionCount(msg) }} {{ correctionCount(msg) === 1 ? 'correction' : 'corrections' }} in Live Notes.</span>
                   <div class="leading-relaxed" aria-hidden="true">
                     <template v-for="(part, pIdx) in getCorrectionSegments(msg).originalSegments" :key="'orig-' + pIdx">
                       <span v-if="!part.isError">{{ part.text }}</span>
-                      <span v-else class="line-through decoration-rose-400 text-ink-muted font-normal inline">{{ part.text }}</span>
+                      <span v-else class="correction-mark">{{ part.text }}</span>
                     </template>
                   </div>
                   <button
                     type="button"
-                    class="mt-1.5 flex flex-col gap-1 w-auto max-w-full self-stretch text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-white/60 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
-                    title="See explanation in Live Notes"
-                    :aria-label="'See explanation for ' + formatCategoryChip(msg) + ' in Live Notes'"
+                    class="mt-1.5 inline-flex items-center gap-1.5 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                    title="See the explanation in Live Notes"
+                    :aria-label="'See ' + correctionCountLabel(correctionCount(msg)) + ' in Live Notes'"
                     @click="emit('seek-correction', msg.id)"
                   >
-                    <span class="text-sm text-ink leading-relaxed">
-                      <template v-for="(part, pIdx) in getCorrectionSegments(msg).correctedSegments" :key="'corr-' + pIdx">
-                        <span v-if="!part.isChanged">{{ part.text }}</span>
-                        <span v-else class="text-emerald-700 font-bold inline">{{ part.text }}</span>
-                      </template>
-                    </span>
-                    <span class="correction-chip category-chip inline-flex self-start items-center px-2 py-0.5 rounded-full text-xs font-bold tracking-wide bg-white border border-border text-ink-muted">
-                      {{ formatCategoryChip(msg) }}
-                    </span>
+                    <span class="correction-chip">{{ correctionCountLabel(correctionCount(msg)) }}</span>
+                    <span class="text-ink-muted font-semibold">{{ formatCategoryChip(msg) }}</span>
+                    <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                      <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
                   </button>
                 </template>
 
@@ -199,7 +223,7 @@ onMounted(() => {
                 >
                   <div
                     v-if="msg.streaming || msg.feedbackStatus === 'pending'"
-                    class="flex items-center gap-1.5 text-xs font-medium text-ink-muted transition-opacity duration-200"
+                    class="flex items-center gap-1.5 text-xs font-semibold text-ink-muted transition-opacity duration-200"
                     role="status"
                     aria-label="Checking grammar"
                   >
@@ -211,11 +235,11 @@ onMounted(() => {
                   </div>
                   <div
                     v-else-if="msg.feedbackStatus === 'good' && !msg.correction"
-                    class="flex items-center gap-1 text-xs font-medium text-emerald-800 bg-emerald-50/80 px-2 py-0.5 rounded-full border border-emerald-200/70 transition-all duration-200"
+                    class="flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 transition-all duration-200"
                     title="Looks good"
                     aria-label="Looks good"
                   >
-                    <svg class="w-3 h-3 text-emerald-600 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <svg class="w-3 h-3 text-emerald-700 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                       <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                     <span>Looks good</span>
@@ -260,6 +284,18 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* Wrong words in the learner's own sentence: a wavy underline (the universal
+   "this is not right" mark) plus colour. Colour alone would fail WCAG 1.4.1. */
+.correction-mark {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #c2331c; /* 5.4:1 on the coral-soft bubble */
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  color: #a82a15; /* 6.3:1 on #FFF0EB */
+  font-weight: 600;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse,
   .animate-spin {
