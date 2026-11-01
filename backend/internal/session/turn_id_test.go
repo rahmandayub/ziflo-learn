@@ -63,7 +63,7 @@ func TestBackendAdoptsClientTurnID(t *testing.T) {
 func TestBackendFallsBackWhenTurnIDMissing(t *testing.T) {
 	sess, _ := newTurnDebugSession(t)
 
-	out := captureLog(t, func() {
+	out := captureSessionLog(t, sess, func() {
 		sess.handleClientMessage(clientMsg(t, "turn_start"), time.Now())
 	})
 
@@ -80,7 +80,7 @@ func TestBackendFallsBackWhenTurnIDMissing(t *testing.T) {
 func TestBackendLogsClientTurnIDSource(t *testing.T) {
 	sess, _ := newTurnDebugSession(t)
 
-	out := captureLog(t, func() {
+	out := captureSessionLog(t, sess, func() {
 		sess.handleClientMessage(turnMsg(t, "turn_start", 7), time.Now())
 	})
 
@@ -122,7 +122,7 @@ func TestBackwardTurnIDIsAdoptedAndFlagged(t *testing.T) {
 	sess.handleClientMessage(turnMsg(t, "turn_start", 20), time.Now())
 	sess.handleClientMessage(turnMsg(t, "turn_complete", 20), time.Now())
 
-	out := captureLog(t, func() {
+	out := captureSessionLog(t, sess, func() {
 		sess.handleClientMessage(turnMsg(t, "turn_start", 3), time.Now())
 	})
 

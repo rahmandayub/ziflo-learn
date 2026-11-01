@@ -1,0 +1,142 @@
+// backend/internal/obs/log_test.go
+package obs
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// decode splits the sink output into records and fails if any line is not a
+// standalone JSON object (LOG-1: one object per line).
+func decode(t *testing.T, out string) []map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %q (%v)", line, err)
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+// Redaction is enforced at the sink, not only at call sites (LOG-11). A caller
+// that passes a denied key must not be able to leak it.
+func TestSinkRedactsDeniedKeys(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+
+	log.Info("learning.feedback",
+		"text", "yesterday I go to market",
+		"original", "go",
+		"corrected", "went",
+		"status", "corrected",
+	)
+
+	out := buf.String()
+	for _, secret := range []string{"yesterday I go to market", `"go"`, `"went"`} {
+		if strings.Contains(out, secret) {
+			t.Errorf("denied value leaked: %q in %s", secret, out)
+		}
+	}
+	// The safe field must survive so the record is still useful.
+	rec := decode(t, out)[0]
+	if rec["status"] != "corrected" {
+		t.Errorf("safe field lost: %v", rec)
+	}
+}
+
+// Denied keys are matched case-insensitively and on the terminal segment.
+func TestSinkRedactsCompoundAndMixedCaseKeys(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+
+	log.Info("x", "Transcript", "hello", "API_KEY", "sk-123", "audioBytes", "AAAA")
+
+	out := buf.String()
+	for _, secret := range []string{"hello", "sk-123", "AAAA"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("denied value leaked: %q in %s", secret, out)
+		}
+	}
+}
+
+// Free-form strings are bounded so one bad value cannot flood a log store.
+func TestSinkTruncatesLongStrings(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+
+	log.Info("x", "reason", strings.Repeat("a", 500))
+
+	rec := decode(t, buf.String())[0]
+	got, _ := rec["reason"].(string)
+	if len(got) > 200 {
+		t.Errorf("value not truncated: %d chars", len(got))
+	}
+	if rec["truncated"] != true {
+		t.Errorf("truncation must be flagged, got %v", rec["truncated"])
+	}
+}
+
+// Verbose output is opt-in (LOG-13).
+func TestDebugLevelGatedWhenDisabled(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, false)
+
+	log.Debug("turn.frame", "n", 1)
+
+	if strings.Contains(buf.String(), "turn.frame") {
+		t.Errorf("debug must be dropped when disabled, got: %s", buf.String())
+	}
+}
+
+func TestDebugLevelEmittedWhenEnabled(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+
+	log.Debug("turn.frame", "n", 1)
+
+	if !strings.Contains(buf.String(), "turn.frame") {
+		t.Errorf("debug must be emitted when enabled, got: %s", buf.String())
+	}
+}
+
+// Every record carries the service constant so a shared log store can tell
+// processes apart (LOG-2).
+func TestRecordsCarryService(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, false)
+
+	log.Info("session.opened")
+
+	rec := decode(t, buf.String())[0]
+	if rec["service"] != "ziflo-backend" {
+		t.Errorf("expected service=ziflo-backend, got %v", rec["service"])
+	}
+	if rec["level"] != "INFO" {
+		t.Errorf("expected a level field, got %v", rec["level"])
+	}
+}
+
+// A logger derived for a session carries the correlation id on every record
+// (TRC-2/TRC-4).
+func TestWithSessionAttachesCorrelation(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, false).WithSession("01JABC")
+
+	log.Info("turn.activity_start", "turn_id", 3)
+
+	rec := decode(t, buf.String())[0]
+	if rec["session_id"] != "01JABC" {
+		t.Errorf("expected session_id on the record, got %v", rec["session_id"])
+	}
+	if rec["turn_id"] != float64(3) {
+		t.Errorf("expected turn_id on the record, got %v", rec["turn_id"])
+	}
+}

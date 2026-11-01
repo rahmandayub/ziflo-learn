@@ -76,7 +76,15 @@ test('backend logs input transcription delta after activityEnd', () => {
 test('backend debug logging is gated on the flag everywhere', () => {
   const go = sessionGo()
   assert.match(go, /func \(s \*Session\) debugEnabled\(\) bool \{\s*return s\.cfg != nil && s\.cfg\.Debug/, 'flag gate')
-  assert.match(go, /if !s\.debugEnabled\(\) \{\s*return\s*\}\s*log\.Printf\("\[SESSION\]\[debug\] "/, 'debugf is gated')
+  // debugf must return early when the flag is off, whichever sink it uses.
+  assert.match(
+    go,
+    /func \(s \*Session\) debugf\(format string, args \.\.\.interface\{\}\) \{\s*if !s\.debugEnabled\(\) \{\s*return\s*\}/,
+    'debugf is gated'
+  )
+  // It must go through the injected sink (so redaction applies), not the
+  // global logger, when one is present.
+  assert.match(go, /s\.log\.Debug\("session\.debug"/, 'debugf uses the injected sink')
 })
 
 // ------------------------------------------------------ frontend event logs
