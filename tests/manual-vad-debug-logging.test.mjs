@@ -97,8 +97,8 @@ test('frontend debug output is gated and prefixed', () => {
   const ts = sessionTs()
   assert.match(
     ts,
-    /const debugLog = \(event: string, detail: string\) => \{\s*if \(!debugEnabled\(\)\) return\s*console\.log\(`\[LIVE\]\[debug\] turn=\$\{turnSeq\} \$\{event\} \$\{detail\}`\)/,
-    'debugLog must no-op when disabled and tag lines with turn id'
+    /const debugLog = \(event: string, detail: string\) => \{\s*if \(!debugEnabled\(\)\) return\s*console\.log\(`\[LIVE\]\[debug\] session=\$\{sessionId \|\| '-'?\} turn=\$\{turnSeq\} \$\{event\} \$\{detail\}`\)/,
+    'debugLog must no-op when disabled and tag lines with session and turn id'
   )
   assert.match(ts, /debugFlag = Boolean\(\(cfg\.public as Record<string, unknown>\)\.debug\)/, 'reads public.debug')
 })
