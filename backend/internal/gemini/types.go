@@ -58,8 +58,11 @@ type RealtimeInputConfig struct {
 	AutomaticActivityDetection *AutomaticActivityDetection `json:"automaticActivityDetection,omitempty"`
 }
 
+// AutomaticActivityDetection mirrors
+// setup.realtimeInputConfig.automaticActivityDetection. Disabled=true hands
+// turn boundaries to the client (activityStart / activityEnd).
 type AutomaticActivityDetection struct {
-	Disabled bool `json:"disabled,omitempty"`
+	Disabled bool `json:"disabled"`
 }
 
 type SpeechConfig struct {
@@ -92,12 +95,19 @@ type BidiRealtimeInputMessage struct {
 	RealtimeInput RealtimeInput `json:"realtimeInput"`
 }
 
+// RealtimeInput is one realtimeInput frame sent to Gemini Live.
+//
+// Manual VAD: when setup.realtimeInputConfig.automaticActivityDetection.disabled
+// is true, the client owns turn boundaries. Gemini documents that
+// `audioStreamEnd` is NOT sent in that configuration — a stream interruption is
+// marked with `activityEnd` instead — so the field is deliberately absent here.
+//
+// https://ai.google.dev/gemini-api/docs/live-api/capabilities
 type RealtimeInput struct {
-	Audio          *Blob     `json:"audio,omitempty"`
-	AudioStreamEnd bool      `json:"audioStreamEnd,omitempty"`
-	ActivityStart  *struct{} `json:"activityStart,omitempty"`
-	ActivityEnd    *struct{} `json:"activityEnd,omitempty"`
-	Text           string    `json:"text,omitempty"`
+	Audio         *Blob     `json:"audio,omitempty"`
+	ActivityStart *struct{} `json:"activityStart,omitempty"`
+	ActivityEnd   *struct{} `json:"activityEnd,omitempty"`
+	Text          string    `json:"text,omitempty"`
 }
 
 type Blob struct {

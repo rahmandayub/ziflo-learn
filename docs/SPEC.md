@@ -162,17 +162,26 @@ Mic audio is sent as a binary WebSocket message (*binary frame*) containing raw 
 
 > Note: sending raw *binary frames* directly is recommended to avoid Base64 overhead.
 
-#### 4.1.3. Turn Complete Signal (`turn_complete`)
+#### 4.1.3. Turn Signals (`turn_start` / `turn_complete` / `turn_cancel`)
 
-Sent when the user releases the Push-to-Talk button (or when the client VAD detects silence):
+Turn boundaries are owned by the client. The backend disables Gemini's
+automatic VAD in the setup message
+(`realtimeInputConfig.automaticActivityDetection.disabled = true`), so a pause
+in the streamed audio never ends a turn server-side. See
+https://ai.google.dev/gemini-api/docs/live-api/capabilities
 
-```json
-{
-  "type": "turn_complete"
-}
-```
+| Client → backend | Backend → Gemini | When |
+| --- | --- | --- |
+| `{"type":"turn_start"}` | `realtimeInput: { activityStart: {} }` | mic press / tap-start / first voiced open-mic chunk |
+| `{"type":"turn_complete"}` | `realtimeInput: { activityEnd: {} }` | mic release / tap auto-stop / open-mic silence |
+| `{"type":"turn_cancel"}` | `realtimeInput: { activityEnd: {} }` + discard the reply | press released with no sustained speech |
 
-The Go backend forwards this message to the Gemini Live API as `realtimeInput: { audioStreamEnd: true }` to trigger an instant AI response without waiting for VAD silence.
+`turn_start` and `turn_complete` are idempotent server-side: a duplicate press
+does not open a second activity, and a release with no open activity is a no-op.
+
+`audioStreamEnd` is **not** sent. Gemini documents that it is not used when
+automatic activity detection is disabled; an interruption of the stream is
+marked with `activityEnd` instead.
 
 ### 4.2. Server → Client Messages
 

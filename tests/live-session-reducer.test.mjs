@@ -241,11 +241,18 @@ test('PTT turn is voice-gated: pressing without speaking leaves no bubble and se
   const composableContent = readFileSync('app/composables/useLiveSession.ts', 'utf8')
 
   // Press must not create the bubble eagerly: it only resets counters and
-  // notifies the backend.
+  // notifies the backend. The raw ws.send moved into sendTurnStart() when the
+  // turn boundary became manual-VAD activityStart (auto-VAD is now disabled),
+  // so the press site asserts the helper call and the helper asserts the frame.
   assert.match(
     composableContent,
-    /pttChunkCount = 0\n\s*pttVoicedCount = 0\n\s*droppedChunkCount = 0\n\s*ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)/,
-    'PTT press must reset counters and send turn_start without opening a bubble'
+    /pttChunkCount = 0\n\s*pttVoicedCount = 0\n\s*droppedChunkCount = 0[\s\S]*?sendTurnStart\('ptt-press'\)/,
+    'PTT press must reset counters and open the turn without opening a bubble'
+  )
+  assert.match(
+    composableContent,
+    /const sendTurnStart = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)[\s\S]*?activityOpen = true/,
+    'sendTurnStart must send exactly one turn_start and mark the activity open'
   )
 
   // The bubble opens on sustained voice above the noise gate, not on an

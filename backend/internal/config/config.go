@@ -17,6 +17,9 @@ type Config struct {
 	MaxTextLen     int
 	MaxAudioBytes  int
 	MaxSessionMins int
+	// Debug enables verbose manual-VAD diagnostics for live acceptance runs.
+	// Off by default; never logs audio content or user text.
+	Debug bool
 }
 
 func LoadConfig() *Config {
@@ -73,5 +76,17 @@ func LoadConfig() *Config {
 		MaxTextLen:     500,
 		MaxAudioBytes:  65536,
 		MaxSessionMins: 30,
+		Debug:          isDebugEnabled(),
+	}
+}
+
+// isDebugEnabled reports whether verbose manual-VAD diagnostics are on.
+// Opt-in only: anything other than an explicit truthy value stays quiet.
+func isDebugEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_DEBUG"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
 	}
 }

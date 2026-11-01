@@ -1,3 +1,9 @@
+/** Opt-in flag: anything other than an explicit truthy value stays quiet. */
+function isTruthyEnv(value: string | undefined): boolean {
+  const v = (value || '').trim().toLowerCase()
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on'
+}
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -14,6 +20,10 @@ export default defineNuxtConfig({
       // wrong-host fallback in useLiveSession (same-origin vs localhost:8080).
       // Set NUXT_PUBLIC_WS_URL at build time for split frontend/backend deploys.
       wsUrl: process.env.NUXT_PUBLIC_WS_URL || '',
+      // Verbose manual-VAD turn diagnostics for live acceptance testing.
+      // Off unless explicitly truthy. Logs turn ids and timings only — never
+      // audio content or transcript text.
+      debug: isTruthyEnv(process.env.NUXT_PUBLIC_DEBUG),
     },
   },
 })

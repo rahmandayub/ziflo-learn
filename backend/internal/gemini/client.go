@@ -157,9 +157,19 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 }
 
 func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) error {
+	setupMsg := c.buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic)
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.conn.WriteJSON(setupMsg)
+}
+
+// buildSetupMessage is the single place the BidiGenerateContent setup payload
+// is assembled, split out so tests can assert the exact wire shape.
+func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
 	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
 
-	setupMsg := BidiSetupMessage{
+	return BidiSetupMessage{
 		Setup: SetupConfig{
 			Model: c.model,
 			Tools: c.buildTools(),
@@ -169,6 +179,17 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 			// Token stays valid ~2 hours after the last session terminates.
 			SessionResumption: &SessionResumptionConfig{
 				Handle: resumeHandle,
+			},
+			// Manual VAD. Auto-VAD would end the server-side turn on any pause
+			// in the streamed audio, so a mid-hold breath made Gemini answer
+			// while the user was still talking. Disabling it hands turn
+			// boundaries to the client, which signals activityStart on press
+			// and activityEnd on release.
+			// https://ai.google.dev/gemini-api/docs/live-api/capabilities
+			RealtimeInputConfig: &RealtimeInputConfig{
+				AutomaticActivityDetection: &AutomaticActivityDetection{
+					Disabled: true,
+				},
 			},
 			GenerationConfig: &GenerationConfig{
 				ResponseModalities: []string{"AUDIO"},
@@ -194,10 +215,6 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 			},
 		},
 	}
-
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	return c.conn.WriteJSON(setupMsg)
 }
 
 // sanitizeTopic normalizes the welcome-view choice for prompt use.
@@ -285,21 +302,37 @@ func (c *Client) SendAudioChunk(base64Data string) error {
 	return c.conn.WriteJSON(msg)
 }
 
-// SendTurnComplete signals end-of-speech for Push-to-Talk.
-// Modern Live API uses realtimeInput.audioStreamEnd, NOT clientContent.turnComplete.
-func (c *Client) SendTurnComplete() error {
-	msg := BidiRealtimeInputMessage{
+// SendActivityStart marks the beginning of a user speech turn (PTT press,
+// tap-start, or the first voiced open-mic chunk). Valid because setup disables
+// automatic activity detection.
+func (c *Client) SendActivityStart() error {
+	return c.sendRealtimeInput("activityStart", BidiRealtimeInputMessage{
 		RealtimeInput: RealtimeInput{
-			AudioStreamEnd: true,
+			ActivityStart: &struct{}{},
 		},
-	}
+	})
+}
 
+// SendActivityEnd marks the end of a user speech turn (PTT release, tap-stop,
+// or open-mic silence). In manual-VAD mode this replaces audioStreamEnd:
+// Gemini documents that audioStreamEnd is not sent when automatic activity
+// detection is disabled, and that an interruption of the stream is marked by
+// activityEnd instead.
+func (c *Client) SendActivityEnd() error {
+	return c.sendRealtimeInput("activityEnd", BidiRealtimeInputMessage{
+		RealtimeInput: RealtimeInput{
+			ActivityEnd: &struct{}{},
+		},
+	})
+}
+
+func (c *Client) sendRealtimeInput(label string, msg BidiRealtimeInputMessage) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.conn == nil {
 		return fmt.Errorf("gemini connection is nil")
 	}
-	log.Println("[GEMINI] Sending audioStreamEnd: true (PTT release)")
+	log.Printf("[GEMINI] Sending realtimeInput.%s", label)
 	return c.conn.WriteJSON(msg)
 }
 

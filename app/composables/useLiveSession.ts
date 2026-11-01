@@ -224,10 +224,14 @@ function createLiveSession() {
   // Message the cancel path should surface. Set by the caller, consumed once.
   let pendingCancelNotice = ''
 
-  // Cancel a tap turn WITHOUT touching the network: no silence frames, no
-  // turn_complete. The isTalking watcher owns the cleanup so there is exactly
-  // one cancel path (it is async, so the notice is carried over, not lost).
+  // Cancel a tap turn without ever becoming a turn Kai answers: no silence
+  // frames, no turn_complete. If activityStart was already sent (manual VAD),
+  // it is closed with turn_cancel and the reply is discarded, because Gemini
+  // waits inside an activity forever otherwise. The isTalking watcher owns the
+  // cleanup so there is exactly one cancel path (it is async, so the notice is
+  // carried over, not lost).
   const finalizeTapCancel = () => {
+    cancelOpenTurn('tap-cancel')
     isWaitingAi.value = false
     clearWaitingAiTimer()
     dropEmptyVoicePlaceholders()
@@ -260,6 +264,10 @@ function createLiveSession() {
       pendingCancelNotice = 'Microphone disconnected. Tap to try again'
       finalizeTapCancel()
     }
+    // Safety net: the socket is still up, so an activity opened on press must
+    // be closed or Gemini waits inside it forever. There is no usable audio,
+    // so discard whatever it answers.
+    cancelOpenTurn('mic-lost')
     openTurnActive = false
     openSentCount = 0
     openGatedCount = 0
@@ -324,6 +332,43 @@ function createLiveSession() {
   let pttChunkCount = 0
   let pttVoicedCount = 0
   let droppedChunkCount = 0
+  // Manual-VAD bookkeeping. Auto-VAD is disabled server-side, so exactly one
+  // activityStart must be open at a time and it must be closed with
+  // activityEnd (the backend maps turn_start / turn_complete / turn_cancel).
+  // This flag is the client's mirror of the backend's open activity: it lets
+  // the next turn repair an activity whose end signal was lost (socket drop,
+  // blur, mic loss, unmount) instead of leaving Gemini mid-activity forever.
+  let activityOpen = false
+  // Client-side turn id, incremented on each activityStart, so acceptance logs
+  // can be lined up with the backend's turn=N lines.
+  let turnSeq = 0
+  let activitySinceAt = 0
+  let lastTurnEndAt = 0
+
+  // Manual-VAD debug diagnostics (NUXT_PUBLIC_DEBUG). Off by default; logs turn
+  // ids, reasons and timings only — never audio content or transcript text.
+  // Resolved once: the flag is build-time baked and never changes at runtime.
+  let debugFlag: boolean | null = null
+  const debugEnabled = (): boolean => {
+    if (debugFlag !== null) return debugFlag
+    try {
+      const cfg = useRuntimeConfig()
+      debugFlag = Boolean((cfg.public as Record<string, unknown>).debug)
+    } catch {
+      debugFlag = false
+    }
+    return debugFlag
+  }
+
+  const debugLog = (event: string, detail: string) => {
+    if (!debugEnabled()) return
+    console.log(`[LIVE][debug] turn=${turnSeq} ${event} ${detail}`)
+  }
+
+  const resetActivityClock = () => {
+    activitySinceAt = 0
+  }
+
   // Sweep timer for an empty voice placeholder (see armEmptyVoiceSweeper).
   let emptyVoiceTimer: ReturnType<typeof setTimeout> | null = null
   // Open-mic auto turn-end state (mirrors PTT release logic)
@@ -508,8 +553,58 @@ function createLiveSession() {
   )
   const focusText = computed(() => (focusMsg.value ? focusMsg.value.text : ''))
 
-  // Shared turn-end: trailing silence + audioStreamEnd. Must allocate a fresh
-  // buffer per send — reusing the same ArrayBuffer across ws.send() is unreliable.
+  // Manual-VAD turn start. turn_start is forwarded by the backend as Gemini's
+  // activityStart, which is what defines a turn when auto-VAD is disabled.
+  // Idempotent: a duplicate press must not open a second activity.
+  const sendTurnStart = (reason: string) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    if (activityOpen) {
+      console.log(`[LIVE] Turn start (${reason}) skipped: activity already open`)
+      debugLog('activityStart.ignored', `reason=${reason} already-open=${Date.now() - activitySinceAt}ms`)
+      return false
+    }
+    ws.send(JSON.stringify({ type: 'turn_start' }))
+    activityOpen = true
+    turnSeq++
+    activitySinceAt = Date.now()
+    console.log(`[LIVE] Turn start (${reason}): turn_start -> activityStart`)
+    debugLog('activityStart', `reason=${reason} t=${new Date(activitySinceAt).toISOString()}`)
+    return true
+  }
+
+  // Open the activity on the first chunk that is actually forwarded, when the
+  // press edge deliberately did not (Interrupt OFF while Kai speaks) or when
+  // the mode has no press edge at all (open mic). Safe to call per chunk: it
+  // only writes once per turn. The user bubble is still opened by the normal
+  // voiced-chunk path, so this never paints an empty turn.
+  const ensureTurnStarted = (reason: string) => {
+    if (activityOpen) return
+    sendTurnStart(reason)
+  }
+
+  // Abort a turn whose activityStart was already sent but which captured no
+  // sustained speech. Sends turn_cancel (backend -> activityEnd) and asks the
+  // backend to drop the reply to that empty turn, so no bubble and no audio
+  // come back. Never sends trailing silence: this is a cancel, not a turn.
+  const cancelOpenTurn = (reason: string) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      activityOpen = false
+      resetActivityClock()
+      return
+    }
+    if (!activityOpen) return
+    const held = activitySinceAt ? Date.now() - activitySinceAt : 0
+    ws.send(JSON.stringify({ type: 'turn_cancel' }))
+    activityOpen = false
+    resetActivityClock()
+    console.log(`[LIVE] Turn cancelled (${reason}): turn_cancel -> activityEnd (response discarded)`)
+    debugLog('turn_cancel', `reason=${reason} held=${held}ms`)
+  }
+
+  // Shared turn-end: trailing silence + turn_complete. The backend maps
+  // turn_complete to Gemini's activityEnd (manual VAD; auto-VAD is disabled,
+  // so audioStreamEnd is never sent). Must allocate a fresh buffer per send —
+  // reusing the same ArrayBuffer across ws.send() is unreliable.
   const sendTurnEnd = (reason: string) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     finalizeUserVoiceTurn()
@@ -518,7 +613,12 @@ function createLiveSession() {
       ws.send(new Int16Array(1280).buffer as ArrayBuffer)
     }
     ws.send(JSON.stringify({ type: 'turn_complete' }))
-    console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete`)
+    activityOpen = false
+    const held = activitySinceAt ? Date.now() - activitySinceAt : 0
+    resetActivityClock()
+    lastTurnEndAt = Date.now()
+    console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete -> activityEnd`)
+    debugLog('activityEnd', `reason=${reason} held=${held}ms t=${new Date(lastTurnEndAt).toISOString()}`)
     resetInterruptState()
     // Tap bookkeeping must not survive the turn that just ended.
     tapStartedAt = 0
@@ -588,7 +688,7 @@ function createLiveSession() {
       clearWaitingAiTimer()
       // Guard: stale Text→PTT switches must not fire a turn_start.
       if (micMode.value !== 'push_to_talk') return
-      // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
+      // PTT pressed — open the turn on the server (manual VAD: activityStart).
       // No user bubble yet: a press that carries no voice must stay invisible.
       console.log('[LIVE] PTT pressed. Sending turn_start...')
       // Tap bookkeeping: timers stay disarmed until the first voiced chunk.
@@ -601,7 +701,21 @@ function createLiveSession() {
       pttChunkCount = 0
       pttVoicedCount = 0
       droppedChunkCount = 0
-      ws.send(JSON.stringify({ type: 'turn_start' }))
+      // Barge-in. activityStart is what tells Gemini the user took the turn in
+      // manual-VAD mode, so with Interrupt ON a press over Kai opens it and the
+      // server cuts its generation; local playback still stops on the debounced
+      // chunk gate / `interrupted` event, exactly as before (stopping it here
+      // would bypass that debounce and let a stray press kill Kai's audio).
+      //
+      // Interrupt OFF + Kai speaking: do NOT open an activity. Every mic chunk
+      // is gated until Kai stops, and an activityStart during generation would
+      // interrupt Kai server-side even though the user disabled that. The first
+      // forwarded chunk lazily opens the turn instead (ensureTurnStarted).
+      if (tapOverKai && !allowInterruption.value) {
+        console.log('[LIVE] PTT pressed over Kai with Interrupt OFF — deferring turn_start')
+      } else {
+        sendTurnStart('ptt-press')
+      }
     }
     if (oldVal && !newVal) {
       // Guard: ignore mode-switch releases. A hold that never carried voice is
@@ -612,6 +726,10 @@ function createLiveSession() {
       pendingTurnEndReason = ''
       if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS) {
         console.log(`[LIVE] PTT released with no sustained voice (${pttChunkCount} chunks, ${pttVoicedCount} voiced, ${droppedChunkCount} dropped) — cancelling turn`)
+        // The activity may already be open on Gemini (activityStart on press).
+        // Close it, but tell the backend to discard the reply: an empty turn
+        // must not produce a bubble, audio, or a "thinking" state.
+        cancelOpenTurn('short-press')
         isWaitingAi.value = false
         clearWaitingAiTimer()
         dropEmptyVoicePlaceholders()
@@ -626,7 +744,7 @@ function createLiveSession() {
         if (message) showNotice(message)
         return
       }
-      console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${pttVoicedCount} voiced, ${droppedChunkCount} dropped while idle). Sending trailing silence + audioStreamEnd...`)
+      console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${pttVoicedCount} voiced, ${droppedChunkCount} dropped while idle). Sending trailing silence + turn_complete (activityEnd)...`)
       tapWarning.value = false
       sendTurnEnd(reason)
     }
@@ -634,11 +752,16 @@ function createLiveSession() {
 
   // Reset open-mic turn state when switching modes mid-call.
   // If an open-mic turn was active, end it explicitly so Gemini does not wait
-  // forever for audioStreamEnd. Suppress spurious PTT-release afterwards.
+  // forever for activityEnd (manual VAD: there is no audioStreamEnd fallback).
   watch(micMode, (newVal) => {
     if (openTurnActive && ws && ws.readyState === WebSocket.OPEN) {
       console.log('[LIVE] micMode switched mid-turn — ending open-mic turn explicitly')
       sendTurnEnd(newVal === 'text' ? 'mode-switch-to-text' : 'mode-switch')
+    } else if (!openTurnActive) {
+      // Open-mic turn bookkeeping is off, but a PTT press may have opened the
+      // activity; the watcher above already sent on a voiced release, so only
+      // an aborted press can still be open here.
+      cancelOpenTurn('mode-switch')
     }
     // Force-talk off so a held PTT button cannot fire a stale release turn.
     isTalking.value = false
@@ -789,6 +912,9 @@ function createLiveSession() {
     pttChunkCount = 0
     pttVoicedCount = 0
     droppedChunkCount = 0
+    // New session, new socket: no activity can be open on it.
+    activityOpen = false
+    resetActivityClock()
     cancelEmptyVoiceSweeper()
     resetInterruptState()
     status.value = 'connecting'
@@ -878,6 +1004,10 @@ function createLiveSession() {
                 pttVoicedCount++
               }
             }
+            // Deferred press (Interrupt OFF over Kai) or a repaired activity:
+            // the first forwarded chunk opens the turn before any audio lands,
+            // so Gemini always sees activityStart ahead of the first chunk.
+            ensureTurnStarted('ptt-first-chunk')
             if (pttChunkCount <= 3 || pttChunkCount % 25 === 1) {
               console.log(`[LIVE] PTT chunk #${pttChunkCount} (${pcmBuffer.byteLength} bytes, rms=${rms.toFixed(4)}) -> ws`)
             }
@@ -891,11 +1021,13 @@ function createLiveSession() {
           return
         }
 
-        // Open-mic mode: stream continuously so Gemini VAD sees
-        // speech + silence context. Gate only drops leading silence;
-        // once speech starts we keep streaming a short trailing tail,
-        // then auto-send turn_complete after ~1.2s of silence
-        // (same as PTT release: trailing silence + audioStreamEnd).
+        // Open-mic mode: stream continuously so the model sees speech +
+        // silence context. Gate only drops leading silence; once speech
+        // starts we keep streaming a short trailing tail, then auto-send
+        // turn_complete after ~1.2s of silence (same as PTT release:
+        // trailing silence + turn_complete -> activityEnd). The local silence
+        // timers are unchanged; only the turn boundary is now explicit,
+        // because server-side auto-VAD is disabled.
         const now = Date.now()
         const thresh = noiseThreshold.value
 
@@ -914,6 +1046,8 @@ function createLiveSession() {
               currentTurnSuggestions.value = null
               ensureUserPlaceholder()
             }
+            // Open the activity before the barge-in chunk reaches Gemini.
+            ensureTurnStarted('open-mic-barge-in')
             openSentCount++
             openTurnActive = true
             openLastVoiceAt = now
@@ -947,6 +1081,7 @@ function createLiveSession() {
             currentTurnSuggestions.value = null
             ensureUserPlaceholder()
           }
+          ensureTurnStarted('open-mic-speech')
           openSentCount++
           openTurnActive = true
           openLastVoiceAt = now
@@ -1022,6 +1157,10 @@ function createLiveSession() {
         pttChunkCount = 0
         pttVoicedCount = 0
         droppedChunkCount = 0
+        // The socket is going away: whatever activity was open dies with it,
+        // so the next session starts clean instead of suppressing activityStart.
+        activityOpen = false
+        resetActivityClock()
         cancelEmptyVoiceSweeper()
         resetInterruptState()
       }
@@ -1094,6 +1233,12 @@ function createLiveSession() {
 
             case 'transcript':
               if (msg.message) {
+                // Debug: input transcription timing relative to our activityEnd.
+                // Length only — the transcript text is never logged.
+                if (msg.speaker === 'user') {
+                  const delta = lastTurnEndAt ? Date.now() - lastTurnEndAt : -1
+                  debugLog('input.transcript', `delta-after-activityEnd=${delta}ms chars=${String(msg.message).length}`)
+                }
                 appendChatMessage(typeof msg.speaker === 'string' ? msg.speaker : '', msg.message)
               }
               break
@@ -1156,6 +1301,7 @@ function createLiveSession() {
 
             case 'interrupted':
               console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
+              debugLog('interrupted', `activityOpen=${activityOpen}`)
               expectingMoreChunks = false
               if (aiGapTimer) {
                 clearTimeout(aiGapTimer)
@@ -1176,6 +1322,7 @@ function createLiveSession() {
 
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
+              debugLog('reply.turn_complete', `turnSeq=${turnSeq}`)
               expectingMoreChunks = false
               if (aiGapTimer) {
                 clearTimeout(aiGapTimer)
@@ -1288,6 +1435,9 @@ function createLiveSession() {
     pttChunkCount = 0
     pttVoicedCount = 0
     droppedChunkCount = 0
+    // Session is over: no activity survives it.
+    activityOpen = false
+    resetActivityClock()
     cancelEmptyVoiceSweeper()
     resetInterruptState()
 
@@ -1318,6 +1468,11 @@ function createLiveSession() {
     if (talkTrigger.value === 'tap' && isTalking.value) {
       console.log('[LIVE][tap] muted mid-turn — ending turn')
       isTalking.value = false
+    }
+    // Safety net: mute during a hold that never voiced (no release will carry
+    // a real turn) must not strand an open activity on Gemini.
+    if (micMode.value === 'push_to_talk' && !isTalking.value) {
+      cancelOpenTurn('mute-mid-turn')
     }
   })
 

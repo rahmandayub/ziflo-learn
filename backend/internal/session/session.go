@@ -12,17 +12,43 @@ import (
 )
 
 type Session struct {
-	clientConn    *websocket.Conn
-	geminiClient  *gemini.Client
-	cfg           *config.Config
-	targetLang    string
-	userLevel     string
-	voiceName     string
-	personaName   string
-	topic         string
-	clientMu      sync.Mutex
-	isClosed      bool
-	closeMu       sync.Mutex
+	clientConn   *websocket.Conn
+	geminiClient *gemini.Client
+	cfg          *config.Config
+	targetLang   string
+	userLevel    string
+	voiceName    string
+	personaName  string
+	topic        string
+	clientMu     sync.Mutex
+	isClosed     bool
+	closeMu      sync.Mutex
+	// Manual-VAD turn state. The client signals activityStart on press and
+	// activityEnd on release; this flag keeps the two idempotent so a lost
+	// activityEnd (socket drop, blur, mic loss) can be repaired by the next
+	// turn instead of leaving Gemini waiting inside an open activity.
+	activityOpen   bool
+	activityOpenMu sync.Mutex
+	// Set when the client aborts a turn it opened (press released before any
+	// sustained speech). Gemini may still answer that empty turn, so every
+	// server-side event is dropped until the aborted turn's turnComplete
+	// arrives or the next real turn starts. Gemini emits in order on one
+	// socket, so the aborted turn's turnComplete always precedes the next
+	// turn's audio.
+	discardResponse      bool
+	discardResponseAt    time.Time
+	discardResponseUntil time.Time
+	discardReason        string
+	discardResponseMu    sync.Mutex
+	// Test seam: when set, manual-VAD frames go here instead of the live client.
+	activitySender activitySender
+	// Debug diagnostics (ZIFLO_DEBUG). Turn ids let a live acceptance run line
+	// up client, backend and Gemini events without any audio content.
+	turnMu        sync.Mutex
+	turnSeq       int
+	activitySince time.Time
+	lastEndAt     time.Time
+	lastEndTurn   int
 	inChunkCount  int
 	outChunkCount int
 
@@ -123,6 +149,247 @@ func (s *Session) getGeminiClient() *gemini.Client {
 	s.geminiMu.Lock()
 	defer s.geminiMu.Unlock()
 	return s.geminiClient
+}
+
+// debugEnabled reports whether verbose manual-VAD diagnostics are on.
+// Always false unless the operator opted in with ZIFLO_DEBUG.
+func (s *Session) debugEnabled() bool {
+	return s.cfg != nil && s.cfg.Debug
+}
+
+// debugf logs one manual-VAD diagnostic line. Never pass audio content, user
+// text or transcripts through here: turn ids, reasons and timings only.
+func (s *Session) debugf(format string, args ...interface{}) {
+	if !s.debugEnabled() {
+		return
+	}
+	log.Printf("[SESSION][debug] "+format, args...)
+}
+
+// nextTurnID allocates a monotonic id for a new user turn.
+func (s *Session) nextTurnID() int {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	s.turnSeq++
+	return s.turnSeq
+}
+
+// currentTurnID returns the id of the turn currently being handled.
+func (s *Session) currentTurnID() int {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.turnSeq
+}
+
+// markActivityStart records when the open activity began.
+func (s *Session) markActivityStart(turn int) {
+	s.turnMu.Lock()
+	s.activitySince = time.Now()
+	s.turnMu.Unlock()
+}
+
+// markActivityEnd records when the activity closed, for transcription deltas.
+func (s *Session) markActivityEnd(turn int) {
+	s.turnMu.Lock()
+	s.lastEndAt = time.Now()
+	s.lastEndTurn = turn
+	s.activitySince = time.Time{}
+	s.turnMu.Unlock()
+}
+
+// msSinceActivityStart reports how long the current activity has been open.
+func (s *Session) msSinceActivityStart() int64 {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.activitySince.IsZero() {
+		return -1
+	}
+	return time.Since(s.activitySince).Milliseconds()
+}
+
+// logInputTranscriptionDelta logs how long after activityEnd an input
+// (speaker=user) transcription arrived. Text itself is never logged.
+func (s *Session) logInputTranscriptionDelta(speaker string, text string) {
+	if !s.debugEnabled() || speaker != "user" {
+		return
+	}
+	s.turnMu.Lock()
+	lastEnd := s.lastEndAt
+	turn := s.lastEndTurn
+	s.turnMu.Unlock()
+	if lastEnd.IsZero() {
+		s.debugf("input transcript before any activityEnd (turn=%d, chars=%d)", turn, len(text))
+		return
+	}
+	s.debugf("input transcript +%dms after activityEnd (turn=%d, chars=%d)", time.Since(lastEnd).Milliseconds(), turn, len(text))
+}
+
+// activitySender is the manual-VAD signalling surface. It exists so the
+// turn-boundary mapping (turn_start -> activityStart, turn_complete ->
+// activityEnd) can be tested without dialing Gemini.
+type activitySender interface {
+	SendActivityStart() error
+	SendActivityEnd() error
+}
+
+// getActivitySender returns the injected test sender, else the live client.
+// A nil return means no activity frame can be delivered.
+func (s *Session) getActivitySender() activitySender {
+	if s.activitySender != nil {
+		return s.activitySender
+	}
+	if gc := s.getGeminiClient(); gc != nil {
+		return gc
+	}
+	return nil
+}
+
+// beginUserActivity sends activityStart to Gemini unless one is already open.
+// Returns true when a frame was actually written, so the caller can log the
+// real transition instead of every duplicate press.
+func (s *Session) beginUserActivity() bool {
+	s.activityOpenMu.Lock()
+	alreadyOpen := s.activityOpen
+	s.activityOpen = true
+	s.activityOpenMu.Unlock()
+
+	if alreadyOpen {
+		s.debugf("activityStart ignored — activity already open (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+		return false
+	}
+	turn := s.nextTurnID()
+	s.markActivityStart(turn)
+	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
+	if sender := s.getActivitySender(); sender != nil {
+		if err := sender.SendActivityStart(); err != nil {
+			log.Printf("[SESSION] Error sending activityStart: %v", err)
+		}
+	}
+	return true
+}
+
+// endUserActivity sends activityEnd to Gemini when a turn is open. Returns true
+// when a frame was actually written. Calling it with no open activity is a
+// no-op, which makes it safe on every release/cancel path.
+func (s *Session) endUserActivity() bool {
+	s.activityOpenMu.Lock()
+	wasOpen := s.activityOpen
+	s.activityOpen = false
+	s.activityOpenMu.Unlock()
+
+	if !wasOpen {
+		s.debugf("activityEnd ignored — no open activity (turn=%d)", s.currentTurnID())
+		return false
+	}
+	turn := s.currentTurnID()
+	openFor := s.msSinceActivityStart()
+	s.markActivityEnd(turn)
+	s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
+	if sender := s.getActivitySender(); sender != nil {
+		if err := sender.SendActivityEnd(); err != nil {
+			log.Printf("[SESSION] Error sending activityEnd: %v", err)
+		}
+	}
+	return true
+}
+
+// resetUserActivity clears local manual-VAD state without writing to Gemini.
+// Used when a connection is replaced: the new Gemini socket has no open
+// activity, so a stale local flag must not suppress the next activityStart.
+func (s *Session) resetUserActivity() {
+	s.activityOpenMu.Lock()
+	wasOpen := s.activityOpen
+	s.activityOpen = false
+	s.activityOpenMu.Unlock()
+	if wasOpen {
+		s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+	}
+}
+
+// discardResponseTTL bounds how long an aborted turn may suppress output. If
+// Gemini never sends the aborted turn's turnComplete (e.g. it generated nothing
+// at all), suppression must not leak into later turns.
+const discardResponseTTL = 10 * time.Second
+
+// setDiscardResponse arms/disarms response suppression for an aborted turn.
+// The reason is debug-only bookkeeping so a suppressed reply can be explained.
+func (s *Session) setDiscardResponse(v bool) {
+	s.setDiscardResponseReason(v, "")
+}
+
+func (s *Session) setDiscardResponseReason(v bool, reason string) {
+	s.discardResponseMu.Lock()
+	s.discardResponse = v
+	if v {
+		s.discardResponseAt = time.Now()
+		s.discardResponseUntil = time.Now().Add(discardResponseTTL)
+		s.discardReason = reason
+	} else {
+		s.discardResponseAt = time.Time{}
+		s.discardResponseUntil = time.Time{}
+		s.discardReason = ""
+	}
+	s.discardResponseMu.Unlock()
+}
+
+// shouldDiscardResponse reports whether server output belongs to an aborted turn.
+func (s *Session) shouldDiscardResponse() bool {
+	s.discardResponseMu.Lock()
+	defer s.discardResponseMu.Unlock()
+	if !s.discardResponse {
+		return false
+	}
+	if !s.discardResponseUntil.IsZero() && time.Now().After(s.discardResponseUntil) {
+		// Stale guard: let normal traffic through again.
+		s.debugf("suppression expired after %dms (turn=%d, reason=%q)", time.Since(s.discardResponseAt).Milliseconds(), s.lastEndTurn, s.discardReason)
+		s.discardResponse = false
+		s.discardResponseAt = time.Time{}
+		s.discardResponseUntil = time.Time{}
+		s.discardReason = ""
+		return false
+	}
+	return true
+}
+
+// logSuppressedReply records that one server event for an aborted turn was
+// dropped, with the reason and how long suppression has been active.
+func (s *Session) logSuppressedReply(kind string) {
+	if !s.debugEnabled() {
+		return
+	}
+	s.discardResponseMu.Lock()
+	age := time.Since(s.discardResponseAt).Milliseconds()
+	reason := s.discardReason
+	s.discardResponseMu.Unlock()
+	s.debugf("suppressed %s turn=%d age=%dms reason=%q", kind, s.lastEndTurn, age, reason)
+}
+
+// abortUserActivity ends an open activity and discards whatever Gemini answers
+// for it. Used when the client cancels a press that captured no sustained
+// speech: activityEnd is required to close the turn (Gemini never sends
+// audioStreamEnd in manual mode), but the reply to an empty turn must not
+// reach the UI.
+func (s *Session) abortUserActivity() bool {
+	s.activityOpenMu.Lock()
+	wasOpen := s.activityOpen
+	s.activityOpen = false
+	s.activityOpenMu.Unlock()
+
+	if !wasOpen {
+		s.debugf("turn_cancel ignored — no open activity (turn=%d)", s.currentTurnID())
+		return false
+	}
+	turn := s.currentTurnID()
+	openFor := s.msSinceActivityStart()
+	s.markActivityEnd(turn)
+	s.debugf("turn_cancel turn=%d t=%s (held %dms) -> activityEnd, reply suppressed", turn, time.Now().Format("15:04:05.000"), openFor)
+	s.setDiscardResponseReason(true, "turn_cancel")
+	if sender := s.getActivitySender(); sender != nil {
+		if err := sender.SendActivityEnd(); err != nil {
+			log.Printf("[SESSION] Error sending activityEnd (abort): %v", err)
+		}
+	}
+	return true
 }
 
 // Allowlist UI-facing options so a crafted ?voice=/persona= query cannot push
@@ -240,6 +507,9 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 		}
 		s.geminiClient = client
 		s.geminiMu.Unlock()
+		// The replacement socket never received the old activityStart, so drop
+		// the local flag; the next press must open a fresh activity.
+		s.resetUserActivity()
 		log.Printf("[SESSION] Gemini reconnected (attempt %d), context resumed", attempt+1)
 		return
 	}
@@ -306,6 +576,10 @@ func (s *Session) Start() {
 			}
 		},
 		OnAudioChunk: func(data string) {
+			if s.shouldDiscardResponse() {
+				s.logSuppressedReply("audio")
+				return
+			}
 			s.outChunkCount++
 			if s.outChunkCount%20 == 1 {
 				log.Printf("[SESSION] Outgoing audio chunk #%d to client (%d bytes base64)", s.outChunkCount, len(data))
@@ -316,6 +590,13 @@ func (s *Session) Start() {
 			})
 		},
 		OnTranscription: func(speaker, text string) {
+			if s.shouldDiscardResponse() {
+				s.logSuppressedReply("transcript/" + speaker)
+				return
+			}
+			// Debug: how long after activityEnd the input transcription lands.
+			// Length only — the transcript text is never logged.
+			s.logInputTranscriptionDelta(speaker, text)
 			s.sendClientMessage(gemini.ServerMessage{
 				Type:    "transcript",
 				Message: text,
@@ -323,18 +604,32 @@ func (s *Session) Start() {
 			})
 		},
 		OnInterrupted: func() {
+			// Never suppressed: this is the client's signal to stop local
+			// playback. Dropping it during an aborted turn would leave Kai's
+			// audio playing with no owner.
 			log.Println("[SESSION] Received interruption from Gemini")
 			s.sendClientMessage(gemini.ServerMessage{
 				Type: "interrupted",
 			})
 		},
 		OnTurnComplete: func() {
+			// turnComplete closes the aborted turn: stop suppressing from here.
+			if s.shouldDiscardResponse() {
+				s.logSuppressedReply("turn_complete")
+				s.setDiscardResponse(false)
+				log.Println("[SESSION] Discarded response for aborted turn (turn complete)")
+				return
+			}
 			log.Println("[SESSION] Gemini turn completed")
 			s.sendClientMessage(gemini.ServerMessage{
 				Type: "turn_complete",
 			})
 		},
 		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
+			if s.shouldDiscardResponse() {
+				s.logSuppressedReply("learning_feedback")
+				return
+			}
 			s.handleLearningFeedback(data)
 		},
 		OnError: func(err error) {
@@ -356,6 +651,10 @@ func (s *Session) Start() {
 			})
 		},
 		OnClose: func() {
+			// The socket died, so no activity is open on the wire any more.
+			// Clearing both flags lets the resumed session accept the next turn.
+			s.resetUserActivity()
+			s.setDiscardResponse(false)
 			if s.isSessionClosed() {
 				return
 			}
@@ -428,6 +727,8 @@ func (s *Session) Start() {
 				}
 				s.geminiClient = client
 				s.geminiMu.Unlock()
+				// Same as reconnectLoop: the new socket has no open activity.
+				s.resetUserActivity()
 				log.Println("[SESSION] Proactive GoAway resume connected, context preserved")
 			}()
 		},
@@ -494,54 +795,82 @@ func (s *Session) Start() {
 		if msgType == websocket.TextMessage {
 			var clientMsg gemini.ClientMessage
 			if err := json.Unmarshal(message, &clientMsg); err == nil {
-				switch clientMsg.Type {
-				case "text_chunk":
-					if text, ok := clientMsg.Data["text"].(string); ok && text != "" {
-						if len(text) > s.cfg.MaxTextLen {
-							log.Printf("[SESSION] Dropped oversize text input (%d chars)", len(text))
-							break
-						}
-						log.Printf("[SESSION] Client sent text input: %s", text)
-						if gc := s.getGeminiClient(); gc != nil {
-							_ = gc.SendRealtimeText(text)
-						}
-					}
-				case "audio_chunk":
-					if base64Str, ok := clientMsg.Data["data"].(string); ok && base64Str != "" {
-						if len(base64Str) > s.cfg.MaxAudioBytes*2 {
-							log.Printf("[SESSION] Dropped oversize base64 audio (%d chars)", len(base64Str))
-							break
-						}
-						if gc := s.getGeminiClient(); gc != nil {
-							_ = gc.SendAudioChunk(base64Str)
-						}
-					}
-				case "turn_complete":
-					log.Printf("[SESSION] PTT release after %d audio chunks (%.1fs since setup) -> audioStreamEnd", s.inChunkCount, time.Since(connectedAt).Seconds())
-					if gc := s.getGeminiClient(); gc != nil {
-						if err := gc.SendTurnComplete(); err != nil {
-							log.Printf("[SESSION] Error sending audioStreamEnd: %v", err)
-						}
-					}
-				case "turn_start":
-					// Diagnostic only in auto-VAD mode. Do NOT send
-					// activityStart here (only valid when automaticActivityDetection.disabled=true).
-					log.Println("[SESSION] Speech start (turn_start)")
-				case "interrupt":
-					src := ""
-					if clientMsg.Data != nil {
-						if s2, ok := clientMsg.Data["source"].(string); ok {
-							src = " source=" + s2
-						}
-					}
-					log.Printf("[SESSION] User barge-in%s after %d chunks — streaming mic while AI speaks, Gemini will emit interrupted", src, s.inChunkCount)
-				case "ping":
-					s.sendClientMessage(gemini.ServerMessage{Type: "pong"})
-				}
+				s.handleClientMessage(clientMsg, connectedAt)
 			} else {
 				log.Printf("[SESSION] Failed to unmarshal client JSON: %v", err)
 			}
 		}
+	}
+}
+
+// handleClientMessage maps one browser -> backend control message onto the
+// Gemini realtimeInput frames. Split out of the read loop so the manual-VAD
+// mapping is unit-testable without a live Gemini socket.
+func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedAt time.Time) {
+	switch clientMsg.Type {
+	case "text_chunk":
+		// Typed input is a fresh turn: never let a stale abort
+		// suppression swallow its answer.
+		s.setDiscardResponse(false)
+		if text, ok := clientMsg.Data["text"].(string); ok && text != "" {
+			if len(text) > s.cfg.MaxTextLen {
+				log.Printf("[SESSION] Dropped oversize text input (%d chars)", len(text))
+				break
+			}
+			log.Printf("[SESSION] Client sent text input: %s", text)
+			if gc := s.getGeminiClient(); gc != nil {
+				_ = gc.SendRealtimeText(text)
+			}
+		}
+	case "audio_chunk":
+		if base64Str, ok := clientMsg.Data["data"].(string); ok && base64Str != "" {
+			if len(base64Str) > s.cfg.MaxAudioBytes*2 {
+				log.Printf("[SESSION] Dropped oversize base64 audio (%d chars)", len(base64Str))
+				break
+			}
+			if gc := s.getGeminiClient(); gc != nil {
+				_ = gc.SendAudioChunk(base64Str)
+			}
+		}
+	case "turn_complete":
+		// Manual-VAD turn end: activityEnd, never audioStreamEnd.
+		s.debugf("client turn_complete received (chunks=%d)", s.inChunkCount)
+		if s.endUserActivity() {
+			log.Printf("[SESSION] User speech end after %d audio chunks (%.1fs since setup) -> activityEnd", s.inChunkCount, time.Since(connectedAt).Seconds())
+		} else {
+			log.Printf("[SESSION] turn_complete ignored: no open user activity after %d audio chunks", s.inChunkCount)
+		}
+	case "turn_start":
+		// Manual-VAD turn start. Auto-VAD is disabled in setup, so
+		// the client owns the boundary: press -> activityStart.
+		// A real turn also lifts any leftover abort suppression.
+		s.debugf("client turn_start received (chunks=%d)", s.inChunkCount)
+		s.setDiscardResponse(false)
+		if s.beginUserActivity() {
+			log.Println("[SESSION] User speech start -> activityStart")
+		} else {
+			log.Println("[SESSION] turn_start ignored: user activity already open")
+		}
+	case "turn_cancel":
+		// The client opened a turn but captured no sustained speech.
+		// Close the activity (Gemini waits for activityEnd) and drop
+		// whatever it answers, so an empty turn never reaches the UI.
+		s.debugf("client turn_cancel received (chunks=%d)", s.inChunkCount)
+		if s.abortUserActivity() {
+			log.Printf("[SESSION] User turn cancelled after %d audio chunks -> activityEnd (response discarded)", s.inChunkCount)
+		} else {
+			log.Println("[SESSION] turn_cancel ignored: no open user activity")
+		}
+	case "interrupt":
+		src := ""
+		if clientMsg.Data != nil {
+			if s2, ok := clientMsg.Data["source"].(string); ok {
+				src = " source=" + s2
+			}
+		}
+		log.Printf("[SESSION] User barge-in%s after %d chunks — streaming mic while AI speaks, Gemini will emit interrupted", src, s.inChunkCount)
+	case "ping":
+		s.sendClientMessage(gemini.ServerMessage{Type: "pong"})
 	}
 }
 
