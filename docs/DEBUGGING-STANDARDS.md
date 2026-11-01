@@ -938,10 +938,9 @@ session share `session_id`. The `turn_id` half still needs the wire change.
 ### Phase 2 — Error taxonomy (1 PR) — 🟡 PARTIAL
 
 1. ⬜ Sentinels for §4.1 classes; wrap at boundaries.
-2. 🟡 Retry policy as data with jitter (§ERR-10/12) — jitter done, policy
-   object still hard-coded.
+2. ✅ Retry policy as data with jitter (§ERR-10/12).
 3. ✅ Panic boundaries on all long-lived goroutines (§ERR-7).
-4. ⬜ Log-once discipline; delete duplicate `error` records.
+4. ✅ Log-once discipline; delete duplicate `error` records.
 
 **Phase 2a delivered (panic boundaries + jitter):**
 - `Session.safeGo(where, body, cleanup)` recovers, logs `session.panic` with a
@@ -956,9 +955,22 @@ session share `session_id`. The `turn_id` half still needs the wire change.
 - Tests trigger real panics and assert the process survives, the stack is
   recorded, cleanup runs, and credentials are scrubbed.
 
-**Acceptance (partial):** a panic in any long-lived goroutine is contained to
-that session. The induced-500 single-record criterion still needs the error
-taxonomy work in 2b.
+**Phase 2b delivered (log-once + retry policy):**
+- One failure produced up to three records: the client's read/api log, the
+  session's `OnError` log, and `sendClientError`. The client now logs frame
+  detail at `debug` with `disposition="delegated"`; the session owns the single
+  outcome record (ERR-4).
+- `handleTransportError` and `handleApiError` are extracted from the callback
+  closures so the record count is testable. A reconnectable drop is a `warn`;
+  an unrecoverable one is the single `error`.
+- `sendClientError` records through the injected sink, so the error record
+  carries `session_id` and passes through redaction.
+- `ReconnectPolicy` replaces the inline backoff slice: delays are data,
+  `MaxAttempts` derives from them, `DelayFor` jitters and clamps.
+
+**Acceptance (met):** an induced provider error produces exactly one `error`
+record with `event`, `code`, `err` and `session_id`; a panic in any long-lived
+goroutine is contained to that session. Sentinels (ERR-9) remain.
 
 ### Phase 3 — Metrics (1–2 PRs) — 🟡 PARTIAL
 

@@ -597,7 +597,9 @@ func (c *Client) readLoop() {
 		_, message, err := c.conn.ReadMessage()
 		if err != nil {
 			if !c.isClosed {
-				c.logWarn("gemini.read_error", "err", err.Error())
+				// Logged at debug only: the session owns the outcome and records
+				// the single error/warn record for this failure (ERR-4).
+				c.logDebug("gemini.read_error", "err", obs.RedactSecrets(err.Error()), "disposition", "delegated")
 				if c.callbacks.OnError != nil {
 					c.callbacks.OnError(err)
 				}
@@ -614,7 +616,8 @@ func (c *Client) readLoop() {
 
 		if resp.Error != nil {
 			// Provider prose can echo request metadata; log only the stable fields.
-			c.logError("gemini.api_error", "code", resp.Error.Code, "status", resp.Error.Status, "message_chars", len(resp.Error.Message))
+			// The session owns the error record; here it is frame detail only.
+			c.logDebug("gemini.api_error_frame", "code", resp.Error.Code, "status", resp.Error.Status, "message_chars", len(resp.Error.Message))
 			apiErr := fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message)
 			if c.callbacks.OnApiError != nil {
 				c.callbacks.OnApiError(apiErr)

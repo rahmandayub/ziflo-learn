@@ -571,8 +571,8 @@ func jitter(base time.Duration, seed int) time.Duration {
 // (periodic server reset ~10 minutes, GoAway, network blip). The browser WS stays
 // open; context is restored via the last token. Total failure -> error to FE.
 func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
-	backoffs := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
-	for attempt, wait := range backoffs {
+	policy := DefaultReconnectPolicy()
+	for attempt := 0; attempt < policy.MaxAttempts(); attempt++ {
 		if s.isSessionClosed() {
 			return
 		}
@@ -583,9 +583,10 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 		if gen != currentGen {
 			return
 		}
-		// Jitter every wait, including the first: a provider reset wakes many
-		// clients at once and identical delays would make them retry in lockstep.
-		time.Sleep(jitter(wait, attempt+1))
+		// The policy jitters every wait, including the first: a provider reset
+		// wakes many clients at once and identical delays would retry in lockstep.
+		s.metrics.GeminiReconnect()
+		time.Sleep(policy.DelayFor(attempt))
 		if s.isSessionClosed() {
 			return
 		}
@@ -741,17 +742,10 @@ func (s *Session) Start() {
 			s.handleLearningFeedback(data)
 		},
 		OnError: func(err error) {
-			log.Printf("[SESSION] Gemini error: %v", err)
-			// A transport read error / disconnect is followed by OnClose, which triggers
-			// a transparent reconnect — do not send a fatal error to the FE here.
-			if s.getResumeHandle() == "" {
-				s.sendClientError("upstream_unavailable",
-					"Kai could not reach the tutor service. Please restart the call.", err)
-			}
+			s.handleTransportError(err)
 		},
 		OnApiError: func(err error) {
-			s.sendClientError("upstream_error",
-				"The tutor service rejected the request. Please restart the call.", err)
+			s.handleApiError(err)
 		},
 		OnClose: func() {
 			// The socket died, so no activity is open on the wire any more.
@@ -1026,12 +1020,43 @@ func (s *Session) sendStatus(status, message string) {
 	})
 }
 
+// handleTransportError owns the outcome for a transport failure. The client
+// delegates this decision (it only logs at debug), so this is the ONE place the
+// error is recorded (ERR-4). A reconnectable drop is a warning; with no resume
+// handle the call is unrecoverable and becomes the single error record.
+func (s *Session) handleTransportError(err error) {
+	if err == nil {
+		return
+	}
+	// A transport read error / disconnect is followed by OnClose, which triggers
+	// a transparent reconnect — do not send a fatal error to the FE here.
+	if s.getResumeHandle() == "" {
+		s.sendClientError("upstream_unavailable",
+			"Kai could not reach the tutor service. Please restart the call.", err)
+		return
+	}
+	s.log.Warn("gemini.transport_error", "err", obs.RedactSecrets(err.Error()), "disposition", "reconnecting")
+}
+
+// handleApiError owns the outcome for a provider error frame. The client has
+// already recorded the frame at debug, so this is the single error record.
+func (s *Session) handleApiError(err error) {
+	if err == nil {
+		return
+	}
+	s.metrics.GeminiError("api")
+	s.sendClientError("upstream_error",
+		"The tutor service rejected the request. Please restart the call.", err)
+}
+
 // sendClientError reports a failure with a stable code and a user-safe message.
 // The raw error is logged only after redaction: provider prose can carry
 // project ids, request metadata and API keys (DEBUGGING-STANDARDS ERR-3/ERR-8).
 func (s *Session) sendClientError(code, message string, err error) {
 	if err != nil {
-		log.Printf("[SESSION] error code=%s: %s", code, redactError(err))
+		// The single error record for this failure (ERR-4). It goes through the
+		// injected sink so it carries session_id and is subject to redaction.
+		s.log.Error("session.error", "code", code, "err", redactError(err))
 	}
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:      "error",
@@ -1097,4 +1122,35 @@ func (s *Session) markFirstAudio() {
 // simply records nothing (DEC-5).
 func (s *Session) SetMetrics(m *obs.ZifloMetrics) {
 	s.metrics = m
+}
+
+// ReconnectPolicy is the retry schedule as data, so it is reviewable and
+// testable instead of scattered sleeps (ERR-10).
+type ReconnectPolicy struct {
+	Delays []time.Duration
+}
+
+// DefaultReconnectPolicy is the schedule used for transparent Gemini resume.
+func DefaultReconnectPolicy() ReconnectPolicy {
+	return ReconnectPolicy{Delays: []time.Duration{
+		time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second,
+	}}
+}
+
+// MaxAttempts is the number of retries the schedule allows.
+func (p ReconnectPolicy) MaxAttempts() int { return len(p.Delays) }
+
+// DelayFor returns the jittered wait before the given zero-based attempt.
+// Out-of-range attempts clamp to the final delay rather than panicking.
+func (p ReconnectPolicy) DelayFor(attempt int) time.Duration {
+	if len(p.Delays) == 0 {
+		return 0
+	}
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt >= len(p.Delays) {
+		attempt = len(p.Delays) - 1
+	}
+	return jitter(p.Delays[attempt], attempt+1)
 }
