@@ -669,8 +669,10 @@ function createLiveSession() {
       isFinal: target?.transcriptFinal === true,
     })
     if (decision.action === 'hold') {
-      // Still settling: park it and let the settle path retry.
+      // Still settling: park it and let the settle path retry. Re-arm in case
+      // the settle timer already fired for an earlier piece of this turn.
       pendingFeedback.set(turnId, payload)
+      armTranscriptSettle(turnId)
       return
     }
     if (decision.action === 'drop') {
@@ -702,6 +704,9 @@ function createLiveSession() {
     if (parked !== undefined) {
       pendingFeedback.delete(turnId)
       resolveFeedback(turnId, parked)
+      // Parked feedback can itself be held again (a stray word landed while it
+      // was being resolved). Re-arm so the turn cannot stay "Checking…".
+      if (findTurnMessage(turnId)?.feedbackStatus === 'pending') armTranscriptSettle(turnId)
       return
     }
     // No correction arrived within the window: resolve to "Looks good" only
@@ -787,7 +792,10 @@ function createLiveSession() {
     // a newer bubble (and split one sentence across two).
     if (role === 'user' && turnId !== undefined) {
       const owner = findTurnMessage(turnId)
-      if (owner && owner.streaming) {
+      if (owner) {
+        // This turn's bubble is the only place its words may go, whether or
+        // not it is still streaming: falling through to the positional append
+        // is what let an older turn's tail land in a newer bubble.
         const sep = owner.text && !owner.text.endsWith(' ') ? ' ' : ''
         let combined = owner.text + sep + text
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
@@ -795,11 +803,30 @@ function createLiveSession() {
         delete owner.hidden
         if (!owner.feedbackStatus) owner.feedbackStatus = 'pending'
         cancelEmptyVoiceSweeper()
-        // New words mean the transcript is still moving: reset the settle clock.
+        // New words mean the transcript is still moving: the turn is not final
+        // yet, and a correction parked for it must wait for the settle clock.
+        owner.transcriptFinal = false
         armTranscriptSettle(turnId)
         syncTranscript()
         return
       }
+      // No bubble carries this turn id yet, so the words open a new bubble.
+      // Never fall through to the positional append: that path would merge a
+      // new turn into the previous bubble and produce one run-on sentence.
+      const prev = messages.value[messages.value.length - 1]
+      if (prev && prev.streaming) prev.streaming = false
+      const init = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
+      pushCapped({
+        id: nextMsgId++,
+        role,
+        text: init,
+        streaming: true,
+        turnId,
+        feedbackStatus: 'pending',
+      })
+      armTranscriptSettle(turnId)
+      syncTranscript()
+      return
     }
 
     const last = messages.value[messages.value.length - 1]

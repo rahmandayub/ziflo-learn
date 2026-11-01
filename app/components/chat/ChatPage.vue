@@ -362,20 +362,25 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
         <!-- Mobile bottom sheet for Live Notes (<xl) -->
         <div
           v-if="showMobileNotes"
-          class="xl:hidden fixed inset-x-3 bottom-28 z-30 max-h-[45vh] overflow-y-auto rounded-2xl border border-border bg-canvas shadow-2xl"
+          class="xl:hidden fixed inset-x-3 bottom-28 z-30 flex max-h-[55vh] flex-col overflow-hidden rounded-2xl border border-border bg-canvas shadow-2xl"
           role="dialog"
           aria-label="Live Notes bottom sheet"
         >
-          <DesktopSidePanel
-            :messages="messages"
-            :screen-state="screenState"
-            :highlight-id="highlightId"
-            :hovered-turn-id="hoveredTurnId"
-            force-visible
-            @open-saved="emit('open-saved')"
-            @hover-correction="onHoverCorrection"
-          />
-          <div class="sticky bottom-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
+          <!-- The sheet scrolls its own body, so the close bar never covers
+               the last card's Why? row. The panel is height-auto here (not
+               h-full) so the wrapper, not the panel, owns the scrolling. -->
+          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+            <DesktopSidePanel
+              :messages="messages"
+              :screen-state="screenState"
+              :highlight-id="highlightId"
+              :hovered-turn-id="hoveredTurnId"
+              force-visible
+              @open-saved="emit('open-saved')"
+              @hover-correction="onHoverCorrection"
+            />
+          </div>
+          <div class="shrink-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
             <button
               type="button"
               class="text-xs font-semibold px-4 py-2 rounded-full border border-border bg-white focus:outline-none focus:ring-2 focus:ring-coral/40"

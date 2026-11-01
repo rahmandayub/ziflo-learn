@@ -114,5 +114,8 @@ test('wide screens tighten the chat/notes gap and widen at 1920px', () => {
 test('mobile still gets a bottom sheet, not a squeezed side panel', () => {
   const pg = page()
   assert.match(pg, /bottom sheet/i, 'mobile notes remain a bottom sheet')
-  assert.match(pg, /max-h-\[45vh\]/, 'the sheet stays bounded so the chat is usable')
+  assert.match(pg, /max-h-\[55vh\]/, 'the sheet stays bounded so the chat is usable')
+  // The close bar is outside the scroll area, so it cannot cover the last card.
+  assert.match(pg, /flex-1 min-h-0 overflow-y-auto/, 'the sheet body scrolls on its own')
+  assert.match(pg, /shrink-0 p-2 bg-canvas border-t/, 'the close bar is pinned outside the scroll area')
 })

@@ -43,10 +43,13 @@ const newestCorrectionId = computed<number | null>(() => {
   return last ? last.id : null
 })
 
-const isWhyOpen = (msg: ChatMsg): boolean =>
-  expandedExamples.value[msg.id] === undefined
-    ? msg.id === newestCorrectionId.value
-    : expandedExamples.value[msg.id] === true
+// The newest correction always opens itself; older ones follow whatever the
+// learner chose, defaulting to collapsed. "Newest" is checked first so a card
+// that was open before the next correction arrived folds itself away.
+const isWhyOpen = (msg: ChatMsg): boolean => {
+  if (msg.id === newestCorrectionId.value) return expandedExamples.value[msg.id] !== false
+  return expandedExamples.value[msg.id] === true
+}
 
 // Repeat marker: "this is the 3rd time you've hit Verb Form". Counted over the
 // corrections that came before this one, in session order.
@@ -71,7 +74,10 @@ const showToast = (msg: string) => {
 }
 
 const toggleExamples = (msgId: number) => {
-  expandedExamples.value[msgId] = !expandedExamples.value[msgId]
+  // Toggle from what is actually rendered, not from the raw override map, or
+  // the first click on the auto-opened newest card would appear to do nothing.
+  const msg = props.messages.find((m) => m.id === msgId)
+  expandedExamples.value[msgId] = !(msg ? isWhyOpen(msg) : expandedExamples.value[msgId])
 }
 
 const isMsgSaved = (m: ChatMsg): boolean => {
@@ -296,8 +302,11 @@ const dismissTip = () => {
 <template>
   <!-- Desktop: parent controls xl visibility; mobile bottom-sheet uses force-visible -->
   <aside
-    class="flex flex-col border-l border-border/80 bg-canvas transition-all duration-300 shrink-0 h-full overflow-hidden select-none relative"
-    :class="[isCollapsed && !forceVisible ? 'w-14' : 'w-80 2xl:w-[340px]', forceVisible ? '!w-full !border-l-0' : '']"
+    class="flex flex-col border-l border-border/80 bg-canvas transition-all duration-300 shrink-0 overflow-hidden select-none relative"
+    :class="[
+      isCollapsed && !forceVisible ? 'w-14' : 'w-80 2xl:w-[340px]',
+      forceVisible ? '!w-full !border-l-0 !h-auto' : 'h-full',
+    ]"
     aria-label="Practice notes and corrections side panel"
   >
     <!-- Live Toast Banner inside side panel -->
