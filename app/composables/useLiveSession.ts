@@ -2,6 +2,13 @@ import { ref, computed, watch } from 'vue'
 import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
 import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/utils/analysisValidator'
+import {
+  decideCorrection,
+  createTurnCorrection,
+  CORRECTION_WINDOW_MS,
+  TRANSCRIPT_SETTLE_MS,
+  type TurnCorrection,
+} from '~/utils/correctionStore'
 import { evaluateTapTick } from '~/utils/tapTimers'
 import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
 
@@ -56,6 +63,13 @@ export type ChatMsg = {
   role: 'kai' | 'user' | 'system'
   text: string
   streaming: boolean
+  // The turn this bubble belongs to (client-minted, echoed by the server).
+  // Corrections and late transcript pieces attach by this id, never by
+  // position, so an out-of-order arrival cannot land on the wrong bubble.
+  turnId?: number
+  // True once the turn's transcript has stopped moving. Grammar feedback is
+  // held until then, so a correction can never describe a cut-off fragment.
+  transcriptFinal?: boolean
   isVoice?: boolean
   // In-flight voice capture lives off-screen until the first transcript word
   // lands. While true the message is bookkeeping state, never rendered —
@@ -63,6 +77,9 @@ export type ChatMsg = {
   // "Voice note" pill.
   hidden?: boolean
   analysis?: TurnAnalysis
+  // The full, turn-bound correction record (P0). `correction` below is the
+  // legacy compact form kept for older consumers.
+  turnCorrection?: TurnCorrection
   correction?: {
     original: string
     replacement: string
@@ -486,10 +503,199 @@ function createLiveSession() {
       last.streaming = true
       return
     }
-    const msg: ChatMsg = { id: nextMsgId++, role: 'user', text: '', streaming: true, isVoice: true, hidden: true }
+    const msg: ChatMsg = {
+      id: nextMsgId++,
+      role: 'user',
+      text: '',
+      streaming: true,
+      isVoice: true,
+      hidden: true,
+      // Only bind when an activity is already open; otherwise sendTurnStart
+      // stamps the bubble the moment the id is minted.
+      turnId: activityOpen ? turnSeq : undefined,
+    }
     pushCapped(msg)
     armEmptyVoiceSweeper(msg.id)
     syncTranscript()
+  }
+
+  // ---- Turn-bound correction delivery -----------------------------------
+  // A correction is held until its turn's transcript is final, then attached
+  // to that turn's bubble. Anything that arrives before the words have settled
+  // is parked here instead of being painted against a partial sentence.
+  const pendingFeedback = new Map<number, any>()
+  const settleTimers = new Map<number, ReturnType<typeof setTimeout>>()
+  const correctionWindows = new Map<number, ReturnType<typeof setTimeout>>()
+
+  const clearTurnTimer = (map: Map<number, ReturnType<typeof setTimeout>>, turnId: number) => {
+    const timer = map.get(turnId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      map.delete(turnId)
+    }
+  }
+
+  const findTurnMessage = (turnId: number): ChatMsg | undefined => {
+    for (let i = messages.value.length - 1; i >= 0; i--) {
+      const m = messages.value[i]
+      if (m && m.role === 'user' && m.turnId === turnId) return m
+    }
+    return undefined
+  }
+
+  // Fallback for servers that do not stamp turn ids: the newest user turn that
+  // is still awaiting a verdict. Never a bubble that already has one.
+  const newestPendingUserTurnId = (): number | null => {
+    for (let i = messages.value.length - 1; i >= 0; i--) {
+      const m = messages.value[i]
+      if (m && m.role === 'user' && m.turnId !== undefined) {
+        if (m.feedbackStatus === 'pending' || m.feedbackStatus === undefined) return m.turnId
+      }
+    }
+    return null
+  }
+
+  // Bind a correction record onto its own turn. Re-delivery for the same turn
+  // replaces the record rather than stacking a second bubble.
+  const applyCorrectionToTurn = (turnId: number, record: TurnCorrection) => {
+    const target = findTurnMessage(turnId)
+    if (!target) {
+      // The turn is gone (capped out or reset): nothing to annotate.
+      debug('correction.turn_missing', { turn_id: turnId })
+      return
+    }
+    target.turnCorrection = record
+    target.analysis = {
+      status: 'corrected',
+      original: record.originalText,
+      corrected_full: record.correctedText,
+      errors: record.errorSpans,
+    }
+    target.correction = {
+      original: record.errorSpans[0]?.span_original || record.originalText,
+      replacement: record.errorSpans[0]?.span_corrected || record.correctedText,
+      category: record.category,
+    }
+    target.feedback = record.shortExplanation
+    target.feedbackStatus = 'corrected'
+    target.transcriptFinal = true
+    if (target.hidden) target.hidden = false
+    cancelEmptyVoiceSweeper()
+  }
+
+  const applyGoodToTurn = (turnId: number) => {
+    const target = findTurnMessage(turnId)
+    if (!target) return
+    target.feedbackStatus = 'good'
+    target.transcriptFinal = true
+    delete target.correction
+    delete target.turnCorrection
+    delete target.feedback
+  }
+
+  const resolveFeedback = (turnId: number, payload: any) => {
+    const target = findTurnMessage(turnId)
+    const analysis = parseAndValidateAnalysis(payload, target?.text || '')
+    if (!analysis) {
+      warn('analysis.invalid_payload', { turn_id: turnId })
+      return
+    }
+    if (analysis.status === 'not_applicable') {
+      const msg = findTurnMessage(turnId)
+      if (msg) {
+        msg.feedbackStatus = 'not_applicable'
+        msg.transcriptFinal = true
+        delete msg.correction
+        delete msg.feedback
+      }
+      return
+    }
+    if (analysis.status === 'correct') {
+      applyGoodToTurn(turnId)
+      return
+    }
+    // Decide against the sentence the learner will actually see. A correction
+    // that no longer matches the final transcript is dropped, never painted.
+    const decision = decideCorrection({
+      analysis,
+      finalText: target?.text || '',
+      isFinal: target?.transcriptFinal === true,
+    })
+    if (decision.action === 'hold') {
+      // Still settling: park it and let the settle path retry.
+      pendingFeedback.set(turnId, payload)
+      return
+    }
+    if (decision.action === 'drop') {
+      debug('correction.dropped', { turn_id: turnId, reason: decision.reason })
+      // A correction we cannot place must not leave the bubble spinning.
+      if (decision.reason !== 'no-op') applyGoodToTurn(turnId)
+      return
+    }
+    applyCorrectionToTurn(
+      turnId,
+      createTurnCorrection({ turnId, analysis: decision.analysis })
+    )
+    debug('correction.applied', { turn_id: turnId, reason: decision.reason })
+  }
+
+  // The transcript has stopped moving: apply anything parked for this turn and
+  // close the "Checking…" window.
+  const markTranscriptFinal = (turnId: number) => {
+    clearTurnTimer(settleTimers, turnId)
+    clearTurnTimer(correctionWindows, turnId)
+    const msg = findTurnMessage(turnId)
+    if (!msg) {
+      pendingFeedback.delete(turnId)
+      return
+    }
+    if (msg.transcriptFinal) return
+    msg.transcriptFinal = true
+    const parked = pendingFeedback.get(turnId)
+    if (parked !== undefined) {
+      pendingFeedback.delete(turnId)
+      resolveFeedback(turnId, parked)
+      return
+    }
+    // No correction arrived within the window: resolve to "Looks good" only
+    // when the session is already listening again (Kai answered). Never leave
+    // a spinner behind.
+    if (msg.feedbackStatus === 'pending') {
+      if (isMetaUtterance(msg.text)) msg.feedbackStatus = 'not_applicable'
+      else msg.feedbackStatus = 'good'
+    }
+  }
+
+  // Arm the settle timer: the turn's transcript is final once no new words
+  // arrive for TRANSCRIPT_SETTLE_MS. Also arm the bounded checking window so a
+  // lost tool call cannot leave "Checking…" forever.
+  const armTranscriptSettle = (turnId: number) => {
+    clearTurnTimer(settleTimers, turnId)
+    settleTimers.set(
+      turnId,
+      setTimeout(() => {
+        settleTimers.delete(turnId)
+        markTranscriptFinal(turnId)
+      }, TRANSCRIPT_SETTLE_MS)
+    )
+    if (!correctionWindows.has(turnId)) {
+      correctionWindows.set(
+        turnId,
+        setTimeout(() => {
+          correctionWindows.delete(turnId)
+          const msg = findTurnMessage(turnId)
+          if (msg && msg.feedbackStatus === 'pending') markTranscriptFinal(turnId)
+        }, CORRECTION_WINDOW_MS)
+      )
+    }
+  }
+
+  const clearAllTurnTimers = () => {
+    for (const t of settleTimers.values()) clearTimeout(t)
+    for (const t of correctionWindows.values()) clearTimeout(t)
+    settleTimers.clear()
+    correctionWindows.clear()
+    pendingFeedback.clear()
   }
 
   const finalizeUserVoiceTurn = () => {
@@ -501,6 +707,9 @@ function createLiveSession() {
     if (last && last.role === 'user' && last.text) {
       last.streaming = false
       if (!last.feedbackStatus) last.feedbackStatus = 'pending'
+      // Words can still stream in after activityEnd, so the turn only becomes
+      // "final" after a quiet period, not at the release edge.
+      armTranscriptSettle(last.turnId ?? turnSeq)
     }
     syncTranscript()
   }
@@ -508,7 +717,7 @@ function createLiveSession() {
   // §7.7 reducer: incremental space-concat per bubble, speaker-change split,
   // same-speaker append, new bubble after finalize. Seamlessly updates voice bubble
   // with speech-to-text text when available.
-  const appendChatMessage = (speaker: string, text: string) => {
+  const appendChatMessage = (speaker: string, text: string, turnId?: number) => {
     if (!text) return
     const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
 
@@ -523,6 +732,26 @@ function createLiveSession() {
             m.feedbackStatus = 'good'
           }
         }
+      }
+    }
+
+    // A turn-scoped transcript belongs to the bubble that carries its turnId.
+    // Appending by position is what let late words from an older turn leak into
+    // a newer bubble (and split one sentence across two).
+    if (role === 'user' && turnId !== undefined) {
+      const owner = findTurnMessage(turnId)
+      if (owner && owner.streaming) {
+        const sep = owner.text && !owner.text.endsWith(' ') ? ' ' : ''
+        let combined = owner.text + sep + text
+        if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
+        owner.text = combined
+        delete owner.hidden
+        if (!owner.feedbackStatus) owner.feedbackStatus = 'pending'
+        cancelEmptyVoiceSweeper()
+        // New words mean the transcript is still moving: reset the settle clock.
+        armTranscriptSettle(turnId)
+        syncTranscript()
+        return
       }
     }
 
@@ -541,10 +770,22 @@ function createLiveSession() {
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
         last.text = combined
       }
+      if (role === 'user') {
+        if (turnId !== undefined && last.turnId === undefined) last.turnId = turnId
+        armTranscriptSettle(last.turnId ?? turnSeq)
+      }
     } else {
       if (last && last.streaming) last.streaming = false
       const init = text.length > MAX_BUBBLE_CHARS ? text.slice(0, MAX_BUBBLE_CHARS) : text
-      pushCapped({ id: nextMsgId++, role, text: init, streaming: true, feedbackStatus: role === 'user' ? 'pending' : undefined })
+      pushCapped({
+        id: nextMsgId++,
+        role,
+        text: init,
+        streaming: true,
+        turnId: role === 'user' ? (turnId ?? turnSeq) : undefined,
+        feedbackStatus: role === 'user' ? 'pending' : undefined,
+      })
+      if (role === 'user') armTranscriptSettle(turnId ?? turnSeq)
     }
     syncTranscript()
   }
@@ -598,6 +839,13 @@ function createLiveSession() {
     // logs, so both sides agree on turn identity (DEBUGGING-STANDARDS TRC-3).
     turnSeq++
     setTurn(turnSeq)
+    // Stamp the open capture with the turn that is actually starting. The
+    // bubble may have been created before activityStart (first voiced chunk),
+    // so this is where a user turn gets its identity.
+    const openCapture = messages.value[messages.value.length - 1]
+    if (openCapture && openCapture.role === 'user' && openCapture.streaming && openCapture.turnId === undefined) {
+      openCapture.turnId = turnSeq
+    }
     ws.send(JSON.stringify({ type: 'turn_start', turn_id: turnSeq }))
     activityOpen = true
     activitySinceAt = Date.now()
@@ -948,6 +1196,7 @@ function createLiveSession() {
     activityOpen = false
     resetActivityClock()
     cancelEmptyVoiceSweeper()
+    clearAllTurnTimers()
     resetInterruptState()
     status.value = 'connecting'
     statusMessage.value = 'Starting microphone & speaker...'
@@ -1194,6 +1443,7 @@ function createLiveSession() {
         activityOpen = false
         resetActivityClock()
         cancelEmptyVoiceSweeper()
+        clearAllTurnTimers()
         resetInterruptState()
       }
       const handleFatalError = (message: string) => {
@@ -1277,13 +1527,18 @@ function createLiveSession() {
                   const delta = lastTurnEndAt ? Date.now() - lastTurnEndAt : -1
                   debugLog('input.transcript', `delta-after-activityEnd=${delta}ms chars=${String(msg.message).length}`)
                 }
-                appendChatMessage(typeof msg.speaker === 'string' ? msg.speaker : '', msg.message)
+                appendChatMessage(
+                  typeof msg.speaker === 'string' ? msg.speaker : '',
+                  msg.message,
+                  typeof msg.turn_id === 'number' && msg.turn_id > 0 ? msg.turn_id : undefined
+                )
               }
               break
 
             case 'learning_feedback': {
               // Shape only: the payload contains the learner's own words.
               debug('learning.feedback_received', {
+                turn_id: msg.turn_id,
                 status: msg.status,
                 errors: Array.isArray(msg.errors) ? msg.errors.length : 0,
                 has_suggestions: Boolean(msg.suggestions),
@@ -1291,48 +1546,18 @@ function createLiveSession() {
               if (msg.suggestions) {
                 currentTurnSuggestions.value = msg.suggestions
               }
-              let target: ChatMsg | undefined
-              for (let i = messages.value.length - 1; i >= 0; i--) {
-                const candidate = messages.value[i]
-                // Skip already-corrected bubbles so a late/duplicate payload
-                // cannot clobber an earlier correction or a 'good' verdict.
-                if (candidate?.role === 'user' && !candidate.correction) {
-                  target = candidate
-                  break
-                }
+              // Turn-addressed delivery: the frame names the turn it describes,
+              // so a correction that lands after Kai already replied still
+              // annotates the right bubble. Without an id (older server) fall
+              // back to the newest user turn that has not been resolved yet.
+              const turnId = typeof msg.turn_id === 'number' && msg.turn_id > 0
+                ? msg.turn_id
+                : newestPendingUserTurnId()
+              if (turnId === null) {
+                warn('learning.feedback_unaddressable')
+                break
               }
-              if (target) {
-                const analysis = parseAndValidateAnalysis(msg, target.text)
-                if (analysis) {
-                  if (analysis.original && analysis.original.length > target.text.length) {
-                    target.text = analysis.original
-                  }
-                  if (analysis.status === 'not_applicable') {
-                    target.feedbackStatus = 'not_applicable'
-                    delete target.correction
-                    delete target.feedback
-                  } else if (analysis.status === 'corrected' && analysis.errors.length > 0) {
-                    target.analysis = analysis
-                    target.correction = {
-                      original: analysis.errors[0]?.span_original || msg.correction?.original || target.text,
-                      replacement: analysis.errors[0]?.span_corrected || msg.correction?.replacement || analysis.corrected_full,
-                      category: analysis.errors[0]?.category,
-                    }
-                    target.feedback = analysis.errors[0]?.rule || (typeof msg.feedback === 'string' ? msg.feedback : '')
-                    target.feedbackStatus = 'corrected'
-                    if (target.hidden) {
-                      target.hidden = false
-                    }
-                    cancelEmptyVoiceSweeper()
-                  } else if (analysis.status === 'correct') {
-                    target.feedbackStatus = 'good'
-                    delete target.correction
-                    delete target.feedback
-                  }
-                } else {
-                  warn('analysis.invalid_payload')
-                }
-              }
+              resolveFeedback(turnId, msg)
               // Often learning_feedback is sent at the very end of the AI turn.
               // If audio has already drained from playout, clear any lingering gap timer and active turn.
               if (!player.isPlaying.value && !aiGapTimer) {
@@ -1386,12 +1611,22 @@ function createLiveSession() {
         clearWaitingAiTimer()
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
-              for (const m of messages.value) {
-                if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
-                  if (isMetaUtterance(m.text)) {
-                    m.feedbackStatus = 'not_applicable'
-                  } else {
-                    m.feedbackStatus = 'good'
+              // The turn ended, but input transcription can still trail in.
+              // Settle the newest user turn on its quiet-period timer instead
+              // of declaring the sentence final here.
+              const lastUser = [...messages.value].reverse().find((m) => m.role === 'user' && m.text)
+              if (lastUser) {
+                const id = lastUser.turnId ?? turnSeq
+                if (lastUser.turnId === undefined) lastUser.turnId = id
+                armTranscriptSettle(id)
+              } else {
+                for (const m of messages.value) {
+                  if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
+                    if (isMetaUtterance(m.text)) {
+                      m.feedbackStatus = 'not_applicable'
+                    } else {
+                      m.feedbackStatus = 'good'
+                    }
                   }
                 }
               }
@@ -1453,6 +1688,7 @@ function createLiveSession() {
       }
       openTurnActive = false
       cancelEmptyVoiceSweeper()
+      clearAllTurnTimers()
       recorder.stopRecording()
       player.stopAll()
       player.close()
@@ -1492,6 +1728,7 @@ function createLiveSession() {
     activityOpen = false
     resetActivityClock()
     cancelEmptyVoiceSweeper()
+    clearAllTurnTimers()
     resetInterruptState()
 
     if (ws) {
@@ -1550,16 +1787,44 @@ function createLiveSession() {
       }
     }, 6000)
     const capped = trimmed.length > MAX_BUBBLE_CHARS ? trimmed.slice(0, MAX_BUBBLE_CHARS) : trimmed
-    pushCapped({ id: nextMsgId++, role: 'user', text: capped, streaming: false, feedbackStatus: 'pending' })
+    // Typed turns are complete the moment they are sent: there is no ASR
+    // stream to wait for, so the correction may apply immediately.
+    turnSeq++
+    setTurn(turnSeq)
+    pushCapped({
+      id: nextMsgId++,
+      role: 'user',
+      text: capped,
+      streaming: false,
+      turnId: turnSeq,
+      transcriptFinal: true,
+      feedbackStatus: 'pending',
+    })
     syncTranscript()
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(
         JSON.stringify({
           type: 'text_chunk',
+          turn_id: turnSeq,
           data: { text: trimmed },
         })
       )
     }
+  }
+
+  // Session-wide correction records, oldest first. The chat shows a light
+  // indicator per bubble; the notes panel renders these as full cards. One
+  // source means the two areas can never disagree or duplicate content.
+  const sessionCorrections = computed<TurnCorrection[]>(() =>
+    messages.value
+      .filter((m) => m.role === 'user' && m.turnCorrection)
+      .map((m) => m.turnCorrection as TurnCorrection)
+  )
+
+  const toggleCorrectionSaved = (turnId: number) => {
+    const target = findTurnMessage(turnId)
+    if (!target?.turnCorrection) return
+    target.turnCorrection.saved = !target.turnCorrection.saved
   }
 
   return {
@@ -1593,6 +1858,8 @@ function createLiveSession() {
     toggleMute: recorder.toggleMute,
     messages,
     currentTurnSuggestions,
+    sessionCorrections,
+    toggleCorrectionSaved,
     clearMessages,
     focusSpeaker,
     focusText,

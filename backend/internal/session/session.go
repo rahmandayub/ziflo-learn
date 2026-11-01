@@ -268,6 +268,20 @@ func (s *Session) currentTurnID() int {
 	return s.turnSeq
 }
 
+// lastCompletedTurnID returns the id of the user turn that most recently
+// closed. Grammar feedback describes a finished utterance, so it must be
+// stamped with that turn — not with whichever turn happens to be open when the
+// tool call lands (a fast barge-in can already have started the next one).
+// Falls back to the current turn when nothing has closed yet.
+func (s *Session) lastCompletedTurnID() int {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.lastEndTurn > 0 {
+		return s.lastEndTurn
+	}
+	return s.turnSeq
+}
+
 // markActivityStart records when the open activity began.
 func (s *Session) markActivityStart(turn int) {
 	s.turnMu.Lock()
@@ -713,14 +727,7 @@ func (s *Session) Start() {
 				s.logSuppressedReply("transcript/" + speaker)
 				return
 			}
-			// Debug: how long after activityEnd the input transcription lands.
-			// Length only — the transcript text is never logged.
-			s.logInputTranscriptionDelta(speaker, text)
-			s.sendClientMessage(gemini.ServerMessage{
-				Type:    "transcript",
-				Message: text,
-				Speaker: speaker,
-			})
+			s.handleTranscription(speaker, text)
 		},
 		OnInterrupted: func() {
 			// Never suppressed: this is the client's signal to stop local
@@ -739,7 +746,15 @@ func (s *Session) Start() {
 				s.logSuppressedReply("learning_feedback")
 				return
 			}
-			s.handleLearningFeedback(data)
+			// Correction delivery must never sit on the Gemini read loop: a slow
+			// or stalled browser socket would otherwise delay the next audio
+			// frame and the learner would hear Kai pause. Hand it to a bounded
+			// goroutine with its own panic boundary (ERR-7) and let the UI
+			// attach it to the turn it names when it lands.
+			turnID := s.lastCompletedTurnID()
+			s.safeGo("session.learning_feedback", func() {
+				s.handleLearningFeedbackForTurn(turnID, data)
+			}, nil)
 		},
 		OnError: func(err error) {
 			s.handleTransportError(err)
@@ -899,6 +914,12 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 		// Typed input is a fresh turn: never let a stale abort
 		// suppression swallow its answer.
 		s.setDiscardResponse(false)
+		// A typed turn has no activityStart to carry its id, so adopt it here;
+		// otherwise grammar feedback for this turn would be stamped with the
+		// previous (voice) turn and land on the wrong bubble.
+		if clientMsg.TurnID > 0 {
+			s.adoptTurnID(clientMsg.TurnID)
+		}
 		if text, ok := clientMsg.Data["text"].(string); ok && text != "" {
 			if len(text) > s.cfg.MaxTextLen {
 				log.Printf("[SESSION] Dropped oversize text input (%d chars)", len(text))
@@ -961,11 +982,34 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 	}
 }
 
+// handleLearningFeedback forwards one correction stamped with the turn that
+// most recently closed (the utterance the model analysed).
 func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
-	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q errors=%d suggestions=%v original_chars=%d corrected_chars=%d",
-		data.Status, len(data.Errors), data.Suggestions != nil, len(data.Original), len(data.CorrectedFull))
+	s.handleLearningFeedbackForTurn(s.lastCompletedTurnID(), data)
+}
+
+// handleTranscription forwards one transcript piece, stamped with the turn it
+// belongs to so the browser can append late words to the right bubble (TRC-3).
+// Text itself is never logged: only the timing delta and the length.
+func (s *Session) handleTranscription(speaker, text string) {
+	s.logInputTranscriptionDelta(speaker, text)
+	s.sendClientMessage(gemini.ServerMessage{
+		Type:    "transcript",
+		Message: text,
+		Speaker: speaker,
+		TurnID:  s.currentTurnID(),
+	})
+}
+
+// handleLearningFeedbackForTurn forwards one correction payload stamped with
+// the user turn it describes. The browser attaches it to that turn even when
+// the frame arrives after Kai has already spoken (TRC-3).
+func (s *Session) handleLearningFeedbackForTurn(turnID int, data gemini.LearningFeedbackData) {
+	log.Printf("[SESSION] Forwarding learning feedback to client: turn=%d status=%q errors=%d suggestions=%v original_chars=%d corrected_chars=%d",
+		turnID, data.Status, len(data.Errors), data.Suggestions != nil, len(data.Original), len(data.CorrectedFull))
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:          "learning_feedback",
+		TurnID:        turnID,
 		Status:        data.Status,
 		Original:      data.Original,
 		CorrectedFull: data.CorrectedFull,

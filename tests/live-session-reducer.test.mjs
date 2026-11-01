@@ -200,7 +200,7 @@ test('useLiveSession ensures voice bubble on real voice and removes untranscribe
   // paint: the template skips hidden messages, the first transcript unhides
   assert.match(
     composableContent,
-    /const ensureUserPlaceholder = \(\) => \{[\s\S]*const msg: ChatMsg = \{ id: nextMsgId\+\+, role: 'user', text: '', streaming: true, isVoice: true, hidden: true \}/,
+    /const ensureUserPlaceholder = \(\) => \{[\s\S]*?const msg: ChatMsg = \{[\s\S]*?role: 'user',[\s\S]*?isVoice: true,\s*hidden: true,/,
     'ensureUserPlaceholder must create a hidden voice capture'
   )
   assert.match(
@@ -227,7 +227,7 @@ test('useLiveSession ensures voice bubble on real voice and removes untranscribe
   // noise-only turn: armed on creation with a TTL, dropped by identity check
   assert.match(
     composableContent,
-    /const msg: ChatMsg = \{[\s\S]*?isVoice: true, hidden: true \}[\s\S]*?pushCapped\(msg\)[\s\S]*?armEmptyVoiceSweeper\(msg\.id\)/,
+    /const msg: ChatMsg = \{[\s\S]*?isVoice: true,[\s\S]*?hidden: true,[\s\S]*?pushCapped\(msg\)[\s\S]*?armEmptyVoiceSweeper\(msg\.id\)/,
     'ensureUserPlaceholder must arm the TTL sweeper on the new placeholder'
   )
   assert.match(
@@ -417,11 +417,25 @@ test('useLiveSession appends user transcript chunks to active user turn without 
     'appendChatMessage must append user speech chunks to active user message without splitting into fragmented bubbles'
   )
 
-  // When learning_feedback arrives, synchronize target.text with analysis.original if original is longer/complete
+  // A turn-scoped transcript is routed by turnId, so late words from an older
+  // turn cannot be appended to a newer bubble (or split one sentence in two).
   assert.match(
     code,
+    /if \(role === 'user' && turnId !== undefined\) \{[\s\S]*?const owner = findTurnMessage\(turnId\)/,
+    'appendChatMessage must route user transcript by turn id before positional append'
+  )
+
+  // A correction never rewrites the learner's words: it is applied to the
+  // turn's own bubble through the turn-bound decision step.
+  assert.match(
+    code,
+    /const decision = decideCorrection\(/,
+    'learning_feedback must go through the turn-bound correction decision'
+  )
+  assert.doesNotMatch(
+    code,
     /target\.text\s*=\s*analysis\.original/,
-    'Reducer must sync target.text with analysis.original when full transcript is provided'
+    'reducer must not overwrite the transcript with the model sentence'
   )
 })
 
