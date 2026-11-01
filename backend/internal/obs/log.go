@@ -27,6 +27,9 @@ var deniedKeys = map[string]struct{}{
 	"api_key": {}, "key": {}, "authorization": {}, "token": {},
 	"handle": {}, "prompt": {}, "system_instruction": {},
 	"inline_data": {}, "message_text": {}, "topic": {},
+	// `message` carries provider prose or a transcript depending on the frame;
+	// it is never safe to log. The human sentence is `msg`, which is allowed.
+	"message": {},
 }
 
 // deniedStems catch camelCase compounds such as audioBytes or base64Str.
@@ -99,16 +102,22 @@ func (l *Logger) With(args ...any) *Logger {
 }
 
 // Debug is per-frame or per-chunk detail; dropped unless debug is enabled.
-func (l *Logger) Debug(event string, args ...any) { l.l.Debug(event, truncate(args)...) }
+func (l *Logger) Debug(event string, args ...any) { l.emit(slog.LevelDebug, event, args) }
 
 // Info is a bounded lifecycle transition.
-func (l *Logger) Info(event string, args ...any) { l.l.Info(event, truncate(args)...) }
+func (l *Logger) Info(event string, args ...any) { l.emit(slog.LevelInfo, event, args) }
 
 // Warn is a self-corrected or degraded condition.
-func (l *Logger) Warn(event string, args ...any) { l.l.Warn(event, truncate(args)...) }
+func (l *Logger) Warn(event string, args ...any) { l.emit(slog.LevelWarn, event, args) }
 
 // Error is a failed user-visible outcome or a violated invariant.
-func (l *Logger) Error(event string, args ...any) { l.l.Error(event, truncate(args)...) }
+func (l *Logger) Error(event string, args ...any) { l.emit(slog.LevelError, event, args) }
+
+// emit writes one record. The event name is a queryable field (LOG-2); msg is
+// a human sentence. Keeping them separate is what makes the catalog stable.
+func (l *Logger) emit(level slog.Level, event string, args []any) {
+	l.l.Log(nil, level, event, append([]any{"event", event}, truncate(args)...)...)
+}
 
 // truncate bounds free-form string arguments (key, value pairs) and appends a
 // single `truncated=true` flag when anything was cut. It runs before the sink,

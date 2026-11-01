@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"ziflo/backend/internal/obs"
 )
 
 type LearningFeedbackData struct {
@@ -51,6 +52,11 @@ type Client struct {
 	closeMu   sync.Mutex
 
 	suppressOnClose atomic.Bool
+
+	// log is the injected sink. Nil-safe helpers below fall back to the stdlib
+	// logger, so tests and embedders can construct a Client without one
+	// (LOG-17, DEC-4).
+	log *obs.Logger
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -66,6 +72,43 @@ func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Clie
 		voiceName: voiceName,
 		callbacks: callbacks,
 	}
+}
+
+// SetLogger injects the sink. Callers set it once after construction.
+func (c *Client) SetLogger(l *obs.Logger) { c.log = l }
+
+// logDebug emits per-frame detail; dropped unless the sink enables debug.
+func (c *Client) logDebug(event string, args ...any) {
+	if c.log != nil {
+		c.log.Debug(event, args...)
+	}
+}
+
+// logInfo emits a lifecycle transition.
+func (c *Client) logInfo(event string, args ...any) {
+	if c.log != nil {
+		c.log.Info(event, args...)
+		return
+	}
+	log.Printf("[GEMINI] %s", event)
+}
+
+// logWarn emits a self-corrected or degraded condition.
+func (c *Client) logWarn(event string, args ...any) {
+	if c.log != nil {
+		c.log.Warn(event, args...)
+		return
+	}
+	log.Printf("[GEMINI] %s", event)
+}
+
+// logError emits a failed outcome or violated invariant.
+func (c *Client) logError(event string, args ...any) {
+	if c.log != nil {
+		c.log.Error(event, args...)
+		return
+	}
+	log.Printf("[GEMINI] %s", event)
 }
 
 func (c *Client) Connect() error {
@@ -280,7 +323,7 @@ func (c *Client) SendRealtimeText(text string) error {
 	if c.conn == nil {
 		return fmt.Errorf("gemini connection is nil")
 	}
-	log.Printf("[GEMINI] Sending realtime text (%d chars)", len(text))
+	c.logDebug("gemini.send_text", "chars", len(text))
 	return c.conn.WriteJSON(msg)
 }
 
@@ -332,7 +375,7 @@ func (c *Client) sendRealtimeInput(label string, msg BidiRealtimeInputMessage) e
 	if c.conn == nil {
 		return fmt.Errorf("gemini connection is nil")
 	}
-	log.Printf("[GEMINI] Sending realtimeInput.%s", label)
+	c.logDebug("gemini.send_realtime_input", "frame", label)
 	return c.conn.WriteJSON(msg)
 }
 
@@ -547,7 +590,7 @@ func (c *Client) readLoop() {
 		_, message, err := c.conn.ReadMessage()
 		if err != nil {
 			if !c.isClosed {
-				log.Printf("[GEMINI] Read error: %v", err)
+				c.logWarn("gemini.read_error", "err", err.Error())
 				if c.callbacks.OnError != nil {
 					c.callbacks.OnError(err)
 				}
@@ -558,13 +601,13 @@ func (c *Client) readLoop() {
 		var resp BidiServerResponse
 		if err := json.Unmarshal(message, &resp); err != nil {
 			// Never log the raw frame: it can carry audio or transcript payloads.
-			log.Printf("[GEMINI] Failed to unmarshal message: %v (frame %d bytes)", err, len(message))
+			c.logWarn("gemini.unmarshal_failed", "err", err.Error(), "bytes", len(message))
 			continue
 		}
 
 		if resp.Error != nil {
 			// Provider prose can echo request metadata; log only the stable fields.
-			log.Printf("[GEMINI ERROR] Code: %d, Status: %s, MessageLen: %d", resp.Error.Code, resp.Error.Status, len(resp.Error.Message))
+			c.logError("gemini.api_error", "code", resp.Error.Code, "status", resp.Error.Status, "message_chars", len(resp.Error.Message))
 			apiErr := fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message)
 			if c.callbacks.OnApiError != nil {
 				c.callbacks.OnApiError(apiErr)
@@ -575,7 +618,7 @@ func (c *Client) readLoop() {
 		}
 
 		if resp.SetupComplete != nil {
-			log.Println("[GEMINI] Setup completed successfully")
+			c.logInfo("gemini.setup_complete")
 			if c.callbacks.OnSetupComplete != nil {
 				c.callbacks.OnSetupComplete()
 			}
@@ -586,26 +629,25 @@ func (c *Client) readLoop() {
 		if resp.SessionResumptionUpdate != nil {
 			upd := resp.SessionResumptionUpdate
 			if upd.Resumable && upd.NewHandle != "" {
-				log.Printf("[GEMINI] SessionResumptionUpdate stored (len=%d)", len(upd.NewHandle))
+				c.logDebug("gemini.resume_stored", "handle_len", len(upd.NewHandle))
 				if c.callbacks.OnResumptionUpdate != nil {
 					c.callbacks.OnResumptionUpdate(upd.NewHandle)
 				}
 			} else {
-				log.Printf("[GEMINI] SessionResumptionUpdate ignored (resumable=%v, hasHandle=%v)",
-					upd.Resumable, upd.NewHandle != "")
+				c.logDebug("gemini.resume_ignored", "resumable", upd.Resumable, "has_handle", upd.NewHandle != "")
 			}
 		}
 
 		if resp.GoAway != nil {
 			timeLeft := formatTimeLeft(resp.GoAway.TimeLeft)
-			log.Printf("[GEMINI] GoAway received, timeLeft=%s — reconnecting soon with stored handle", timeLeft)
+			c.logWarn("gemini.goaway", "time_left", timeLeft)
 			if c.callbacks.OnGoAway != nil {
 				c.callbacks.OnGoAway(timeLeft)
 			}
 		}
 
 		if resp.ToolCall != nil && len(resp.ToolCall.FunctionCalls) > 0 {
-			log.Printf("[GEMINI] Tool call received: %d function call(s)", len(resp.ToolCall.FunctionCalls))
+			c.logDebug("gemini.tool_call", "calls", len(resp.ToolCall.FunctionCalls))
 			var fnResponses []FunctionResponse
 			for _, fc := range resp.ToolCall.FunctionCalls {
 				fnResponses = append(fnResponses, FunctionResponse{
@@ -616,7 +658,7 @@ func (c *Client) readLoop() {
 			}
 			// 1. Immediately acknowledge tool response(s) in a single batched frame
 			if err := c.SendToolResponses(fnResponses); err != nil {
-				log.Printf("[GEMINI ERROR] Failed to send tool responses: %v", err)
+				c.logError("gemini.tool_response_failed", "err", err.Error())
 			}
 			// 2. Dispatch learning feedback callback(s)
 			for _, fc := range resp.ToolCall.FunctionCalls {
@@ -702,7 +744,7 @@ func (c *Client) readLoop() {
 					if len(errDetails) > 0 {
 						kept, dropped := FilterCorrections(errDetails)
 						if len(dropped) > 0 {
-							log.Printf("[GEMINI] Validation dropped %d/%d corrections (kept %d)", len(dropped), len(errDetails), len(kept))
+							c.logDebug("gemini.corrections_filtered", "dropped", len(dropped), "total", len(errDetails), "kept", len(kept))
 						}
 						errDetails = kept
 					}
@@ -760,8 +802,7 @@ func (c *Client) readLoop() {
 						}
 					}
 
-					log.Printf("[GEMINI LEARNING FEEDBACK] status=%q errors=%d suggestions=%v original_chars=%d corrected_chars=%d",
-						status, len(errDetails), turnSugg != nil, len(orig), len(correctedFull))
+					c.logDebug("gemini.learning_feedback", "status", status, "errors", len(errDetails), "has_suggestions", turnSugg != nil, "original_chars", len(orig), "corrected_chars", len(correctedFull))
 					if c.callbacks.OnLearningFeedback != nil {
 						c.callbacks.OnLearningFeedback(LearningFeedbackData{
 							Status:            status,
@@ -781,7 +822,7 @@ func (c *Client) readLoop() {
 
 		if resp.ServerContent != nil {
 			if resp.ServerContent.Interrupted {
-				log.Println("[GEMINI] Model generation was interrupted by user")
+				c.logInfo("gemini.interrupted")
 				if c.callbacks.OnInterrupted != nil {
 					c.callbacks.OnInterrupted()
 				}
@@ -795,7 +836,7 @@ func (c *Client) readLoop() {
 						}
 					}
 					if part.Text != "" {
-						log.Printf("[GEMINI TEXT] model text part (%d chars)", len(part.Text))
+						c.logDebug("gemini.text_part", "chars", len(part.Text))
 						// Forward model text parts as transcript fallback when
 						// outputAudioTranscription is unsupported by the model.
 						if c.callbacks.OnTranscription != nil {
@@ -806,28 +847,28 @@ func (c *Client) readLoop() {
 			}
 
 			if resp.ServerContent.OutputTranscription != nil && resp.ServerContent.OutputTranscription.Text != "" {
-				log.Printf("[GEMINI SUBTITLE] output transcript (%d chars)", len(resp.ServerContent.OutputTranscription.Text))
+				c.logDebug("gemini.output_transcript", "chars", len(resp.ServerContent.OutputTranscription.Text))
 				if c.callbacks.OnTranscription != nil {
 					c.callbacks.OnTranscription("kai", resp.ServerContent.OutputTranscription.Text)
 				}
 			}
 
 			if resp.ServerContent.InputTranscription != nil && resp.ServerContent.InputTranscription.Text != "" {
-				log.Printf("[GEMINI INPUT] input transcript (%d chars)", len(resp.ServerContent.InputTranscription.Text))
+				c.logDebug("gemini.input_transcript", "chars", len(resp.ServerContent.InputTranscription.Text))
 				if c.callbacks.OnTranscription != nil {
 					c.callbacks.OnTranscription("user", resp.ServerContent.InputTranscription.Text)
 				}
 			}
 
 			if resp.ServerContent.TurnComplete {
-				log.Println("[GEMINI] Turn complete")
+				c.logDebug("gemini.turn_complete")
 				if c.callbacks.OnTurnComplete != nil {
 					c.callbacks.OnTurnComplete()
 				}
 			}
 		} else if resp.SetupComplete == nil && resp.SessionResumptionUpdate == nil && resp.GoAway == nil {
 			// Shape only: the raw frame may contain audio base64 or transcript text.
-			log.Printf("[GEMINI RAW] unrecognised frame (%d bytes)", len(message))
+			c.logDebug("gemini.unknown_frame", "bytes", len(message))
 		}
 	}
 }

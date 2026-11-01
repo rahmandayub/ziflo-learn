@@ -865,8 +865,7 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 
 1. ✅ Mint `session_id` at upgrade; return it in the first `status` frame.
 2. ✅ Client sends `turn_id` on turn signals; backend echoes and logs it.
-3. 🟡 Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`
-   — `internal/obs` done and `Session` wired; `gemini.Client` remains.
+3. ✅ Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
 4. ⬜ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
 
 **Phase 1b delivered (turn id):**
@@ -891,6 +890,18 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
   `shouldDiscardResponse` logged while holding `discardResponseMu`, and
   `logSuppressedReply` read `lastEndTurn` without holding `turnMu`. Verified
   with `go test -race`.
+
+**Phase 1d delivered (`gemini.Client` injection):**
+- All 19 call sites migrated to nil-safe helpers (`logDebug`/`logInfo`/
+  `logWarn`/`logError`) with catalog event names; the client shares the
+  session's sink, so provider records carry the same `session_id`.
+- Records now carry a dedicated `event` field (LOG-2) alongside `msg`, so
+  alerting queries no longer parse the message.
+- `message` was added to the sink deny-list. The earlier rationale ("message is
+  the human msg") was wrong: on provider frames it carries prose. `msg`
+  remains allowed.
+- The policy scanner now also inspects injected-sink helpers; a planted leak
+  through `c.logInfo(...)` proved the previous scan had a hole.
 
 **Phase 1a delivered:**
 - `session.NewSession` mints a ULID (`internal/session/id.go`): 48-bit

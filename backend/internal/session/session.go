@@ -489,6 +489,11 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 		voice,
 		callbacks,
 	)
+	// Share the session's sink so provider-side records carry the same
+	// session_id and pass through the same redaction policy.
+	if s.log != nil {
+		client.SetLogger(s.log)
+	}
 	if err := client.Connect(); err != nil {
 		return nil, err
 	}
