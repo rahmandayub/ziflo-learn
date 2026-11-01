@@ -45,10 +45,6 @@ export type ChatMsg = {
   feedbackDismissed?: boolean
   feedbackStatus?: FeedbackStatus
   assisted?: boolean
-  nonEnglishSegment?: {
-    original: string
-    english: string
-  }
 }
 
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [

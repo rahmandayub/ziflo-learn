@@ -194,14 +194,6 @@ onMounted(() => {
                 </template>
 
                 <div
-                  v-if="msg.nonEnglishSegment"
-                  class="mt-2 pt-1.5 border-t border-border/60 flex items-center gap-1.5 text-xs font-medium text-amber-900 bg-amber-50 px-2.5 py-1 rounded-lg"
-                >
-                  <span class="font-bold text-amber-700">Translate:</span>
-                  <span>"{{ msg.nonEnglishSegment.english }}"</span>
-                </div>
-
-                <div
                   v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction)"
                   class="self-end mt-1.5 pt-0.5 flex items-center min-h-[18px]"
                 >
