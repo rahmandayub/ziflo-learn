@@ -1,9 +1,29 @@
 # Design Note — Tap-to-Toggle Mic (Tahap 3)
 
 **Date:** 2026-11-01
-**Status:** Proposed — awaiting approval. No implementation code yet.
+**Status:** Approved and implemented (Step 2 complete).
 **Scope:** Frontend only. Push-to-talk is preserved as the default. Correction logic
 (Tahap 2) is not touched.
+
+## Approved decisions (supersede the proposals below)
+
+| # | Decision |
+|---|---|
+| 1 | Auto-stop at **4 s** of silence as a named constant, timer reset on every voiced chunk. At **3 s** show a warning state: caption “Still there? Tap to send”, gentle mic ring pulse, reduced-motion respected. Speaking again cancels the warning. |
+| 2 | Tap while Kai speaks follows the “Interrupt tutor” toggle. When ignored, show brief feedback (“Kai is speaking. Turn on Interrupt in Settings to talk over Kai”) instead of failing silently. On barge-in, Kai audio stops **before** mic chunks are forwarded. |
+| 3 | Cancel paths (8 s never spoke, 2 s over Kai) return to idle with “Didn't catch that. Tap to try again”. **Never** send an empty `turn_complete`. |
+| 4 | `track.onended` is not universal — fallbacks are `visibilitychange` and `blur`. Any lost-mic path stops recording and returns to idle; never leaves the UI stuck in recording. |
+| 5 | 60 s hard cap **auto-sends** what was captured (does not discard) and shows a short notice. |
+| 6 | Default stays **Hold to talk**. Setting is “Mic mode: Hold to talk \| Tap to talk”, persisted per user. |
+| 7 | Tests cover: auto-stop not armed before first voiced chunk, warning at 3 s, timer reset on resume, key repeat ignored, double-tap guard, hold-mode regression. |
+
+### Follow-up (not implemented, deliberately)
+
+**Touch-device default.** A tap gesture is the natural touch interaction, so a
+touch-first default (`talkTrigger = 'tap'` when `(pointer: coarse)` and no stored
+preference) is worth considering. Left out of this pass because it silently changes
+behaviour for existing mobile users; it needs its own decision and a first-run cue.
+`InputBar` already detects coarse pointers for its caption, so the signal exists.
 
 ---
 
