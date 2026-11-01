@@ -11,6 +11,7 @@ import { useLiveSession, type ChatMsg } from '~/composables/useLiveSession';
 
 const {
     status,
+    phase,
     conversationState,
     targetLanguage,
     userLevel,
@@ -164,6 +165,7 @@ onUnmounted(() => {
         <TopNav
             v-if="!isInitialWelcome"
             :status="status"
+            :phase="phase"
             :conversation-state="conversationState"
             :is-talking="isTalking"
             :persona="persona"

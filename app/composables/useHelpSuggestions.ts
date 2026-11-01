@@ -7,6 +7,13 @@ export interface HelpSuggestion {
   translation_id?: string
 }
 
+/**
+ * How many times the learner may press Hint in one session. The suggestions
+ * themselves keep coming from the model; the budget only bounds the explicit
+ * "give me the answer" shortcut.
+ */
+export const MAX_MANUAL_HINTS = 6
+
 export const LEVEL_TIMEOUTS = {
   Beginner: 7000,
   Intermediate: 11000,
@@ -175,12 +182,20 @@ export function useHelpSuggestions(options: {
     }
   }
 
+  // Hint budget (P3.14): asking for help is a real request and is worth
+  // bounding, but the automatic timer suggestions are not counted — they arrive
+  // unasked and should never be "used up".
+  const hintsRemaining = ref(MAX_MANUAL_HINTS)
+  const hintsExhausted = computed(() => hintsRemaining.value <= 0)
+
   const triggerImmediately = () => {
     clearTimer()
     loadSuggestionsForStage(currentStage.value)
   }
 
   const triggerHelpManually = () => {
+    if (hintsExhausted.value) return
+    hintsRemaining.value -= 1
     triggerImmediately()
   }
 
@@ -322,6 +337,8 @@ export function useHelpSuggestions(options: {
     activeSuggestionTranslation,
     showIndonesian,
     hasUsedHelpThisTurn,
+    hintsRemaining,
+    hintsExhausted,
     averageLatency,
     triggerHelpManually,
     advanceStage,

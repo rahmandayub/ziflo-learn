@@ -3,6 +3,7 @@ import { computed, ref, toRef } from 'vue'
 import type { ConversationState } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { useScreenState } from '~/composables/useScreenState'
+import { phaseLabel, phaseDot, type SessionPhase } from '~/utils/sessionPhase'
 
 type NavStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -14,6 +15,8 @@ const props = withDefaults(
     persona?: string
     targetLanguage?: string
     userLevel?: string
+    // Explicit conversation phase from the live session (P3.12).
+    phase?: string
   }>(),
   {
     persona: 'Kai',
@@ -40,12 +43,23 @@ const showConfirmEnd = ref(false)
 // props.status / props.conversationState feed useScreenState only — never branch on
 // them directly for display. canHangUp derives from the computed label so the End
 // action stays consistent with what the header shows (Error → Exit path).
-const { statusLabel, statusDotClass } = useScreenState({
+const screenStateMeta = useScreenState({
   status: toRef(props, 'status'),
   conversationState: toRef(props, 'conversationState'),
   isTalking: toRef(props, 'isTalking'),
   persona: toRef(props, 'persona'),
 })
+
+// The explicit phase is authoritative when the shell provides it: it is fed by
+// real Gemini Live events, so the header describes what is happening instead
+// of a recomputed guess. The screenState mapping stays as the fallback for
+// callers that only pass the legacy props.
+const statusLabel = computed(() =>
+  props.phase ? phaseLabel(props.phase as SessionPhase, props.persona) : screenStateMeta.statusLabel.value
+)
+const statusDotClass = computed(() =>
+  props.phase ? phaseDot(props.phase as SessionPhase) : screenStateMeta.statusDotClass.value
+)
 
 const canHangUp = computed(() => statusLabel.value !== 'Error')
 

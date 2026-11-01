@@ -8,9 +8,15 @@ test('ChatStream matches conversation reference specifications (Tahap1)', () => 
   // Sans-serif UI typography used for dialogue
   assert.match(content, /font-ui/, 'Chat bubbles must use sans-serif typography')
 
-  // Correction markup support: strikethrough for superseded word and bold green for corrected replacement
-  assert.match(content, /line-through|correction-muted/, 'Must have strikethrough for superseded word')
-  assert.match(content, /text-emerald-700|text-success/, 'Must have success-green text for corrected replacement')
+  // The bubble marks the learner's own wrong words (wavy underline + colour)
+  // and does NOT reprint the corrected sentence: that belongs to Live Notes.
+  assert.match(content, /correction-mark/, 'Bubble must mark the wrong words inline')
+  assert.match(content, /text-decoration-style:\s*wavy/, 'Wrong words use a wavy underline, not colour alone')
+  assert.doesNotMatch(
+    content,
+    /getCorrectionSegments\(msg\)\.correctedSegments/,
+    'Bubble must not print the corrected sentence (panel owns it)'
+  )
 
   // Tahap1: no duplicated yellow explanation card in bubble (lives in panel)
   assert.doesNotMatch(content, /Grammar Explanation/, 'Bubble must not duplicate full explanation')

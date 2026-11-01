@@ -2,15 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('Correction bubble renders compact non-overlapping correction with bold replacement', () => {
+test('Correction bubble is a light indicator: marked sentence plus a count chip', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
-  // Compact correction: struck original + green bold replacement + chip (no yellow card)
-  assert.match(content, /text-sm/, 'Corrected replacement text must be at least 14px (text-sm)')
-  assert.match(content, /font-bold/, 'Corrected changed spans must be bold success-green')
-  assert.match(content, /line-through/, 'Superseded original must be struck through')
-  assert.match(content, /decoration-rose-400|decoration-coral/, 'Strikethrough uses subtle red/rose styling without background fill')
-  assert.match(content, /category-chip|correction-chip/i, 'Must show compact category chip')
+  // The bubble marks the wrong words in the learner's sentence and shows how
+  // many corrections exist. The corrected sentence lives in Live Notes only.
+  assert.match(content, /correction-mark/, 'Wrong words must be marked inline')
+  assert.match(content, /correctionCountLabel/, 'Bubble must show a correction count chip')
+  assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
+  assert.doesNotMatch(
+    content,
+    /getCorrectionSegments\(msg\)\.correctedSegments/,
+    'Bubble must not reprint the corrected sentence in green'
+  )
 })
 
 test('Every user bubble displays appropriate feedback state indicator', () => {

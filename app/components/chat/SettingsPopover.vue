@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { MicMode, TalkTrigger } from '~/composables/useLiveSession'
+import { micModeDescription } from '~/utils/micModePreference'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
 
@@ -31,6 +32,10 @@ const micMode = defineModel<MicMode>('micMode', { default: 'push_to_talk' })
 const talkTrigger = defineModel<TalkTrigger>('talkTrigger', { default: 'hold' })
 const allowInterruption = defineModel<boolean>('allowInterruption', { default: true })
 const isMuted = defineModel<boolean>('isMuted', { default: false })
+
+// Spells out what the selected speech mode actually does, so hands-free vs
+// push-to-talk is a visible trade-off rather than an unexplained toggle.
+const micModeHelp = computed(() => micModeDescription(micMode.value))
 
 const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
 const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
@@ -100,6 +105,9 @@ const selectClass =
       <!-- Live controls: work mid-call, never disabled (hidden on welcome) -->
       <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
       <ModeSwitcher v-if="!props.minimal" v-model:micMode="micMode" />
+      <p v-if="!props.minimal" class="text-[11px] text-slate-600 leading-snug px-0.5">
+        {{ micModeHelp }}
+      </p>
 
       <!-- Mic mode (gesture): only meaningful for push-to-talk -->
       <div v-if="!props.minimal && micMode === 'push_to_talk'" class="space-y-1.5">

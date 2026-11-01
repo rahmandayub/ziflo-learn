@@ -15,8 +15,11 @@ const props = withDefaults(
     activeReadTranslation?: string | null
     showIndonesian: boolean
     screenState?: string
+    // Remaining explicit Hint presses (P3.14). 0 disables the affordance.
+    hintsRemaining?: number
+    hintsExhausted?: boolean
   }>(),
-  { screenState: '' }
+  { screenState: '', hintsRemaining: 0, hintsExhausted: false }
 )
 
 const emit = defineEmits<{
@@ -231,20 +234,35 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact Hint button near mic when help hidden -->
+    <!-- Compact Hint button near mic when help hidden. Shows how many explicit
+         hints are left; when the budget is spent the affordance stays visible
+         but inert, with the reason on the label. -->
     <div
       v-else-if="!activeReadText && screenState !== 'recording'"
       class="flex items-center justify-center min-h-[30px]"
     >
       <button
+        id="hintBtn"
         type="button"
-        class="text-xs font-semibold text-ink-muted hover:text-ink bg-surface hover:bg-coral-soft px-3.5 py-1.5 rounded-full border border-border transition cursor-pointer shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
-        title="Get suggestions or sentence starters"
-        aria-label="Show hint suggestions"
+        class="text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        :class="
+          hintsExhausted
+            ? 'text-ink-muted/70 bg-surface-soft border-border/60 cursor-not-allowed'
+            : 'text-ink bg-surface hover:bg-coral-soft hover:text-ink border-border cursor-pointer'
+        "
+        :disabled="hintsExhausted"
+        :aria-disabled="hintsExhausted ? 'true' : 'false'"
+        :title="hintsExhausted ? 'No hints left this session — try answering in your own words' : 'Get suggestions or sentence starters'"
+        :aria-label="hintsExhausted ? 'No hints left this session' : 'Show hint suggestions, ' + hintsRemaining + ' left'"
         @click="emit('manual-trigger')"
       >
         <span class="select-none" aria-hidden="true">💡</span>
         <span>Hint</span>
+        <span
+          v-if="!hintsExhausted"
+          class="text-[11px] font-bold tabular-nums text-ink-muted bg-canvas border border-border/70 rounded-full px-1.5 py-0.5 leading-none"
+          aria-hidden="true"
+        >{{ hintsRemaining }}</span>
       </button>
     </div>
   </div>

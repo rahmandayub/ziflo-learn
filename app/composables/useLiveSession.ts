@@ -9,6 +9,14 @@ import {
   TRANSCRIPT_SETTLE_MS,
   type TurnCorrection,
 } from '~/utils/correctionStore'
+import { defaultMicMode } from '~/utils/micModePreference'
+import {
+  nextPhase,
+  phaseLabel,
+  phaseDot,
+  type PhaseEvent,
+  type SessionPhase,
+} from '~/utils/sessionPhase'
 import { evaluateTapTick } from '~/utils/tapTimers'
 import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
 
@@ -31,6 +39,29 @@ export type TalkTrigger = 'hold' | 'tap'
 export type FeedbackStatus = 'pending' | 'good' | 'corrected' | 'not_applicable'
 
 export const TALK_TRIGGER_KEY = 'ziflo.talkTrigger'
+// Only an explicit voice-mode choice is persisted. 'text' never is.
+export const MIC_MODE_KEY = 'ziflo.micMode'
+
+/** Read a deliberately stored voice mode. Missing/invalid/unavailable -> null. */
+export function readStoredMicMode(): MicMode | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null
+    const raw = window.localStorage.getItem(MIC_MODE_KEY)
+    return raw === 'open_mic' || raw === 'push_to_talk' ? raw : null
+  } catch {
+    return null
+  }
+}
+
+export function writeStoredMicMode(value: MicMode) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    if (value === 'text') return
+    window.localStorage.setItem(MIC_MODE_KEY, value)
+  } catch {
+    // Private mode / quota: the choice simply does not survive a reload.
+  }
+}
 
 /** Read the persisted gesture. Invalid/missing/unavailable -> 'hold'. */
 export function readStoredTalkTrigger(): TalkTrigger {
@@ -186,7 +217,22 @@ function createLiveSession() {
   const voice = ref<string>('Aoede')
   // Topic chosen on the welcome view. '' = surprise / no preset (Gemini picks).
   const selectedTopic = ref('')
-  const micMode = ref<MicMode>('push_to_talk')
+  // Hands-free on touch devices, push-to-talk on desktop (P3.13). Recomputed
+  // per session: micMode is never persisted, so a stored 'text' value cannot
+  // strand a returning user in typing mode.
+  const micMode = ref<MicMode>(
+    defaultMicMode({
+      coarsePointer:
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(pointer: coarse)').matches
+          : false,
+      maxTouchPoints:
+        typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
+          ? navigator.maxTouchPoints
+          : 0,
+      stored: readStoredMicMode(),
+    })
+  )
   // Gesture for push_to_talk only. Defaults to hold so existing users see no
   // behaviour change until they opt in via Settings.
   const talkTrigger = ref<TalkTrigger>(readStoredTalkTrigger())
@@ -224,9 +270,10 @@ function createLiveSession() {
   const recorder = useAudioRecorder()
   const player = useAudioPlayer()
 
-  // Persist the gesture only. micMode is deliberately NOT persisted: a stored
-  // 'text' value would strand users in typing mode after a reload.
+  // Persist the gesture, and a deliberate voice mode. 'text' is never stored
+  // (writeStoredMicMode drops it), so a reload cannot trap a user in typing.
   watch(talkTrigger, (value) => writeStoredTalkTrigger(value))
+  watch(micMode, (value) => writeStoredMicMode(value))
 
   // ---- Tap-to-talk turn state -------------------------------------------
   // All timing decisions live in utils/tapTimers.ts (pure, unit-tested).
@@ -847,6 +894,7 @@ function createLiveSession() {
       openCapture.turnId = turnSeq
     }
     ws.send(JSON.stringify({ type: 'turn_start', turn_id: turnSeq }))
+    dispatchPhase('user_speech')
     activityOpen = true
     activitySinceAt = Date.now()
     debug('turn.start', { reason })
@@ -895,6 +943,7 @@ function createLiveSession() {
       ws.send(new Int16Array(1280).buffer as ArrayBuffer)
     }
     ws.send(JSON.stringify({ type: 'turn_complete', turn_id: turnSeq }))
+    dispatchPhase('user_done')
     activityOpen = false
     const held = activitySinceAt ? Date.now() - activitySinceAt : 0
     resetActivityClock()
@@ -1068,6 +1117,20 @@ function createLiveSession() {
     }
   })
 
+  // Explicit conversation phase (P3.12). Every Gemini Live event that changes
+  // what the user should see is fed through one machine, so the header can
+  // never show a stale "Ready" or flash Listening during a reconnect.
+  const phase = ref<SessionPhase>('idle')
+  const dispatchPhase = (event: PhaseEvent) => {
+    const next = nextPhase(phase.value, event)
+    if (next !== phase.value) {
+      debug('phase.transition', { from: phase.value, to: next, event })
+      phase.value = next
+    }
+  }
+  const phaseLabelText = computed(() => phaseLabel(phase.value, persona.value))
+  const phaseDotClass = computed(() => phaseDot(phase.value))
+
   // Server turn state stays true across inter-chunk network gaps so the
   // UI does not flicker speaking -> listening mid-response.
   // Declared as reactive ref so computed status and conversationState recompute reliably.
@@ -1085,6 +1148,7 @@ function createLiveSession() {
           aiGapTimer = null
         }
         aiTurnActive.value = false
+        dispatchPhase('kai_done')
       } else {
         // Playout drained but server hasn't sent turn_complete yet:
         // Hold aiTurnActive for a brief gap window (400ms) to bridge network jitter.
@@ -1199,6 +1263,7 @@ function createLiveSession() {
     clearAllTurnTimers()
     resetInterruptState()
     status.value = 'connecting'
+    dispatchPhase('connect')
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
     // Live sessions start with a pristine conversation stream
@@ -1457,6 +1522,7 @@ function createLiveSession() {
           } catch {}
         }
         status.value = 'error'
+        dispatchPhase('fail')
         statusMessage.value = ''
         errorMessage.value = message
       }
@@ -1487,6 +1553,7 @@ function createLiveSession() {
                   aiGapTimer = null
                 }
                 status.value = 'listening'
+                dispatchPhase('connected')
                 statusMessage.value = msg.message || 'Kai is listening...'
               } else if (msg.status === 'connecting') {
                 status.value = 'connecting'
@@ -1495,6 +1562,7 @@ function createLiveSession() {
                 // Transparent resume: the server reset the Gemini connection (~10 min).
                 // Keep mic/speaker running, do not throw an error.
                 status.value = 'reconnecting'
+                dispatchPhase('reconnect')
                 statusMessage.value = msg.message || 'Reconnecting to Kai...'
                 info('ws.reconnecting')
               }
@@ -1502,6 +1570,7 @@ function createLiveSession() {
 
             case 'audio':
               if (msg.data) {
+                dispatchPhase('kai_audio')
                 isWaitingAi.value = false
                 clearWaitingAiTimer()
                 expectingMoreChunks = true
@@ -1609,6 +1678,7 @@ function createLiveSession() {
               }
               isWaitingAi.value = false
         clearWaitingAiTimer()
+              dispatchPhase('kai_done')
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               // The turn ended, but input transcription can still trail in.
@@ -1705,6 +1775,7 @@ function createLiveSession() {
 
   const endCall = () => {
     isTalking.value = false
+    dispatchPhase('reset')
     status.value = 'idle'
     statusMessage.value = ''
     messages.value = []
@@ -1829,6 +1900,9 @@ function createLiveSession() {
 
   return {
     status: currentStatus,
+    phase,
+    phaseLabel: phaseLabelText,
+    phaseDotClass,
     conversationState,
     rawStatus: status,
     statusMessage,
