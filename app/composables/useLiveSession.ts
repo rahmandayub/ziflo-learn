@@ -591,9 +591,11 @@ function createLiveSession() {
       debugLog('activityStart.ignored', `reason=${reason} already-open=${Date.now() - activitySinceAt}ms`)
       return false
     }
-    ws.send(JSON.stringify({ type: 'turn_start' }))
-    activityOpen = true
+    // Allocate the id first: the frame must carry the same number the client
+    // logs, so both sides agree on turn identity (DEBUGGING-STANDARDS TRC-3).
     turnSeq++
+    ws.send(JSON.stringify({ type: 'turn_start', turn_id: turnSeq }))
+    activityOpen = true
     activitySinceAt = Date.now()
     console.log(`[LIVE] Turn start (${reason}): turn_start -> activityStart`)
     debugLog('activityStart', `reason=${reason} t=${new Date(activitySinceAt).toISOString()}`)
@@ -622,7 +624,7 @@ function createLiveSession() {
     }
     if (!activityOpen) return
     const held = activitySinceAt ? Date.now() - activitySinceAt : 0
-    ws.send(JSON.stringify({ type: 'turn_cancel' }))
+    ws.send(JSON.stringify({ type: 'turn_cancel', turn_id: turnSeq }))
     activityOpen = false
     resetActivityClock()
     console.log(`[LIVE] Turn cancelled (${reason}): turn_cancel -> activityEnd (response discarded)`)
@@ -640,7 +642,7 @@ function createLiveSession() {
     for (let i = 0; i < 3; i++) {
       ws.send(new Int16Array(1280).buffer as ArrayBuffer)
     }
-    ws.send(JSON.stringify({ type: 'turn_complete' }))
+    ws.send(JSON.stringify({ type: 'turn_complete', turn_id: turnSeq }))
     activityOpen = false
     const held = activitySinceAt ? Date.now() - activitySinceAt : 0
     resetActivityClock()
@@ -1357,7 +1359,14 @@ function createLiveSession() {
 
             case 'turn_complete':
               console.log('[LIVE] AI turn complete')
-              debugLog('reply.turn_complete', `turnSeq=${turnSeq}`)
+              // The server echoes the id it acted on. If it differs from ours,
+              // the two sides disagree about which turn this reply belongs to —
+              // surface it instead of silently trusting the local counter.
+              if (typeof msg.turn_id === 'number' && msg.turn_id !== turnSeq) {
+                debugLog('reply.turn_complete', `divergence server=${msg.turn_id} client=${turnSeq}`)
+              } else {
+                debugLog('reply.turn_complete', `turnSeq=${turnSeq}`)
+              }
               expectingMoreChunks = false
               if (aiGapTimer) {
                 clearTimeout(aiGapTimer)

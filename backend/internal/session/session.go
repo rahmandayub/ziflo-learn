@@ -179,6 +179,30 @@ func (s *Session) nextTurnID() int {
 	return s.turnSeq
 }
 
+// adoptTurnID makes the client's turn id authoritative, so a log line on either
+// side carries the same number (TRC-3). A missing id falls back to a local one
+// and is flagged; a backward id is adopted but flagged as divergence, because
+// silently accepting it would hide the client reloading mid-session (TRC-5).
+func (s *Session) adoptTurnID(clientID int) int {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+
+	if clientID <= 0 {
+		s.turnSeq++
+		s.debugf("turn_id_source=server_fallback turn=%d", s.turnSeq)
+		return s.turnSeq
+	}
+
+	diverged := clientID <= s.turnSeq
+	s.turnSeq = clientID
+	if diverged {
+		s.debugf("turn_id_divergence client_turn=%d (client id is authoritative)", clientID)
+	} else {
+		s.debugf("turn_id_source=client turn=%d", clientID)
+	}
+	return clientID
+}
+
 // currentTurnID returns the id of the turn currently being handled.
 func (s *Session) currentTurnID() int {
 	s.turnMu.Lock()
@@ -252,7 +276,7 @@ func (s *Session) getActivitySender() activitySender {
 // beginUserActivity sends activityStart to Gemini unless one is already open.
 // Returns true when a frame was actually written, so the caller can log the
 // real transition instead of every duplicate press.
-func (s *Session) beginUserActivity() bool {
+func (s *Session) beginUserActivity(clientTurnID int) bool {
 	s.activityOpenMu.Lock()
 	alreadyOpen := s.activityOpen
 	s.activityOpen = true
@@ -262,7 +286,7 @@ func (s *Session) beginUserActivity() bool {
 		s.debugf("activityStart ignored — activity already open (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
 		return false
 	}
-	turn := s.nextTurnID()
+	turn := s.adoptTurnID(clientTurnID)
 	s.markActivityStart(turn)
 	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
 	if sender := s.getActivitySender(); sender != nil {
@@ -605,17 +629,7 @@ func (s *Session) Start() {
 			})
 		},
 		OnTurnComplete: func() {
-			// turnComplete closes the aborted turn: stop suppressing from here.
-			if s.shouldDiscardResponse() {
-				s.logSuppressedReply("turn_complete")
-				s.setDiscardResponse(false)
-				log.Println("[SESSION] Discarded response for aborted turn (turn complete)")
-				return
-			}
-			log.Println("[SESSION] Gemini turn completed")
-			s.sendClientMessage(gemini.ServerMessage{
-				Type: "turn_complete",
-			})
+			s.handleTurnComplete()
 		},
 		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
 			if s.shouldDiscardResponse() {
@@ -823,7 +837,7 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 		// A real turn also lifts any leftover abort suppression.
 		s.debugf("client turn_start received (chunks=%d)", s.inChunkCount)
 		s.setDiscardResponse(false)
-		if s.beginUserActivity() {
+		if s.beginUserActivity(clientMsg.TurnID) {
 			log.Println("[SESSION] User speech start -> activityStart")
 		} else {
 			log.Println("[SESSION] turn_start ignored: user activity already open")
@@ -878,6 +892,24 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	if err := s.clientConn.WriteJSON(msg); err != nil {
 		log.Printf("[SESSION] Failed to send message to client: %v", err)
 	}
+}
+
+// handleTurnComplete forwards Gemini's turn completion to the browser, echoing
+// the turn id so the client can pair its turn with the server's answer (TRC-3).
+// Split out of the callback so the echo is testable without a live socket.
+func (s *Session) handleTurnComplete() {
+	// turnComplete closes the aborted turn: stop suppressing from here.
+	if s.shouldDiscardResponse() {
+		s.logSuppressedReply("turn_complete")
+		s.setDiscardResponse(false)
+		log.Println("[SESSION] Discarded response for aborted turn (turn complete)")
+		return
+	}
+	log.Println("[SESSION] Gemini turn completed")
+	s.sendClientMessage(gemini.ServerMessage{
+		Type:   "turn_complete",
+		TurnID: s.currentTurnID(),
+	})
 }
 
 // sendStatus emits a lifecycle frame carrying the session id. The first status

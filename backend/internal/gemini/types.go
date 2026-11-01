@@ -189,6 +189,10 @@ type ModelTurn struct {
 type ClientMessage struct {
 	Type string                 `json:"type"` // "setup", "audio_chunk", "ping"
 	Data map[string]interface{} `json:"data,omitempty"`
+	// TurnID is minted by the client and echoed by the server so both sides
+	// log the same number for one turn. Optional: older clients omit it and
+	// the backend allocates its own (DEBUGGING-STANDARDS TRC-3/TRC-5).
+	TurnID int `json:"turn_id,omitempty"`
 }
 
 type CorrectionDetail struct {
@@ -243,7 +247,10 @@ type ServerMessage struct {
 	// branches on this instead of parsing provider prose.
 	Code string `json:"code,omitempty"`
 	// SessionID lets a bug report be joined to server logs (DEBUGGING-STANDARDS TRC-2).
-	SessionID     string            `json:"session_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// TurnID is echoed on turn-scoped frames so the client can pair its turn
+	// with the server's answer (DEBUGGING-STANDARDS TRC-3).
+	TurnID        int               `json:"turn_id,omitempty"`
 	Data          string            `json:"data,omitempty"`           // base64 audio chunk
 	Speaker       string            `json:"speaker,omitempty"`        // "kai" | "user" for transcript messages
 	Original      string            `json:"original,omitempty"`       // for learning_feedback

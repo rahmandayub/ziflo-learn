@@ -864,9 +864,21 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 ### Phase 1 — Correlation (1–2 PRs) — 🟡 PARTIAL
 
 1. ✅ Mint `session_id` at upgrade; return it in the first `status` frame.
-2. ⬜ Client sends `turn_id` on turn signals; backend echoes and logs it.
+2. ✅ Client sends `turn_id` on turn signals; backend echoes and logs it.
 3. ⬜ Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
 4. ⬜ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
+
+**Phase 1b delivered (turn id):**
+- `ClientMessage.TurnID` / `ServerMessage.TurnID`, both `omitempty` so unrelated
+  frames are byte-identical on the wire.
+- The client allocates `turnSeq` **before** sending `turn_start` and includes
+  `turn_id` on `turn_start`, `turn_complete` and `turn_cancel`.
+- `Session.adoptTurnID` makes the client id authoritative. A missing id falls
+  back to a local one (`turn_id_source=server_fallback`); a backward id is
+  adopted but flagged (`turn_id_divergence`) rather than silently accepted.
+- `handleTurnComplete` echoes the id on the reply frame, and the browser
+  compares it with its own counter, logging a divergence instead of trusting
+  the local value.
 
 **Phase 1a delivered:**
 - `session.NewSession` mints a ULID (`internal/session/id.go`): 48-bit
