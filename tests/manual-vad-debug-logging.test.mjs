@@ -143,7 +143,7 @@ test('debug instrumentation does not alter the activity signals', () => {
   const ts = sessionTs()
 
   // The wire frames are untouched by the logging additions.
-  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)/, 'turn_start unchanged')
-  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_complete' \}\)\)/, 'turn_complete unchanged')
-  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_cancel' \}\)\)/, 'turn_cancel unchanged')
+  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_start', turn_id: turnSeq \}\)\)/, 'turn_start unchanged')
+  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_complete', turn_id: turnSeq \}\)\)/, 'turn_complete unchanged')
+  assert.match(ts, /ws\.send\(JSON\.stringify\(\{ type: 'turn_cancel', turn_id: turnSeq \}\)\)/, 'turn_cancel unchanged')
 })

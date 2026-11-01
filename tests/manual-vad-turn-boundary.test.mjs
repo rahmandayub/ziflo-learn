@@ -13,17 +13,17 @@ test('turn_start / turn_complete / turn_cancel are the only turn frames', () => 
 
   assert.match(
     code,
-    /const sendTurnStart = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)/,
+    /const sendTurnStart = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_start', turn_id: turnSeq \}\)\)/,
     'press must send turn_start'
   )
   assert.match(
     code,
-    /ws\.send\(JSON\.stringify\(\{ type: 'turn_complete' \}\)\)/,
+    /ws\.send\(JSON\.stringify\(\{ type: 'turn_complete', turn_id: turnSeq \}\)\)/,
     'release must send turn_complete'
   )
   assert.match(
     code,
-    /const cancelOpenTurn = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_cancel' \}\)\)/,
+    /const cancelOpenTurn = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_cancel', turn_id: turnSeq \}\)\)/,
     'an aborted turn must send turn_cancel'
   )
   // audioStreamEnd was the auto-VAD signal and must never be put on the wire.

@@ -251,7 +251,7 @@ test('PTT turn is voice-gated: pressing without speaking leaves no bubble and se
   )
   assert.match(
     composableContent,
-    /const sendTurnStart = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_start' \}\)\)[\s\S]*?activityOpen = true/,
+    /const sendTurnStart = \(reason: string\) => \{[\s\S]*?ws\.send\(JSON\.stringify\(\{ type: 'turn_start', turn_id: turnSeq \}\)\)[\s\S]*?activityOpen = true/,
     'sendTurnStart must send exactly one turn_start and mark the activity open'
   )
 
