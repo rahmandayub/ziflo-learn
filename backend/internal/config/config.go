@@ -20,6 +20,14 @@ type Config struct {
 	// Debug enables verbose manual-VAD diagnostics for live acceptance runs.
 	// Off by default; never logs audio content or user text.
 	Debug bool
+	// CorrectionMode selects how grammar feedback is produced:
+	//   "blocking"    - tool call blocks Kai's speech (the original behaviour)
+	//   "nonblocking" - same tool, declared NON_BLOCKING + SILENT scheduling, so
+	//                   Kai speaks while the correction is produced
+	//   "sidecar"     - no tool at all; a separate text model analyses the final
+	//                   transcript in parallel with the live session
+	// Empty defaults to blocking, so nothing changes unless explicitly opted in.
+	CorrectionMode string
 }
 
 func LoadConfig() *Config {
@@ -77,6 +85,27 @@ func LoadConfig() *Config {
 		MaxAudioBytes:  65536,
 		MaxSessionMins: 30,
 		Debug:          isDebugEnabled(),
+		CorrectionMode: correctionMode(),
+	}
+}
+
+// Correction modes. See Config.CorrectionMode.
+const (
+	CorrectionModeBlocking    = "blocking"
+	CorrectionModeNonBlocking = "nonblocking"
+	CorrectionModeSidecar     = "sidecar"
+)
+
+// correctionMode reads ZIFLO_CORRECTION_MODE. Unknown or empty means blocking,
+// so a typo can never silently switch the product to an unmeasured path.
+func correctionMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_CORRECTION_MODE"))) {
+	case CorrectionModeNonBlocking:
+		return CorrectionModeNonBlocking
+	case CorrectionModeSidecar:
+		return CorrectionModeSidecar
+	default:
+		return CorrectionModeBlocking
 	}
 }
 

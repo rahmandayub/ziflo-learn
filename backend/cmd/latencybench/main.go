@@ -59,6 +59,7 @@ func main() {
 	turns := flag.Int("turns", 20, "number of turns to measure")
 	audioPath := flag.String("audio", "", "16kHz mono s16le PCM file used as the user's speech")
 	delay := flag.Duration("delay", 0, "artificial tool-acknowledgement delay (0 = production)")
+	mode := flag.String("mode", "blocking", "correction path: blocking | nonblocking | sidecar")
 	label := flag.String("label", "run", "label for this run")
 	timeout := flag.Duration("timeout", 20*time.Second, "per-turn timeout")
 	flag.Parse()
@@ -91,6 +92,7 @@ func main() {
 		MaxTextLen:     500,
 		MaxAudioBytes:  65536,
 		MaxSessionMins: 30,
+		CorrectionMode: *mode,
 	}
 
 	// A real browser-side socket, so the session runs its real read loop.
@@ -154,12 +156,12 @@ func main() {
 
 	results := make([]sample, 0, *turns)
 	for i := 1; i <= *turns; i++ {
-		// Discard anything still arriving from the previous reply, otherwise
-		// its audio is counted as this turn's first byte (a bogus 0ms).
-		waitUntilQuiet(frames, 600*time.Millisecond, 5*time.Second)
+		// Clear only the previous reply's tail. runTurn waits for its own
+		// correction, so a long drain here would eat the next turn's frames.
+		drainTail(frames, 3*time.Second)
 		s := runTurn(browser, frames, pcm, i, *timeout)
 		if !s.hadAudio {
-			log.Printf("turn %d: no audio (skipped)", i)
+			log.Printf("turn %d: no audio (skipped) closed=%v tool=%v", i, s.turnClosed, s.hadToolCall)
 			continue
 		}
 		results = append(results, s)
@@ -169,7 +171,7 @@ func main() {
 		time.Sleep(700 * time.Millisecond)
 	}
 
-	report(*label, *delay, results)
+	report(*label, *mode, *delay, results)
 }
 
 func toolCallText(s sample) string {
@@ -209,6 +211,12 @@ func runTurn(ws *websocket.Conn, frames <-chan frame, pcm []byte, turnID int, ti
 
 	deadline := time.After(timeout)
 	for {
+		// Both the latency sample and the tool-call observation are in: done.
+		// A turn with no correction at all is bounded by the timeout, so a
+		// missing tool call is still measured honestly.
+		if out.hadAudio && out.turnClosed && out.hadToolCall {
+			return out
+		}
 		select {
 		case f, ok := <-frames:
 			if !ok {
@@ -222,39 +230,21 @@ func runTurn(ws *websocket.Conn, frames <-chan frame, pcm []byte, turnID int, ti
 				if !out.hadAudio {
 					out.firstAudioMS = time.Since(start).Milliseconds()
 					out.hadAudio = true
-					if out.turnClosed {
-						return out
-					}
 				}
 			case "learning_feedback":
-				if !out.hadToolCall {
+				// Attribute by turn id. Without this, a correction for the
+				// previous turn satisfies the wait and this turn's real
+				// correction is left in the channel (and mis-read next time).
+				if f.TurnID == turnID && !out.hadToolCall {
 					out.hadToolCall = true
 					out.toolCallMS = time.Since(start).Milliseconds()
 				}
 			case "turn_complete":
-				// The turn closed. Audio for it may still be arriving, so keep
-				// reading until the first chunk lands (or the timeout fires).
+				// The turn closed. Two things may still be in flight: the first
+				// audio chunk, and the correction frame (which can arrive well
+				// after turn_complete in async mode). Keep reading until both
+				// are observed, or the per-turn timeout fires.
 				out.turnClosed = true
-				if out.hadAudio {
-					// Give a late tool call a moment to be observed, so the
-					// "did the tool fire" column is honest.
-					grace := time.After(2500 * time.Millisecond)
-					for !out.hadToolCall {
-						select {
-						case f2, ok2 := <-frames:
-							if !ok2 {
-								return out
-							}
-							if f2.Type == "learning_feedback" {
-								out.hadToolCall = true
-								out.toolCallMS = time.Since(start).Milliseconds()
-							}
-						case <-grace:
-							return out
-						}
-					}
-					return out
-				}
 			case "error":
 				log.Printf("server error code=%s", f.Code)
 				return out
@@ -286,10 +276,16 @@ func waitForStatus(frames <-chan frame, want string, timeout time.Duration) bool
 	}
 }
 
-// waitUntilQuiet reads and discards frames until none arrive for `quiet` or
-// `max` elapses. Used between turns so a previous reply cannot be mistaken for
-// the next turn's first audio.
-func waitUntilQuiet(frames <-chan frame, quiet, max time.Duration) {
+// waitForReplyEnd discards frames until the previous reply is over.
+//
+// A quiet window alone is not enough: in non-blocking mode Kai keeps talking
+// across turns, so "no frames for 600ms" may never happen and leftover audio
+// would be counted as the next turn's first byte (the bogus 0ms readings).
+// Waiting for turn_complete and then a short tail is unambiguous.
+// drainTail clears trailing frames from the reply that just ended. Kept short:
+// runTurn already waits for its own correction, so anything still arriving here
+// belongs to the previous turn's audio, not to the next measurement.
+func drainTail(frames <-chan frame, max time.Duration) {
 	deadline := time.After(max)
 	for {
 		select {
@@ -297,9 +293,42 @@ func waitUntilQuiet(frames <-chan frame, quiet, max time.Duration) {
 			if !ok {
 				return
 			}
-			// Keep going: still noisy.
-		case <-time.After(quiet):
+		case <-time.After(250 * time.Millisecond):
 			return
+		case <-deadline:
+			return
+		}
+	}
+}
+
+func waitForReplyEnd(frames <-chan frame, max time.Duration) {
+	deadline := time.After(max)
+	sawComplete := false
+	for {
+		if sawComplete {
+			// Reply closed; drain a short tail of trailing frames.
+			tail := time.After(400 * time.Millisecond)
+			for {
+				select {
+				case _, ok := <-frames:
+					if !ok {
+						return
+					}
+				case <-tail:
+					return
+				case <-deadline:
+					return
+				}
+			}
+		}
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				return
+			}
+			if f.Type == "turn_complete" {
+				sawComplete = true
+			}
 		case <-deadline:
 			return
 		}
@@ -317,7 +346,7 @@ func drainFor(frames <-chan frame, d time.Duration) {
 	}
 }
 
-func report(label string, delay time.Duration, results []sample) {
+func report(label string, mode string, delay time.Duration, results []sample) {
 	if len(results) == 0 {
 		fmt.Printf("\n%s: no samples\n", label)
 		return
@@ -332,7 +361,7 @@ func report(label string, delay time.Duration, results []sample) {
 	}
 	sort.Slice(vals, func(i, j int) bool { return vals[i] < vals[j] })
 
-	fmt.Printf("\n=== %s (tool delay %s) ===\n", label, delay)
+	fmt.Printf("\n=== %s (mode %s, tool delay %s) ===\n", label, mode, delay)
 	fmt.Printf("samples          %d\n", len(vals))
 	fmt.Printf("median           %dms\n", percentile(vals, 50))
 	fmt.Printf("p95              %dms\n", percentile(vals, 95))

@@ -26,7 +26,28 @@ type FunctionDeclaration struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Parameters  *SchemaParameters `json:"parameters,omitempty"`
+	// Behavior selects blocking vs asynchronous execution. Empty means the
+	// model default. On gemini-3.8-live the default is NON_BLOCKING, which lets
+	// Kai keep speaking while the tool result is still being produced.
+	// https://ai.google.dev/gemini-api/docs/live-api/tools
+	Behavior string `json:"behavior,omitempty"`
 }
+
+// Function behaviors accepted by the Live API.
+const (
+	FunctionBehaviorBlocking    = "BLOCKING"
+	FunctionBehaviorNonBlocking = "NON_BLOCKING"
+)
+
+// FunctionResponseScheduling controls what the model does when a function
+// response arrives. SILENT means "do not speak about it" — the knowledge is
+// available later in the conversation but Kai never recites the correction.
+// https://ai.google.dev/gemini-api/docs/live-api/tools
+const (
+	SchedulingSilent    = "SILENT"
+	SchedulingWhenIdle  = "WHEN_IDLE"
+	SchedulingInterrupt = "INTERRUPT"
+)
 
 type SchemaParameters struct {
 	Type       string                    `json:"type"` // "OBJECT"
@@ -139,6 +160,11 @@ type FunctionResponse struct {
 	ID       string                 `json:"id"`
 	Name     string                 `json:"name,omitempty"`
 	Response map[string]interface{} `json:"response"`
+	// Scheduling is a TOP-LEVEL field of FunctionResponse in the Live API
+	// proto (FunctionResponseScheduling: SILENT | WHEN_IDLE | INTERRUPT).
+	// The SDK docs show it inside `response`, but on the wire it is a sibling
+	// of `response`; nesting it there is silently ignored.
+	Scheduling string `json:"scheduling,omitempty"`
 }
 
 // Gemini Live Response types

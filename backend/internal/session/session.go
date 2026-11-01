@@ -565,6 +565,10 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 	}
 	// Benchmark instrumentation only; zero in production.
 	client.SetToolResponseDelay(s.toolResponseDelay)
+	// Tool-call contract for this session (blocking by default).
+	if s.cfg != nil {
+		client.SetCorrectionMode(s.cfg.CorrectionMode)
+	}
 	if err := client.Connect(); err != nil {
 		return nil, err
 	}

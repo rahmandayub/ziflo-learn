@@ -63,6 +63,13 @@ type Client struct {
 	// benchmark (cmd/latencybench). Zero in production, where the response is
 	// acknowledged immediately to keep audio flowing.
 	toolResponseDelay time.Duration
+
+	// correctionMode selects the tool-call contract:
+	//   "nonblocking" -> declaration carries behavior NON_BLOCKING and the
+	//                    response is scheduled SILENT, so Kai keeps speaking and
+	//                    never recites the correction.
+	//   anything else -> the original blocking contract.
+	correctionMode string
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -82,6 +89,14 @@ func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Clie
 
 // SetLogger injects the sink. Callers set it once after construction.
 func (c *Client) SetLogger(l *obs.Logger) { c.log = l }
+
+// SetCorrectionMode selects the tool-call contract (see Client.correctionMode).
+func (c *Client) SetCorrectionMode(mode string) { c.correctionMode = mode }
+
+// nonBlockingCorrections reports whether the asynchronous contract is active.
+func (c *Client) nonBlockingCorrections() bool {
+	return c.correctionMode == "nonblocking"
+}
 
 // SetToolResponseDelay makes the tool acknowledgement wait before it is sent,
 // so the latency benchmark can measure a slow tool round-trip. Never used in
@@ -391,12 +406,20 @@ func (c *Client) sendRealtimeInput(label string, msg BidiRealtimeInputMessage) e
 }
 
 func (c *Client) buildTools() []Tool {
+	// NON_BLOCKING lets Kai speak while this runs. SILENT scheduling on the
+	// response keeps the correction out of his mouth: it is shown in the UI,
+	// never recited. Empty behavior keeps the original blocking contract.
+	behavior := ""
+	if c.nonBlockingCorrections() {
+		behavior = FunctionBehaviorNonBlocking
+	}
 	return []Tool{
 		{
 			FunctionDeclarations: []FunctionDeclaration{
 				{
 					Name:        "report_learning_feedback",
 					Description: "Analyze the learner's utterance for grammatical accuracy and learning feedback. Return the complete corrected sentence with error spans.",
+					Behavior:    behavior,
 					Parameters: &SchemaParameters{
 						Type: "OBJECT",
 						Properties: map[string]SchemaProperty{
@@ -670,18 +693,34 @@ func (c *Client) readLoop() {
 			c.logDebug("gemini.tool_call", "calls", len(resp.ToolCall.FunctionCalls))
 			var fnResponses []FunctionResponse
 			for _, fc := range resp.ToolCall.FunctionCalls {
-				fnResponses = append(fnResponses, FunctionResponse{
+				fr := FunctionResponse{
 					ID:       fc.ID,
 					Name:     fc.Name,
 					Response: map[string]interface{}{"status": "ok"},
-				})
+				}
+				if c.nonBlockingCorrections() {
+					// SILENT: the model may use the result later but must not
+					// speak about it now. This is what keeps the correction out
+					// of Kai's voice while he keeps talking.
+					fr.Scheduling = SchedulingSilent
+				}
+				fnResponses = append(fnResponses, fr)
 			}
-			// 1. Immediately acknowledge tool response(s) in a single batched frame
-			// (optionally delayed, benchmark only).
+			// 1. Acknowledge tool response(s) in a single batched frame.
+			// The benchmark can delay this to model a slow tool round-trip. The
+			// wait must not happen on the read loop: sleeping here would also
+			// stop audio from being read, which is a stalled server, not a slow
+			// tool — and it would corrupt every measurement.
 			if c.toolResponseDelay > 0 {
-				time.Sleep(c.toolResponseDelay)
-			}
-			if err := c.SendToolResponses(fnResponses); err != nil {
+				responses := fnResponses
+				delay := c.toolResponseDelay
+				go func() {
+					time.Sleep(delay)
+					if err := c.SendToolResponses(responses); err != nil {
+						c.logError("gemini.tool_response_failed", "err", err.Error())
+					}
+				}()
+			} else if err := c.SendToolResponses(fnResponses); err != nil {
 				c.logError("gemini.tool_response_failed", "err", err.Error())
 			}
 			// 2. Dispatch learning feedback callback(s)
