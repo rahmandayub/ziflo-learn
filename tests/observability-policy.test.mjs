@@ -105,7 +105,14 @@ test('backend log calls never pass payloads (log.Printf/Println/Fatalf/debugf)',
   const offenders = []
   for (const file of goSources()) {
     const src = readFileSync(file, 'utf8')
-    for (const call of extractCalls(src, ['log.Printf', 'log.Println', 'log.Print', 'log.Fatalf', 's.debugf'])) {
+    // Include the injected-sink helpers: a payload passed there is just as
+    // leaked as one passed to log.Printf.
+    const sinks = [
+      'log.Printf', 'log.Println', 'log.Print', 'log.Fatalf', 's.debugf',
+      'c.logDebug', 'c.logInfo', 'c.logWarn', 'c.logError',
+      's.log.Debug', 's.log.Info', 's.log.Warn', 's.log.Error',
+    ]
+    for (const call of extractCalls(src, sinks)) {
       const safe = src.slice(Math.max(0, call.offset - 200), call.offset).includes('log-safe:')
       if (safe) continue
       const hits = deniedTokens(call.text)
