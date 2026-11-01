@@ -20,7 +20,7 @@ const emit = defineEmits<{
 // (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
 // Settings entry points (WelcomeView row, footer gears) call the shared store
 // directly via native listeners, so ChatPage has no settings wiring at all.
-const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, sendText, startCall, targetLanguage, userLevel } =
+const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, targetLanguage, userLevel } =
   useLiveSession()
 
 const {
@@ -90,13 +90,28 @@ const displayedVolume = computed(() => {
 // mode-switch mid-hold cannot leave isTalking stuck true. Idle/error never
 // keys the mic (ws===null): footer stays visible but inert, Start CTA is
 // the entry point.
+// Tap mode: one tap toggles capture. A second toggle inside the debounce
+// window is dropped so a stray double-tap cannot open the mic twice.
+const TAP_TOGGLE_DEBOUNCE_MS = 250
+let lastToggleAt = 0
+
 const pressTalk = () => {
   if (status.value === 'idle' || status.value === 'error') return
   if (micMode.value === 'text') return
+  if (talkTrigger.value === 'tap') {
+    const now = Date.now()
+    if (now - lastToggleAt < TAP_TOGGLE_DEBOUNCE_MS) return
+    lastToggleAt = now
+    isTalking.value = !isTalking.value
+    return
+  }
   isTalking.value = true
 }
 
+// Hold mode releases; tap mode stops only on a deliberate tap. A pointerup
+// immediately after pointerdown is therefore a no-op in tap mode.
 const releaseTalk = () => {
+  if (talkTrigger.value === 'tap') return
   isTalking.value = false
 }
 
@@ -148,29 +163,51 @@ const onKeyDown = (e: KeyboardEvent) => {
 const onKeyUp = (e: KeyboardEvent) => {
   if (e.code !== 'Space') return
   if (!isTypingTarget(e.target)) e.preventDefault()
+  // Tap mode: keyup must not stop the capture (that would make Space behave
+  // like hold mode again). The next press toggles it off.
   releaseTalk()
 }
 
-// Global release backstop: pointer released off-button, or window blurred
-// mid-hold, must never leave a stuck PTT turn.
-const onGlobalRelease = () => {
+// Pointer released off-button during a HOLD must never leave a stuck turn.
+// Tap mode is excluded: pointerup lands right after pointerdown on the very
+// tap that started capture, so treating it as a release would cancel every
+// tap immediately. In tap mode the deliberate second tap is the only stop.
+const onGlobalPointerRelease = () => {
+  if (talkTrigger.value === 'tap') return
   if (isTalking.value) releaseTalk()
+}
+
+// Blur / tab-hide must never leave the mic open in EITHER mode. In tap mode
+// the user may not come back to tap stop, so end the turn: the isTalking
+// watcher then sends when speech was captured, or cancels cleanly.
+const onBlurStop = () => {
+  if (!isTalking.value) return
+  isTalking.value = false
+}
+
+// Mobile Safari does not reliably fire window blur on tab switch; visibility
+// is the dependable signal.
+const onVisibilityChange = () => {
+  if (typeof document === 'undefined') return
+  if (document.visibilityState === 'hidden') onBlurStop()
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
-  window.addEventListener('pointerup', onGlobalRelease)
-  window.addEventListener('mouseup', onGlobalRelease)
-  window.addEventListener('blur', onGlobalRelease)
+  window.addEventListener('pointerup', onGlobalPointerRelease)
+  window.addEventListener('mouseup', onGlobalPointerRelease)
+  window.addEventListener('blur', onBlurStop)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
-  window.removeEventListener('pointerup', onGlobalRelease)
-  window.removeEventListener('mouseup', onGlobalRelease)
-  window.removeEventListener('blur', onGlobalRelease)
+  window.removeEventListener('pointerup', onGlobalPointerRelease)
+  window.removeEventListener('mouseup', onGlobalPointerRelease)
+  window.removeEventListener('blur', onBlurStop)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   // Never leave a stuck PTT turn if unmounted mid-hold.
   isTalking.value = false
 })
@@ -267,6 +304,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               :is-muted="isMuted"
               :displayed-volume="displayedVolume"
               :ai-volume="aiVolume"
+              :talk-trigger="talkTrigger"
+              :allow-interruption="allowInterruption"
+              :tap-warning="tapWarning"
+              :notice="notice"
               :disabled="status === 'idle' || status === 'error'"
               @press-talk="pressTalk"
               @release-talk="releaseTalk"

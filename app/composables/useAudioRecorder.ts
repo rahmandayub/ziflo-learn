@@ -12,7 +12,13 @@ export function useAudioRecorder() {
   let animFrameId: number | null = null
   let vizBuffer: Uint8Array<ArrayBuffer> | null = null
 
-  const startRecording = async (onChunk: (pcmBuffer: ArrayBuffer, rms: number) => void) => {
+  // Optional: fired when the capture stream dies underneath us (device
+  // unplugged, permission revoked). MediaStreamTrack.onended is not universal,
+  // so useLiveSession also guards via visibilitychange and getUserMedia errors.
+  const startRecording = async (
+    onChunk: (pcmBuffer: ArrayBuffer, rms: number) => void,
+    onStreamEnded?: () => void
+  ) => {
     if (isRecording.value) return
 
     try {
@@ -60,6 +66,21 @@ export function useAudioRecorder() {
           onChunk(pcm, event.data.rms)
         }
       }
+
+      // Track-level death (unplug / OS revoke). Not fired on every platform, so
+      // it is one of several lost-mic fallbacks, never the only one.
+      mediaStream.getTracks().forEach((track) => {
+        track.onended = () => {
+          if (!isRecording.value) return
+          console.warn('[RECORDER] capture track ended — stopping')
+          stopRecording()
+          try {
+            onStreamEnded?.()
+          } catch (err) {
+            console.error('[RECORDER] onStreamEnded handler threw:', err)
+          }
+        }
+      })
 
       sourceNode.connect(workletNode)
 

@@ -2,6 +2,7 @@ import { ref, computed, watch } from 'vue'
 import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
 import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/utils/analysisValidator'
+import { evaluateTapTick } from '~/utils/tapTimers'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -184,6 +185,140 @@ function createLiveSession() {
   // Persist the gesture only. micMode is deliberately NOT persisted: a stored
   // 'text' value would strand users in typing mode after a reload.
   watch(talkTrigger, (value) => writeStoredTalkTrigger(value))
+
+  // ---- Tap-to-talk turn state -------------------------------------------
+  // All timing decisions live in utils/tapTimers.ts (pure, unit-tested).
+  const tapWarning = ref(false) // "Still there?" caption, cleared on voice
+  const notice = ref('') // transient user-facing message (cancel / cap)
+  let tapStartedAt = 0
+  let tapLastVoiceAt = 0
+  let tapOverKai = false
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearNoticeTimer = () => {
+    if (noticeTimer !== null) {
+      clearTimeout(noticeTimer)
+      noticeTimer = null
+    }
+  }
+
+  // Short-lived message under the mic. Auto-clears so it never sticks.
+  const showNotice = (message: string) => {
+    notice.value = message
+    clearNoticeTimer()
+    noticeTimer = setTimeout(() => {
+      noticeTimer = null
+      notice.value = ''
+    }, 4000)
+  }
+
+  const resetTapState = () => {
+    tapStartedAt = 0
+    tapLastVoiceAt = 0
+    tapOverKai = false
+    tapWarning.value = false
+    clearNoticeTimer()
+    notice.value = ''
+  }
+
+  // Message the cancel path should surface. Set by the caller, consumed once.
+  let pendingCancelNotice = ''
+
+  // Cancel a tap turn WITHOUT touching the network: no silence frames, no
+  // turn_complete. The isTalking watcher owns the cleanup so there is exactly
+  // one cancel path (it is async, so the notice is carried over, not lost).
+  const finalizeTapCancel = () => {
+    isWaitingAi.value = false
+    clearWaitingAiTimer()
+    dropEmptyVoicePlaceholders()
+    syncTranscript()
+    resetInterruptState()
+    const message = pendingCancelNotice
+    pendingCancelNotice = ''
+    resetTapState()
+    if (message) showNotice(message)
+    console.log('[LIVE][tap] turn cancelled')
+  }
+
+  const cancelTapTurn = (message?: string) => {
+    if (message) pendingCancelNotice = message
+    if (isTalking.value) {
+      isTalking.value = false // watcher runs finalizeTapCancel
+      return
+    }
+    finalizeTapCancel() // already stopped: clean up inline
+  }
+
+  // Lost microphone (unplug / revoked permission / dead track). Every path must
+  // stop capture and return to idle: never leave the UI stuck in recording.
+  const handleStreamEnded = () => {
+    console.warn('[LIVE] microphone stream ended — returning to idle')
+    const hadTurn = isTalking.value
+    isTalking.value = false
+    if (hadTurn) {
+      // Never fabricate a turn end for audio the backend never received.
+      pendingCancelNotice = 'Microphone disconnected. Tap to try again'
+      finalizeTapCancel()
+    }
+    openTurnActive = false
+    openSentCount = 0
+    openGatedCount = 0
+    pttChunkCount = 0
+    pttVoicedCount = 0
+    droppedChunkCount = 0
+    resetTapState()
+    try {
+      recorder.stopRecording()
+    } catch {}
+    showNotice('Microphone disconnected. Tap to try again')
+  }
+
+  // Why the next turn is ending, so the single send path can log/label it.
+  // Set by tap auto-stop; cleared whenever a turn ends or starts.
+  let pendingTurnEndReason = ''
+
+  // Evaluate tap timing for this chunk. Returns true when the turn must end
+  // now (the caller then clears isTalking and lets the watcher send/cancel).
+  // Timers stay disarmed until the first voiced chunk (see tapTimers.ts).
+  const tickTapTimers = (rms: number, now: number): boolean => {
+    if (talkTrigger.value !== 'tap' || !isTalking.value) return false
+    if (rms >= MIN_SPEECH_RMS) {
+      // Speech resumed: reset the silence clock and drop the warning.
+      tapLastVoiceAt = now
+      tapWarning.value = false
+    }
+    const tick = evaluateTapTick({
+      now,
+      startedAt: tapStartedAt,
+      lastVoiceAt: tapLastVoiceAt,
+      overKai: tapOverKai,
+    })
+    switch (tick) {
+      case 'warn':
+        if (!tapWarning.value) {
+          tapWarning.value = true
+          console.log('[LIVE][tap] 3s silence — warning shown')
+        }
+        return false
+      case 'end-silence':
+        pendingTurnEndReason = 'tap-silence'
+        isTalking.value = false
+        return true
+      case 'end-max':
+        pendingTurnEndReason = 'tap-max-duration'
+        isTalking.value = false
+        showNotice('Recording limit reached — sending what we got')
+        return true
+      case 'cancel-no-speech':
+        cancelTapTurn("Didn't catch that. Tap to try again")
+        return true
+      case 'cancel-barge-silence':
+        cancelTapTurn("Didn't catch that. Tap to try again")
+        return true
+      default:
+        return false
+    }
+  }
 
   let ws: WebSocket | null = null
   let pttChunkCount = 0
@@ -385,6 +520,11 @@ function createLiveSession() {
     ws.send(JSON.stringify({ type: 'turn_complete' }))
     console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete`)
     resetInterruptState()
+    // Tap bookkeeping must not survive the turn that just ended.
+    tapStartedAt = 0
+    tapLastVoiceAt = 0
+    tapOverKai = false
+    tapWarning.value = false
     isWaitingAi.value = true
     clearWaitingAiTimer()
     waitingAiTimer = setTimeout(() => {
@@ -438,7 +578,11 @@ function createLiveSession() {
       if (newVal) isTalking.value = false
       return
     }
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      // Socket died mid-turn: never leave the UI stuck in recording.
+      if (oldVal && !newVal) resetTapState()
+      return
+    }
     if (!oldVal && newVal) {
       isWaitingAi.value = false
       clearWaitingAiTimer()
@@ -447,6 +591,12 @@ function createLiveSession() {
       // PTT pressed — notify backend (diagnostic + future manual-VAD hook).
       // No user bubble yet: a press that carries no voice must stay invisible.
       console.log('[LIVE] PTT pressed. Sending turn_start...')
+      // Tap bookkeeping: timers stay disarmed until the first voiced chunk.
+      tapStartedAt = Date.now()
+      tapLastVoiceAt = 0
+      tapOverKai = player.isPlaying.value
+      tapWarning.value = false
+      pendingTurnEndReason = ''
       currentTurnSuggestions.value = null
       pttChunkCount = 0
       pttVoicedCount = 0
@@ -457,6 +607,9 @@ function createLiveSession() {
       // Guard: ignore mode-switch releases. A hold that never carried voice is
       // cancelled outright, so silence never becomes a turn Kai has to answer.
       if (micMode.value !== 'push_to_talk') return
+      // Tap auto-stop reasons (silence / max duration) arrive via the tick.
+      const reason = pendingTurnEndReason || 'ptt-release'
+      pendingTurnEndReason = ''
       if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS) {
         console.log(`[LIVE] PTT released with no sustained voice (${pttChunkCount} chunks, ${pttVoicedCount} voiced, ${droppedChunkCount} dropped) — cancelling turn`)
         isWaitingAi.value = false
@@ -464,10 +617,18 @@ function createLiveSession() {
         dropEmptyVoicePlaceholders()
         syncTranscript()
         resetInterruptState()
+        // Tap mode gets a light message; hold mode stays silent as before.
+        const message =
+          pendingCancelNotice ||
+          (talkTrigger.value === 'tap' ? "Didn't catch that. Tap to try again" : '')
+        pendingCancelNotice = ''
+        resetTapState()
+        if (message) showNotice(message)
         return
       }
       console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${pttVoicedCount} voiced, ${droppedChunkCount} dropped while idle). Sending trailing silence + audioStreamEnd...`)
-      sendTurnEnd('ptt-release')
+      tapWarning.value = false
+      sendTurnEnd(reason)
     }
   })
 
@@ -486,6 +647,20 @@ function createLiveSession() {
     openGatedCount = 0
     resetInterruptState()
     console.log(`[LIVE] micMode -> ${micMode.value}, open-mic turn state reset`)
+  })
+
+  // Switching Hold<->Tap mid-capture must end the turn cleanly, exactly like a
+  // mode switch: the new gesture must not inherit an open microphone.
+  watch(talkTrigger, (next, prev) => {
+    if (next === prev) return
+    if (isTalking.value) {
+      // Drop isTalking and let the isTalking watcher send (if voice was
+      // captured) or cancel — switching gesture must never discard speech.
+      console.log(`[LIVE] talkTrigger -> ${next} while recording — ending turn`)
+      isTalking.value = false
+    } else {
+      resetTapState()
+    }
   })
 
   // Server turn state stays true across inter-chunk network gaps so the
@@ -648,6 +823,13 @@ function createLiveSession() {
         }
 
         if (micMode.value === 'push_to_talk') {
+          // Tap mode timing runs before the gate so silence/no-voice guards
+          // still advance while no audio is forwarded. It may end the turn,
+          // which flips isTalking (watcher sends or cancels).
+          if (talkTrigger.value === 'tap' && isTalking.value) {
+            if (tickTapTimers(rms, Date.now())) return
+          }
+
           // In push-to-talk, only send when user is holding the button
           if (isTalking.value) {
             // User is speaking: if Kai audio is not physically playing, clear lingering AI turn state
@@ -664,6 +846,13 @@ function createLiveSession() {
             if (player.isPlaying.value) {
               if (!allowInterruption.value) {
                 droppedChunkCount++
+                // Tap mode: the tap was accepted but cannot barge in. Tell the
+                // user why instead of failing silently, then cancel the turn so
+                // the mic does not sit open while Kai talks.
+                if (talkTrigger.value === 'tap') {
+                  cancelTapTurn('Kai is speaking. Turn on Interrupt in Settings to talk over Kai')
+                  return
+                }
                 if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
                   console.log('[LIVE] PTT blocked: interruption OFF and Kai is speaking')
                 }
@@ -677,6 +866,8 @@ function createLiveSession() {
                 droppedChunkCount++
                 return
               }
+              // tryBargeIn stops local playback before returning true, so Kai's
+              // audio is already cut here — mic chunks are forwarded after.
             }
             pttChunkCount++
             // Leading silence is still streamed (ASR needs the speech onset),
@@ -790,7 +981,7 @@ function createLiveSession() {
         if (openGatedCount <= 2 || openGatedCount % 200 === 0) {
           console.log(`[LIVE][open-mic] gated silence (rms=${rms.toFixed(4)} < ${thresh}, ${openGatedCount} gated)`)
         }
-      })
+      }, handleStreamEnded)
 
       // 3. Connect WebSocket to Go backend with target language, level,
       // voice, persona + dynamic topic query params
@@ -1122,6 +1313,12 @@ function createLiveSession() {
       openSentCount = 0
       openGatedCount = 0
     }
+    // Tap mode: no chunks reach the callback while muted, so the silence
+    // timer would freeze and leave the mic "recording" forever.
+    if (talkTrigger.value === 'tap' && isTalking.value) {
+      console.log('[LIVE][tap] muted mid-turn — ending turn')
+      isTalking.value = false
+    }
   })
 
   const sendText = (text: string) => {
@@ -1172,6 +1369,8 @@ function createLiveSession() {
     micMode,
     talkTrigger,
     isTalking,
+    tapWarning,
+    notice,
     noiseThreshold,
     allowInterruption,
     isMuted: recorder.isMuted,
