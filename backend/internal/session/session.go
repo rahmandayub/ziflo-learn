@@ -60,6 +60,9 @@ type Session struct {
 	discardResponseMu    sync.Mutex
 	// Test seam: when set, manual-VAD frames go here instead of the live client.
 	activitySender activitySender
+	// Test seam: when set, browser frames go here instead of the socket, so a
+	// test can model a slow consumer without depending on OS buffer sizes.
+	clientWrite func(gemini.ServerMessage) error
 	// Debug diagnostics (ZIFLO_DEBUG). Turn ids let a live acceptance run line
 	// up client, backend and Gemini events without any audio content.
 	turnMu        sync.Mutex
@@ -742,19 +745,7 @@ func (s *Session) Start() {
 			s.handleTurnComplete()
 		},
 		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
-			if s.shouldDiscardResponse() {
-				s.logSuppressedReply("learning_feedback")
-				return
-			}
-			// Correction delivery must never sit on the Gemini read loop: a slow
-			// or stalled browser socket would otherwise delay the next audio
-			// frame and the learner would hear Kai pause. Hand it to a bounded
-			// goroutine with its own panic boundary (ERR-7) and let the UI
-			// attach it to the turn it names when it lands.
-			turnID := s.lastCompletedTurnID()
-			s.safeGo("session.learning_feedback", func() {
-				s.handleLearningFeedbackForTurn(turnID, data)
-			}, nil)
+			s.dispatchLearningFeedback(data)
 		},
 		OnError: func(err error) {
 			s.handleTransportError(err)
@@ -982,6 +973,23 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 	}
 }
 
+// dispatchLearningFeedback hands one correction payload to a goroutine and
+// returns immediately. Correction delivery must never sit on the Gemini read
+// loop: a slow or stalled browser socket would otherwise delay the next audio
+// frame and the learner would hear Kai pause. The goroutine carries its own
+// panic boundary (ERR-7) and the UI attaches the payload to the turn it names
+// whenever it lands.
+func (s *Session) dispatchLearningFeedback(data gemini.LearningFeedbackData) {
+	if s.shouldDiscardResponse() {
+		s.logSuppressedReply("learning_feedback")
+		return
+	}
+	turnID := s.lastCompletedTurnID()
+	s.safeGo("session.learning_feedback", func() {
+		s.handleLearningFeedbackForTurn(turnID, data)
+	}, nil)
+}
+
 // handleLearningFeedback forwards one correction stamped with the turn that
 // most recently closed (the utterance the model analysed).
 func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
@@ -1024,14 +1032,24 @@ func (s *Session) handleLearningFeedbackForTurn(turnID int, data gemini.Learning
 }
 
 func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
+	write := s.clientWrite
+	if write == nil {
+		write = s.writeClientFrame
+	}
+	if err := write(msg); err != nil {
+		log.Printf("[SESSION] Failed to send message to client: %v", err)
+	}
+}
+
+// writeClientFrame is the real browser write. It is serialised so two frames
+// cannot interleave on one socket.
+func (s *Session) writeClientFrame(msg gemini.ServerMessage) error {
 	s.clientMu.Lock()
 	defer s.clientMu.Unlock()
 	if s.isSessionClosed() || s.clientConn == nil {
-		return
+		return nil
 	}
-	if err := s.clientConn.WriteJSON(msg); err != nil {
-		log.Printf("[SESSION] Failed to send message to client: %v", err)
-	}
+	return s.clientConn.WriteJSON(msg)
 }
 
 // handleTurnComplete forwards Gemini's turn completion to the browser, echoing
