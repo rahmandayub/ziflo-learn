@@ -6,6 +6,10 @@ export interface SavedCorrection {
   corrected: string
   explanation: string
   explanationId?: string
+  category?: string
+  whyWrong?: string
+  rule?: string
+  likely_stt_error?: boolean
   savedAt: number
   sessionId?: string
 }
@@ -80,7 +84,16 @@ export function useSavedCorrections() {
     explanation?: string
     explanationId?: string
     sessionId?: string
-  }): SavedCorrection => {
+    category?: string
+    whyWrong?: string
+    rule?: string
+    likely_stt_error?: boolean
+  }): SavedCorrection | null => {
+    // Tahap-2: STT-misheard items are never saved by default.
+    if ((data as any).likely_stt_error === true || (data as any).likelySttError === true) {
+      console.warn('[useSavedCorrections] Refused to save likely STT mishearing')
+      return null
+    }
     const existing = findSaved(data.original, data.corrected)
     if (existing) return existing
 
@@ -88,8 +101,11 @@ export function useSavedCorrections() {
       id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       original: data.original.trim(),
       corrected: data.corrected.trim(),
-      explanation: data.explanation?.trim() || '',
+      explanation: data.explanation?.trim() || data.whyWrong?.trim() || data.rule?.trim() || '',
       explanationId: data.explanationId?.trim(),
+      ...(data.category ? { category: data.category } : {}),
+      ...(data.whyWrong ? { whyWrong: data.whyWrong } : {}),
+      ...(data.rule ? { rule: data.rule } : {}),
       savedAt: Date.now(),
       sessionId: data.sessionId,
     }
@@ -125,13 +141,20 @@ export function useSavedCorrections() {
     explanation?: string
     explanationId?: string
     sessionId?: string
+    category?: string
+    whyWrong?: string
+    rule?: string
+    likely_stt_error?: boolean
   }): boolean => {
+    if ((data as any).likely_stt_error === true || (data as any).likelySttError === true) {
+      return false
+    }
     if (isSaved(data.original, data.corrected)) {
       remove({ original: data.original, corrected: data.corrected })
       return false
     } else {
-      save(data)
-      return true
+      const saved = save(data)
+      return saved !== null
     }
   }
 

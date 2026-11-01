@@ -69,7 +69,8 @@ test('parseAndValidateAnalysis correctly parses valid multi-error sentence', () 
   assert.equal(result.status, 'corrected')
   assert.equal(result.corrected_full, "I am usually a night owl, but I'm enjoying being a morning person.")
   assert.equal(result.errors.length, 2)
-  assert.equal(result.errors[0].category, 'missing_verb')
+  // Tahap-2: legacy missing_verb normalizes to missing_word.
+  assert.equal(result.errors[0].category, 'missing_word')
   assert.equal(result.errors[1].category, 'verb_form')
 })
 

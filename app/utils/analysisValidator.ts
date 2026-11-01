@@ -1,23 +1,76 @@
 export type ErrorCategory =
   | 'verb_form'
-  | 'missing_verb'
-  | 'article'
   | 'preposition'
+  | 'article'
+  | 'word_form'
+  | 'word_choice'
+  | 'contraction'
+  | 'plural'
   | 'word_order'
+  | 'missing_word'
+  | 'polite_phrase'
+  | 'spelling'
+  | 'vocabulary'
+  | 'other'
+  // Legacy aliases (accepted on input, never produced after normalize).
+  | 'missing_verb'
   | 'tense'
   | 'agreement'
-  | 'word_choice'
-  | 'spelling'
-  | 'other'
 
 export interface ErrorSpan {
   span_original: string
   span_corrected: string
   category: ErrorCategory
   rule: string
+  why_wrong?: string
+  confidence?: number
+  likely_stt_error?: boolean
   example_correct: string
   example_incorrect: string
   rule_id_hint?: string
+  // Tahap-2 canonical aliases (backend may send original/corrected).
+  original?: string
+  corrected?: string
+}
+
+export const MIN_CORRECTION_CONFIDENCE = 0.6
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  verb_form: 'Verb Form',
+  preposition: 'Preposition',
+  article: 'Article',
+  word_form: 'Word Form',
+  word_choice: 'Word Choice',
+  contraction: 'Contraction',
+  plural: 'Plural',
+  word_order: 'Word Order',
+  missing_word: 'Missing Word',
+  polite_phrase: 'Polite Phrase',
+  spelling: 'Spelling',
+  vocabulary: 'Vocabulary',
+  other: 'Grammar',
+}
+
+export function categoryLabel(cat?: string): string {
+  if (!cat) return CATEGORY_LABELS.other
+  const norm = normalizeCategory(cat)
+  return CATEGORY_LABELS[norm] || CATEGORY_LABELS.other
+}
+
+function sanitizeFrag(s: string): string {
+  return (s || '').trim().toLowerCase().replace(/^[.!?,;:"'“”‘’\s]+|[.!?,;:"'“”‘’\s]+$/g, '')
+}
+
+export function isDuplicateWordCorrection(original: string, corrected: string): boolean {
+  if (original && sanitizeFrag(original) === sanitizeFrag(corrected)) return true
+  const tokens = (corrected || '').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const seen: Record<string, number> = {}
+  for (const tok of tokens) {
+    if (tok.length < 3) continue
+    seen[tok] = (seen[tok] || 0) + 1
+    if (seen[tok] >= 2) return true
+  }
+  return false
 }
 
 export interface TurnAnalysis {
@@ -81,16 +134,27 @@ export function validateStage1Suggestion(text: string): string {
 
 const VALID_CATEGORIES: Set<string> = new Set([
   'verb_form',
-  'missing_verb',
-  'article',
   'preposition',
-  'word_order',
-  'tense',
-  'agreement',
+  'article',
+  'word_form',
   'word_choice',
+  'contraction',
+  'plural',
+  'word_order',
+  'missing_word',
+  'polite_phrase',
   'spelling',
+  'vocabulary',
   'other',
 ])
+
+const LEGACY_CATEGORY_MAP: Record<string, ErrorCategory> = {
+  missing_verb: 'missing_word',
+  tense: 'verb_form',
+  agreement: 'verb_form',
+  grammar: 'verb_form',
+  verb: 'verb_form',
+}
 
 export function normalizeCategory(cat?: string): ErrorCategory {
   if (!cat) return 'other'
@@ -98,8 +162,8 @@ export function normalizeCategory(cat?: string): ErrorCategory {
   if (VALID_CATEGORIES.has(lower)) {
     return lower as ErrorCategory
   }
-  if (lower === 'grammar' || lower === 'verb') return 'verb_form'
-  if (lower === 'vocabulary') return 'word_choice'
+  if (LEGACY_CATEGORY_MAP[lower]) return LEGACY_CATEGORY_MAP[lower]
+  if (lower === 'vocab') return 'vocabulary'
   return 'other'
 }
 
@@ -127,29 +191,39 @@ export function parseAndValidateAnalysis(raw: any, userText: string): TurnAnalys
   const rawCorrectedFull = typeof raw.corrected_full === 'string' ? raw.corrected_full.trim() : ''
   const correctedFull = rawCorrectedFull || orig
 
-  // Parse errors list
+  // Parse errors list (Tahap-2 keys original/corrected + legacy span_*).
   const errorsList: ErrorSpan[] = []
+  const pushError = (e: any) => {
+    if (!e || typeof e !== 'object') return
+    let spanOrig = typeof e.span_original === 'string' ? e.span_original.trim() : ''
+    let spanCorr = typeof e.span_corrected === 'string' ? e.span_corrected.trim() : ''
+    if (!spanOrig && typeof e.original === 'string') spanOrig = e.original.trim()
+    if (!spanCorr && typeof e.corrected === 'string') spanCorr = e.corrected.trim()
+    if (!spanOrig && !spanCorr) return
+    const confidence = typeof e.confidence === 'number' ? e.confidence : undefined
+    const likelyStt = e.likely_stt_error === true || (e as any).likelySttError === true
+    const whyWrong = typeof e.why_wrong === 'string' ? e.why_wrong.trim() : (typeof (e as any).whyWrong === 'string' ? (e as any).whyWrong.trim() : '')
+    errorsList.push({
+      span_original: spanOrig,
+      span_corrected: spanCorr,
+      category: normalizeCategory(e.category),
+      rule: typeof e.rule === 'string' ? e.rule.trim() : (typeof e.feedback === 'string' ? e.feedback.trim() : ''),
+      ...(whyWrong ? { why_wrong: whyWrong } : {}),
+      ...(confidence !== undefined ? { confidence } : {}),
+      ...(likelyStt ? { likely_stt_error: true } : {}),
+      example_correct: typeof e.example_correct === 'string' ? e.example_correct.trim() : '',
+      example_incorrect: typeof e.example_incorrect === 'string' ? e.example_incorrect.trim() : '',
+      ...(typeof e.rule_id_hint === 'string' && e.rule_id_hint.trim() ? { rule_id_hint: e.rule_id_hint.trim() } : {}),
+      ...(typeof e.original === 'string' && e.original.trim() ? { original: e.original.trim() } : {}),
+      ...(typeof e.corrected === 'string' && e.corrected.trim() ? { corrected: e.corrected.trim() } : {}),
+    })
+  }
   if (Array.isArray(raw.errors)) {
-    for (const e of raw.errors) {
-      if (!e || typeof e !== 'object') continue
-      const spanOrig = typeof e.span_original === 'string' ? e.span_original.trim() : ''
-      const spanCorr = typeof e.span_corrected === 'string' ? e.span_corrected.trim() : ''
-      if (!spanOrig && !spanCorr) continue
-
-      errorsList.push({
-        span_original: spanOrig,
-        span_corrected: spanCorr,
-        category: normalizeCategory(e.category),
-        rule: typeof e.rule === 'string' ? e.rule.trim() : (typeof e.feedback === 'string' ? e.feedback.trim() : ''),
-        example_correct: typeof e.example_correct === 'string' ? e.example_correct.trim() : '',
-        example_incorrect: typeof e.example_incorrect === 'string' ? e.example_incorrect.trim() : '',
-        ...(typeof e.rule_id_hint === 'string' && e.rule_id_hint.trim() ? { rule_id_hint: e.rule_id_hint.trim() } : {}),
-      })
-    }
+    for (const e of raw.errors) pushError(e)
   } else if (raw.correction && typeof raw.correction === 'object') {
     // Backward compatibility with single-correction payload
-    const spanOrig = typeof raw.correction.original === 'string' ? raw.correction.original.trim() : ''
-    const spanCorr = typeof raw.correction.replacement === 'string' ? raw.correction.replacement.trim() : ''
+    const spanOrig = typeof raw.correction.original === 'string' ? raw.correction.original.trim() : (typeof raw.correction.span_original === 'string' ? raw.correction.span_original.trim() : '')
+    const spanCorr = typeof raw.correction.replacement === 'string' ? raw.correction.replacement.trim() : (typeof raw.correction.span_corrected === 'string' ? raw.correction.span_corrected.trim() : '')
     if (spanOrig && spanCorr) {
       errorsList.push({
         span_original: spanOrig,
@@ -162,15 +236,34 @@ export function parseAndValidateAnalysis(raw: any, userText: string): TurnAnalys
     }
   }
 
+  // Tahap-2 quality filter (mirrors backend FilterCorrections).
+  const kept = errorsList.filter((e) => {
+    if (e.likely_stt_error) return false
+    if (typeof e.confidence === 'number' && e.confidence < MIN_CORRECTION_CONFIDENCE) return false
+    if (e.span_original && sanitizeFrag(e.span_original) === sanitizeFrag(e.span_corrected)) return false
+    if (isDuplicateWordCorrection(e.span_original, e.span_corrected)) return false
+    return true
+  }).slice(0, 2)
+
   const isIdentical = orig.toLowerCase() === correctedFull.toLowerCase()
 
   // 2. Validation step:
   // If corrected_full equals original:
   if (isIdentical) {
     // If errors were listed but corrected_full is identical, that's a contradictory / broken correction
-    if (errorsList.length > 0) {
+    if (kept.length > 0) {
       return null
     }
+    return {
+      status: 'correct',
+      original: orig,
+      corrected_full: orig,
+      errors: [],
+    }
+  }
+
+  // Dropped-noise path: model claimed corrections but all were STT/low-quality.
+  if (errorsList.length > 0 && kept.length === 0) {
     return {
       status: 'correct',
       original: orig,
@@ -190,12 +283,12 @@ export function parseAndValidateAnalysis(raw: any, userText: string): TurnAnalys
   }
 
   // If errors are listed, verify that corrected_full reflects changes
-  if (errorsList.length > 0) {
+  if (kept.length > 0) {
     return {
       status: 'corrected',
       original: orig,
       corrected_full: correctedFull,
-      errors: errorsList,
+      errors: kept,
     }
   }
 

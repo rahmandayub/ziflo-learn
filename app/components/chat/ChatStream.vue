@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
-import { splitFullCorrection } from '~/utils/analysisValidator'
+import { splitFullCorrection, categoryLabel } from '~/utils/analysisValidator'
 
 const props = withDefaults(
   defineProps<{
@@ -28,7 +28,9 @@ const shouldShowFeedback = computed(() => !isRecording.value && !props.hintOpen)
 
 const formatCategoryChip = (msg: ChatMsg): string => {
   const raw = msg.analysis?.errors[0]?.category || msg.correction?.category || 'grammar'
-  return raw.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  // categoryLabel maps to Title Case; keep word-boundary capitalization as
+  // defense so custom/legacy categories still render as separate words.
+  return categoryLabel(raw).replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
 const getCorrectionSegments = (msg: ChatMsg) => {
@@ -138,7 +140,7 @@ onMounted(() => {
               <div
                 :id="'msg-' + msg.id"
                 tabindex="-1"
-                class="bg-surface-soft text-ink/90 border border-border/60 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="bg-surface-soft text-ink/90 border border-border/60 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-0 max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :class="[msg.streaming ? 'border-coral/60 ring-2 ring-coral/10' : '', isRecording ? 'opacity-70' : '']"
               >
                 <div
@@ -165,7 +167,7 @@ onMounted(() => {
                   </div>
                   <button
                     type="button"
-                    class="mt-1.5 flex flex-col gap-1 w-full text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-white/60 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                    class="mt-1.5 flex flex-col gap-1 w-auto max-w-full self-stretch text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-white/60 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                     title="See explanation in Live Notes"
                     :aria-label="'See explanation for ' + formatCategoryChip(msg) + ' in Live Notes'"
                     @click="emit('seek-correction', msg.id)"

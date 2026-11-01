@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
-import { splitFullCorrection, type ErrorSpan } from '~/utils/analysisValidator'
+import { splitFullCorrection, normalizeCategory, categoryLabel, type ErrorSpan } from '~/utils/analysisValidator'
 
 const props = withDefaults(
   defineProps<{
@@ -53,19 +53,34 @@ const isMsgSaved = (m: ChatMsg): boolean => {
   return isSaved(m.correction.original, m.correction.replacement)
 }
 
+const isSTTError = (m: ChatMsg): boolean => {
+  const err: any = (m.analysis?.errors[0] as any) || {}
+  return err.likely_stt_error === true || (m as any).likely_stt_error === true
+}
+
 const toggleSave = (m: ChatMsg) => {
+  // Tahap-2: STT-misheard items are never saved by default.
+  if (isSTTError(m)) {
+    showToast('Not saved — maybe misheard')
+    return
+  }
   const orig = m.analysis?.original || m.correction?.original || m.text
   const corr = m.analysis?.corrected_full || m.correction?.replacement || ''
+  const err: any = m.analysis?.errors[0] as any
+  const whyWrong: string | undefined = err?.why_wrong
   const rule = m.analysis?.errors[0]?.rule || m.feedback || ''
   const ruleId = m.analysis?.errors[0]?.rule_id_hint
+  const category = m.analysis?.errors[0]?.category || (m.correction as any)?.category
   const wasSaved = isMsgSaved(m)
 
   toggle({
     original: orig,
     corrected: corr,
-    explanation: rule,
+    explanation: whyWrong || rule,
     ...(ruleId ? { explanationId: ruleId } : {}),
-  })
+    ...(category ? { category } : {}),
+    ...(whyWrong && rule && whyWrong !== rule ? { whyWrong, rule } : {}),
+  } as any)
 
   showToast(wasSaved ? 'Removed from saved' : 'Saved to practice list')
 }
@@ -90,7 +105,9 @@ const scrollToMessage = (messageId: number) => {
 
 const formatCategory = (cat?: string): string => {
   if (!cat) return 'GRAMMAR'
-  return cat.replace('_', ' ').toUpperCase()
+  const norm = normalizeCategory(cat)
+  const label = categoryLabel(norm)
+  return label.toUpperCase()
 }
 
 const getPanelSegments = (msg: ChatMsg) => {
@@ -131,13 +148,27 @@ const getOriginalSegments = (msg: ChatMsg) => {
 
 // Related tip for Why? expansion: matched by error category so tip lives with its correction.
 const tipForCategory = (cat?: string): string | null => {
-  const c = (cat || '').toLowerCase()
-  if (c.includes('preposition')) return "Pair prepositions naturally: 'on' for days (on Monday), 'at' for points (at school), 'in' for areas (in town)."
-  if (c.includes('tense')) return 'For yesterday or finished actions, shift action words to past forms (went, bought, was).'
-  if (c.includes('verb') || c.includes('missing')) return "Every sentence needs a verb. For identity, use 'I am a…' or 'I feel…'."
-  if (c.includes('article')) return "Use 'a'/'an' before singular countable nouns (a night owl, an early bird)."
-  if (c.includes('agreement')) return 'He/she/it takes -s in present (she likes, he goes).'
-  if (c.includes('word_choice') || c.includes('vocab')) return 'Prefer natural collocations: make a mistake (not do a mistake).'
+  const norm = normalizeCategory(cat).toLowerCase()
+  if (norm === 'preposition') return "Pair prepositions naturally: 'on' for days (on Monday), 'at' for points (at school), 'in' for areas (in town)."
+  if (norm === 'verb_form' || norm === 'tense' || norm === 'agreement') return 'For yesterday or finished actions, shift action words to past forms (went, bought, was).'
+  if (norm === 'missing_word' || norm === 'missing_verb') return "Every sentence needs a verb. For identity, use 'I am a…' or 'I feel…'."
+  if (norm === 'article') return "Use 'a'/'an' before singular countable nouns (a night owl, an early bird)."
+  if (norm === 'word_choice' || norm === 'vocabulary') return 'Prefer natural collocations: make a mistake (not do a mistake).'
+  if (norm === 'contraction') return "Contractions join words: I'm = I am. Use the apostrophe, don't drop it."
+  if (norm === 'plural') return 'He/she/it takes -s in present (she likes, he goes); plurals add -s (cats).'
+  if (norm === 'polite_phrase') return "Soften requests: 'I'd like…' or 'Could I have…' instead of a bare noun."
+  if (norm === 'word_form') return "'indoors' is an adverb (stay indoors); 'indoor' is an adjective before a noun (indoor activities)."
+  if (norm === 'word_order') return 'Keep natural order: subject + verb + object (I like cats).'
+  if (norm === 'spelling') return 'Check spelling sound-alikes in context (goat, not god).'
+  // Legacy fallbacks
+  if (norm.includes('verb') || norm.includes('missing')) return "Every sentence needs a verb. For identity, use 'I am a…' or 'I feel…'."
+  return null
+}
+
+const getWhyWrong = (msg: ChatMsg): string | null => {
+  const err: any = msg.analysis?.errors[0] as any
+  const w = err?.why_wrong
+  if (typeof w === 'string' && w.trim()) return w.trim()
   return null
 }
 
@@ -183,13 +214,13 @@ const contextualTip = computed(() => {
     categoryCounts[cat] = (categoryCounts[cat] || 0) + 1
   }
 
-  if (categoryCounts['missing_verb'] || categoryCounts['verb_form']) {
+  if (categoryCounts['missing_word'] || categoryCounts['missing_verb']) {
     return {
       title: 'Speaking Tip: Complete Verbs',
       text: "Every English sentence needs a verb. When describing yourself or identity, remember 'I am a...' or 'I feel...'.",
     }
   }
-  if (categoryCounts['tense']) {
+  if (categoryCounts['verb_form'] || categoryCounts['tense'] || categoryCounts['agreement']) {
     return {
       title: 'Speaking Tip: Past Tense',
       text: "When talking about yesterday or finished actions, shift your action words to past forms (went, bought, was).",
@@ -354,8 +385,17 @@ const dismissTip = () => {
                   </svg>
                 </button>
 
-                <!-- Bookmark Save/Saved Toggle button -->
+                <!-- Maybe misheard note (STT): no save action -->
+                <span
+                  v-if="isSTTError(msg)"
+                  class="text-xs font-medium text-ink-muted italic px-1"
+                  title="Maybe misheard"
+                >
+                  Maybe misheard
+                </span>
+                <!-- Bookmark Save/Saved Toggle button (hidden for STT items) -->
                 <button
+                  v-else
                   type="button"
                   class="p-1 rounded transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
                   :class="isMsgSaved(msg) ? 'text-coral' : 'text-ink-muted hover:text-coral hover:bg-coral-soft/50'"
@@ -424,12 +464,18 @@ const dismissTip = () => {
               </button>
             </div>
 
-            <!-- Expanded Why?: examples + related speaking tip inside -->
+            <!-- Expanded Why?: why_wrong + rule + examples + related speaking tip inside -->
             <div
               v-if="expandedExamples[msg.id]"
               :id="'why-' + msg.id"
               class="pt-2 space-y-1.5 text-sm animate-fade-in"
             >
+              <p v-if="getWhyWrong(msg)" class="text-sm text-ink leading-relaxed">
+                {{ getWhyWrong(msg) }}
+              </p>
+              <p class="text-sm text-ink-muted leading-relaxed">
+                <span class="font-semibold">Rule:</span> {{ getRule(msg) }}
+              </p>
               <div class="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/70 text-emerald-950 flex items-start gap-1.5">
                 <span class="font-bold text-emerald-700 shrink-0">✓</span>
                 <span class="font-medium leading-relaxed">{{ getExamples(msg).correct }}</span>
