@@ -40,6 +40,9 @@ function projectionsOnly(src) {
     .replace(/'(?:[^'\\]|\\.)*'/g, "''")
     .replace(/\blen\s*\([^()]*\)/g, 'LEN')
     .replace(/\.length\b/g, 'LEN')
+    // Type guards reveal nothing about the value: `typeof msg.message === 'string'`.
+    .replace(/typeof\s+[\w.$]+\s*(?:===|!==)\s*['"][^'"]*['"]/g, 'TYPEGUARD')
+    .replace(/typeof\s+[\w.$]+/g, 'TYPEGUARD')
     // Boolean projections reveal nothing about the payload: `topic != ""`,
     // `x != nil`, `n == 0`. Keep the truthiness, drop the identifier.
     .replace(/\b[\w.$]+\s*(?:!=|==)\s*(?:nil|0|""|''|\[\])/g, 'BOOL')
@@ -126,7 +129,13 @@ test('frontend console calls never pass payloads', () => {
   const offenders = []
   for (const file of tsSources()) {
     const src = readFileSync(file, 'utf8')
-    for (const call of extractCalls(src, ['console.log', 'console.warn', 'console.error', 'console.info', 'console.debug'])) {
+    // Include the shared sink: a payload passed to debug()/warn() is leaked
+    // just as surely as one passed to console.log.
+    const sinks = [
+      'console.log', 'console.warn', 'console.error', 'console.info', 'console.debug',
+      'debug', 'info', 'warn', 'error', 'log',
+    ]
+    for (const call of extractCalls(src, sinks)) {
       const safe = src.slice(Math.max(0, call.offset - 200), call.offset).includes('log-safe:')
       if (safe) continue
       const hits = deniedTokens(call.text)

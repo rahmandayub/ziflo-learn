@@ -84,7 +84,7 @@ test('short press closes the activity and discards the empty reply', () => {
   const watcher = code.slice(code.indexOf('watch(isTalking'), code.indexOf('// Reset open-mic turn state'))
   const cancel = watcher.slice(
     watcher.indexOf('if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS)'),
-    watcher.indexOf('console.log(`[LIVE] PTT released after')
+    watcher.indexOf("debug('ptt.released'")
   )
 
   assert.match(cancel, /cancelOpenTurn\('short-press'\)/, 'short press must close the activity')
@@ -121,7 +121,7 @@ test('barge-in: Interrupt OFF defers turn_start so Kai is not cut off', () => {
   assert.match(press, /tapOverKai = player\.isPlaying\.value/, 'press must record that Kai was speaking')
   assert.match(
     press,
-    /if \(tapOverKai && !allowInterruption\.value\) \{[\s\S]*?deferring turn_start/,
+    /if \(tapOverKai && !allowInterruption\.value\) \{[\s\S]*?debug\('ptt\.deferred'/,
     'Interrupt OFF over Kai must not open an activity'
   )
   assert.match(press, /sendTurnStart\('ptt-press'\)/, 'the normal press path still opens the turn')

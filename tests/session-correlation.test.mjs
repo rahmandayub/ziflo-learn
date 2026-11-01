@@ -19,12 +19,12 @@ test('client stores the session id from the status frame', () => {
   )
 })
 
-test('session id is included in the client debug log line', () => {
+test('session id is stamped on the shared sink, not per call site', () => {
   const ts = sessionTs()
-  // debugLog must emit the id so a console screenshot is joinable.
-  const debugLog = ts.match(/const debugLog = \([\s\S]*?\n  \}/)
-  assert.ok(debugLog, 'debugLog must exist')
-  assert.match(debugLog[0], /session/, 'debugLog must include the session id')
+  // The id is set once on the sink, so every record carries it.
+  assert.match(ts, /setSession\(sessionId\)/, 'must configure the sink with the session id')
+  const logger = readFileSync('app/utils/logger.ts', 'utf8')
+  assert.match(logger, /session_id: sessionId/, 'the sink must stamp session_id on each record')
 })
 
 test('server error branch uses the stable code, not raw provider prose', () => {

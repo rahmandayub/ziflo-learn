@@ -266,7 +266,7 @@ test('PTT turn is voice-gated: pressing without speaking leaves no bubble and se
   // Release cancels when no sustained voice was captured
   assert.match(
     composableContent,
-    /if \(pttVoicedCount < MIN_PTT_VOICED_CHUNKS\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)[\s\S]*return\s*\}\s*console\.log\(`\[LIVE\] PTT released after/,
+    /if \(pttVoicedCount < MIN_PTT_VOICED_CHUNKS\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)[\s\S]*return\s*\}\s*debug\('ptt\.released'/,
     'Release without sustained voice must drop the placeholder and skip sendTurnEnd'
   )
 
