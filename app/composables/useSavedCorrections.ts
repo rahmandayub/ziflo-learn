@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { warn } from '~/utils/logger'
 
 export interface SavedCorrection {
   id: string
@@ -28,7 +29,7 @@ function readStorage(): SavedCorrection[] {
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed : []
   } catch (e) {
-    console.warn('[useSavedCorrections] Failed to read localStorage:', e)
+    warn('corrections.storage_read_failed', { err: String(e) })
     return []
   }
 }
@@ -38,7 +39,7 @@ function writeStorage(newItems: SavedCorrection[]): void {
   try {
     window.localStorage.setItem(SAVED_CORRECTIONS_KEY, JSON.stringify(newItems))
   } catch (e) {
-    console.warn('[useSavedCorrections] Failed to write localStorage:', e)
+    warn('corrections.storage_write_failed', { err: String(e) })
   }
 }
 
@@ -91,7 +92,7 @@ export function useSavedCorrections() {
   }): SavedCorrection | null => {
     // Tahap-2: STT-misheard items are never saved by default.
     if ((data as any).likely_stt_error === true || (data as any).likelySttError === true) {
-      console.warn('[useSavedCorrections] Refused to save likely STT mishearing')
+      warn('corrections.rejected_stt_mishearing')
       return null
     }
     const existing = findSaved(data.original, data.corrected)

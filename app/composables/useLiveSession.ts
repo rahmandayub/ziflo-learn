@@ -3,6 +3,7 @@ import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
 import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/utils/analysisValidator'
 import { evaluateTapTick } from '~/utils/tapTimers'
+import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -265,7 +266,7 @@ function createLiveSession() {
     pendingCancelNotice = ''
     resetTapState()
     if (message) showNotice(message)
-    console.log('[LIVE][tap] turn cancelled')
+    info('turn.cancelled', { mode: 'tap' })
   }
 
   const cancelTapTurn = (message?: string) => {
@@ -280,7 +281,7 @@ function createLiveSession() {
   // Lost microphone (unplug / revoked permission / dead track). Every path must
   // stop capture and return to idle: never leave the UI stuck in recording.
   const handleStreamEnded = () => {
-    console.warn('[LIVE] microphone stream ended — returning to idle')
+    warn('session.mic_stream_ended')
     const hadTurn = isTalking.value
     isTalking.value = false
     if (hadTurn) {
@@ -329,7 +330,7 @@ function createLiveSession() {
       case 'warn':
         if (!tapWarning.value) {
           tapWarning.value = true
-          console.log('[LIVE][tap] 3s silence — warning shown')
+          debug('turn.tap_warning_shown', { silence_ms: 3000 })
         }
         return false
       case 'end-silence':
@@ -390,7 +391,9 @@ function createLiveSession() {
 
   const debugLog = (event: string, detail: string) => {
     if (!debugEnabled()) return
-    console.log(`[LIVE][debug] session=${sessionId || '-'} turn=${turnSeq} ${event} ${detail}`)
+    // Delegate to the shared sink so gating, redaction and correlation are
+    // centralised (LOG-19). `detail` is a projection, never a payload.
+    debug(event, { detail })
   }
 
   const resetActivityClock = () => {
@@ -587,17 +590,18 @@ function createLiveSession() {
   const sendTurnStart = (reason: string) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return false
     if (activityOpen) {
-      console.log(`[LIVE] Turn start (${reason}) skipped: activity already open`)
+      debug('turn.start_ignored', { reason, already_open: true })
       debugLog('activityStart.ignored', `reason=${reason} already-open=${Date.now() - activitySinceAt}ms`)
       return false
     }
     // Allocate the id first: the frame must carry the same number the client
     // logs, so both sides agree on turn identity (DEBUGGING-STANDARDS TRC-3).
     turnSeq++
+    setTurn(turnSeq)
     ws.send(JSON.stringify({ type: 'turn_start', turn_id: turnSeq }))
     activityOpen = true
     activitySinceAt = Date.now()
-    console.log(`[LIVE] Turn start (${reason}): turn_start -> activityStart`)
+    debug('turn.start', { reason })
     debugLog('activityStart', `reason=${reason} t=${new Date(activitySinceAt).toISOString()}`)
     return true
   }
@@ -627,7 +631,7 @@ function createLiveSession() {
     ws.send(JSON.stringify({ type: 'turn_cancel', turn_id: turnSeq }))
     activityOpen = false
     resetActivityClock()
-    console.log(`[LIVE] Turn cancelled (${reason}): turn_cancel -> activityEnd (response discarded)`)
+    info('turn.cancel', { reason })
     debugLog('turn_cancel', `reason=${reason} held=${held}ms`)
   }
 
@@ -647,7 +651,7 @@ function createLiveSession() {
     const held = activitySinceAt ? Date.now() - activitySinceAt : 0
     resetActivityClock()
     lastTurnEndAt = Date.now()
-    console.log(`[LIVE] Turn end (${reason}): trailing silence + turn_complete -> activityEnd`)
+    debug('turn.end', { reason })
     debugLog('activityEnd', `reason=${reason} held=${held}ms t=${new Date(lastTurnEndAt).toISOString()}`)
     resetInterruptState()
     // Tap bookkeeping must not survive the turn that just ended.
@@ -659,7 +663,7 @@ function createLiveSession() {
     clearWaitingAiTimer()
     waitingAiTimer = setTimeout(() => {
       if (isWaitingAi.value) {
-        console.log('[LIVE] AI response timeout (6s) — resetting isWaitingAi to idle')
+        debug('turn.ai_timeout', { timeout_ms: 6000 })
         isWaitingAi.value = false
         clearWaitingAiTimer()
       }
@@ -687,7 +691,7 @@ function createLiveSession() {
     }
     if (!interruptedThisTurn) {
       interruptedThisTurn = true
-      console.log(`[LIVE][${source}] barge-in detected (rms=${rms.toFixed(4)}). Stopping local playback, streaming mic...`)
+      debug('turn.barge_in', { source, rms: Number(rms.toFixed(4)) })
       player.stopAll()
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'interrupt', data: { source } }))
@@ -720,7 +724,7 @@ function createLiveSession() {
       if (micMode.value !== 'push_to_talk') return
       // PTT pressed — open the turn on the server (manual VAD: activityStart).
       // No user bubble yet: a press that carries no voice must stay invisible.
-      console.log('[LIVE] PTT pressed. Sending turn_start...')
+      debug('ptt.pressed')
       // Tap bookkeeping: timers stay disarmed until the first voiced chunk.
       tapStartedAt = Date.now()
       tapLastVoiceAt = 0
@@ -742,7 +746,7 @@ function createLiveSession() {
       // interrupt Kai server-side even though the user disabled that. The first
       // forwarded chunk lazily opens the turn instead (ensureTurnStarted).
       if (tapOverKai && !allowInterruption.value) {
-        console.log('[LIVE] PTT pressed over Kai with Interrupt OFF — deferring turn_start')
+        debug('ptt.deferred', { reason: 'interrupt_off' })
       } else {
         sendTurnStart('ptt-press')
       }
@@ -755,7 +759,7 @@ function createLiveSession() {
       const reason = pendingTurnEndReason || 'ptt-release'
       pendingTurnEndReason = ''
       if (pttVoicedCount < MIN_PTT_VOICED_CHUNKS) {
-        console.log(`[LIVE] PTT released with no sustained voice (${pttChunkCount} chunks, ${pttVoicedCount} voiced, ${droppedChunkCount} dropped) — cancelling turn`)
+        debug('ptt.released_no_voice', { chunks: pttChunkCount, voiced: pttVoicedCount, dropped: droppedChunkCount })
         // The activity may already be open on Gemini (activityStart on press).
         // Close it, but tell the backend to discard the reply: an empty turn
         // must not produce a bubble, audio, or a "thinking" state.
@@ -774,7 +778,7 @@ function createLiveSession() {
         if (message) showNotice(message)
         return
       }
-      console.log(`[LIVE] PTT released after ~${pttChunkCount} audio chunks (${pttVoicedCount} voiced, ${droppedChunkCount} dropped while idle). Sending trailing silence + turn_complete (activityEnd)...`)
+      debug('ptt.released', { chunks: pttChunkCount, voiced: pttVoicedCount, dropped: droppedChunkCount })
       tapWarning.value = false
       sendTurnEnd(reason)
     }
@@ -785,7 +789,7 @@ function createLiveSession() {
   // forever for activityEnd (manual VAD: there is no audioStreamEnd fallback).
   watch(micMode, (newVal) => {
     if (openTurnActive && ws && ws.readyState === WebSocket.OPEN) {
-      console.log('[LIVE] micMode switched mid-turn — ending open-mic turn explicitly')
+      debug('mic.mode_switched_mid_turn')
       sendTurnEnd(newVal === 'text' ? 'mode-switch-to-text' : 'mode-switch')
     } else if (!openTurnActive) {
       // Open-mic turn bookkeeping is off, but a PTT press may have opened the
@@ -799,7 +803,7 @@ function createLiveSession() {
     openSentCount = 0
     openGatedCount = 0
     resetInterruptState()
-    console.log(`[LIVE] micMode -> ${micMode.value}, open-mic turn state reset`)
+    info('mic.mode_changed', { mode: micMode.value })
   })
 
   // Switching Hold<->Tap mid-capture must end the turn cleanly, exactly like a
@@ -809,7 +813,7 @@ function createLiveSession() {
     if (isTalking.value) {
       // Drop isTalking and let the isTalking watcher send (if voice was
       // captured) or cancel — switching gesture must never discard speech.
-      console.log(`[LIVE] talkTrigger -> ${next} while recording — ending turn`)
+      debug('mic.trigger_changed', { trigger: next })
       isTalking.value = false
     } else {
       resetTapState()
@@ -861,11 +865,9 @@ function createLiveSession() {
     // production means split frontend/backend will silently hit the wrong host.
     try {
       if (typeof import.meta !== 'undefined' && import.meta.env?.PROD) {
-        console.warn(
-          '[LIVE] NUXT_PUBLIC_WS_URL is empty in production build. ' +
-            'Falling back to same-origin /ws/live (or localhost:8080). ' +
-            'Set NUXT_PUBLIC_WS_URL at build time for split deploys.'
-        )
+        warn('config.ws_url_missing', {
+          consequence: 'falling back to same-origin or localhost:8080',
+        })
       }
     } catch {}
     // Any loopback spelling (localhost, 127.0.0.1, [::1], 0.0.0.0) means local
@@ -962,7 +964,7 @@ function createLiveSession() {
       // 2. Start audio recorder with intelligent noise gate
       await recorder.startRecording((pcmBuffer, rms) => {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          console.warn('[LIVE] dropping mic chunk: ws not open')
+          warn('mic.chunk_dropped', { reason: 'ws_not_open' })
           return
         }
 
@@ -973,7 +975,7 @@ function createLiveSession() {
         if (micMode.value === 'text') {
           droppedChunkCount++
           if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
-            console.log(`[LIVE] mic chunk gated (text mode, ${droppedChunkCount} dropped so far)`)
+            debug('mic.chunk_dropped', { reason: 'text_mode', dropped: droppedChunkCount })
           }
           return
         }
@@ -1010,7 +1012,7 @@ function createLiveSession() {
                   return
                 }
                 if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
-                  console.log('[LIVE] PTT blocked: interruption OFF and Kai is speaking')
+                  debug('ptt.blocked', { reason: 'kai_speaking_interrupt_off' })
                 }
                 return
               }
@@ -1039,13 +1041,13 @@ function createLiveSession() {
             // so Gemini always sees activityStart ahead of the first chunk.
             ensureTurnStarted('ptt-first-chunk')
             if (pttChunkCount <= 3 || pttChunkCount % 25 === 1) {
-              console.log(`[LIVE] PTT chunk #${pttChunkCount} (${pcmBuffer.byteLength} bytes, rms=${rms.toFixed(4)}) -> ws`)
+              debug('mic.chunk_sent', { chunk: pttChunkCount, bytes: pcmBuffer.byteLength, rms: Number(rms.toFixed(4)) })
             }
             ws.send(pcmBuffer)
           } else {
             droppedChunkCount++
             if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
-              console.log(`[LIVE] mic chunk gated (PTT not held, ${droppedChunkCount} dropped so far)`)
+              debug('mic.chunk_dropped', { reason: 'ptt_not_held', dropped: droppedChunkCount })
             }
           }
           return
@@ -1066,7 +1068,7 @@ function createLiveSession() {
           if (!allowInterruption.value) {
             openGatedCount++
             if (openGatedCount <= 2 || openGatedCount % 200 === 0) {
-              console.log('[LIVE][open-mic] gated: Kai speaking + interruption OFF')
+              debug('mic.chunk_dropped', { reason: 'kai_speaking_interrupt_off' })
             }
             return
           }
@@ -1083,7 +1085,7 @@ function createLiveSession() {
             openLastVoiceAt = now
             if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
               openLastLogAt = Date.now()
-              console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}) -> ws [interrupting]`)
+              debug('mic.chunk_sent', { chunk: openSentCount, bytes: pcmBuffer.byteLength, rms: Number(rms.toFixed(4)), interrupting: true })
             }
             ws.send(pcmBuffer)
             return
@@ -1091,7 +1093,7 @@ function createLiveSession() {
           // Not loud enough to barge in -> treat as background.
           openGatedCount++
           if (openGatedCount <= 2 || openGatedCount % 200 === 0) {
-            console.log(`[LIVE][open-mic] gated (Kai speaking, rms=${rms.toFixed(4)} < ${(thresh * INTERRUPT_MULT).toFixed(4)})`)
+            debug('mic.chunk_dropped', { reason: 'below_interrupt_threshold' })
           }
           return
         }
@@ -1117,7 +1119,7 @@ function createLiveSession() {
           openLastVoiceAt = now
           if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
             openLastLogAt = Date.now()
-            console.log(`[LIVE][open-mic] chunk #${openSentCount} (${pcmBuffer.byteLength}B, rms=${rms.toFixed(4)}, thresh=${thresh}) -> ws`)
+            debug('mic.chunk_sent', { chunk: openSentCount, bytes: pcmBuffer.byteLength, rms: Number(rms.toFixed(4)) })
           }
           ws.send(pcmBuffer)
           return
@@ -1133,7 +1135,7 @@ function createLiveSession() {
 
         // Prolonged silence after speech -> auto end turn (like PTT release).
         if (openTurnActive && now - openLastVoiceAt >= 1200) {
-          console.log(`[LIVE][open-mic] silence 1.2s after ${openSentCount} chunks. Sending trailing silence + turn_complete...`)
+          debug('turn.open_mic_silence', { chunks: openSentCount, silence_ms: 1200 })
           sendTurnEnd('open-mic-silence')
           openTurnActive = false
           openSentCount = 0
@@ -1144,7 +1146,7 @@ function createLiveSession() {
         // Pure silence / background: gate it, log sparingly.
         openGatedCount++
         if (openGatedCount <= 2 || openGatedCount % 200 === 0) {
-          console.log(`[LIVE][open-mic] gated silence (rms=${rms.toFixed(4)} < ${thresh}, ${openGatedCount} gated)`)
+          debug('mic.silence_gated', { gated: openGatedCount })
         }
       }, handleStreamEnded)
 
@@ -1160,7 +1162,7 @@ function createLiveSession() {
         params.set('topic', effectiveTopic)
       }
       const wsUrl = resolveWsUrl(params)
-      console.log(`[LIVE] Connecting to ${wsUrl}`)
+      info('ws.connecting')
       ws = new WebSocket(wsUrl)
       ws.binaryType = 'arraybuffer'
 
@@ -1210,7 +1212,7 @@ function createLiveSession() {
       }
 
       ws.onopen = () => {
-        console.log('[LIVE] WebSocket connected to Go server')
+        info('ws.connected')
         statusMessage.value = 'Connected to server, preparing Kai...'
       }
 
@@ -1223,6 +1225,8 @@ function createLiveSession() {
               // First status frame carries the server-minted session id.
               if (typeof msg.session_id === 'string' && msg.session_id) {
                 sessionId = msg.session_id
+                // Stamp the id on every subsequent record (TRC-4).
+                setSession(sessionId)
               }
               if (msg.status === 'listening') {
                 // Resume path: explicit listening after reconnect.
@@ -1242,7 +1246,7 @@ function createLiveSession() {
                 // Keep mic/speaker running, do not throw an error.
                 status.value = 'reconnecting'
                 statusMessage.value = msg.message || 'Reconnecting to Kai...'
-                console.log('[LIVE] Gemini reconnecting (context preserved):', statusMessage.value)
+                info('ws.reconnecting')
               }
               break
 
@@ -1279,9 +1283,11 @@ function createLiveSession() {
 
             case 'learning_feedback': {
               // Shape only: the payload contains the learner's own words.
-              console.log(
-                `[LIVE] Received learning_feedback: status=${msg.status} errors=${Array.isArray(msg.errors) ? msg.errors.length : 0} suggestions=${Boolean(msg.suggestions)}`
-              )
+              debug('learning.feedback_received', {
+                status: msg.status,
+                errors: Array.isArray(msg.errors) ? msg.errors.length : 0,
+                has_suggestions: Boolean(msg.suggestions),
+              })
               if (msg.suggestions) {
                 currentTurnSuggestions.value = msg.suggestions
               }
@@ -1324,7 +1330,7 @@ function createLiveSession() {
                     delete target.feedback
                   }
                 } else {
-                  console.warn('[LIVE] Discarded invalid analysis payload')
+                  warn('analysis.invalid_payload')
                 }
               }
               // Often learning_feedback is sent at the very end of the AI turn.
@@ -1337,7 +1343,7 @@ function createLiveSession() {
             }
 
             case 'interrupted':
-              console.log('[LIVE] AI was interrupted (server confirmed), stopping playback')
+              info('turn.interrupted')
               debugLog('interrupted', `activityOpen=${activityOpen}`)
               expectingMoreChunks = false
               if (aiGapTimer) {
@@ -1358,7 +1364,7 @@ function createLiveSession() {
               break
 
             case 'turn_complete':
-              console.log('[LIVE] AI turn complete')
+              debug('turn.complete')
               // The server echoes the id it acted on. If it differs from ours,
               // the two sides disagree about which turn this reply belongs to —
               // surface it instead of silently trusting the local counter.
@@ -1393,24 +1399,25 @@ function createLiveSession() {
               break
 
             case 'error':
-              console.error(
-                `[LIVE] Server error: code=${msg.code ?? 'unknown'} session=${sessionId || '-'} chars=${typeof msg.message === 'string' ? msg.message.length : 0}`
-              )
+              error('server.error', {
+                code: msg.code ?? 'unknown',
+                message_chars: typeof msg.message === 'string' ? msg.message.length : 0,
+              })
               handleFatalError(errorMessageFor(msg.code, msg.message))
               break
           }
         } catch (err) {
-          console.error('[LIVE] Error parsing server message:', err)
+          error('ws.message_parse_failed', { err: String(err) })
         }
       }
 
       ws.onerror = (err) => {
-        console.error('[LIVE] WebSocket error:', err)
+        error('ws.error', { err: String(err) })
         handleFatalError('Failed to connect to the Go backend. Check NUXT_PUBLIC_WS_URL.')
       }
 
       ws.onclose = () => {
-        console.log('[LIVE] WebSocket connection closed')
+        info('ws.closed')
         // Always release media and clear socket, even when status is already
         // 'error' (e.g. backend-initiated close after Gemini error). Branch only
         // the user-visible status transition.
@@ -1512,7 +1519,7 @@ function createLiveSession() {
     // Tap mode: no chunks reach the callback while muted, so the silence
     // timer would freeze and leave the mic "recording" forever.
     if (talkTrigger.value === 'tap' && isTalking.value) {
-      console.log('[LIVE][tap] muted mid-turn — ending turn')
+      debug('mic.muted_mid_turn')
       isTalking.value = false
     }
     // Safety net: mute during a hold that never voiced (no release will carry
@@ -1537,7 +1544,7 @@ function createLiveSession() {
     clearWaitingAiTimer()
     waitingAiTimer = setTimeout(() => {
       if (isWaitingAi.value) {
-        console.log('[LIVE] AI text response timeout (6s) — resetting isWaitingAi to idle')
+        debug('turn.ai_timeout', { timeout_ms: 6000, mode: 'text' })
         isWaitingAi.value = false
         clearWaitingAiTimer()
       }

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { info, warn, error } from '~/utils/logger'
 
 export function useAudioRecorder() {
   const isRecording = ref(false)
@@ -72,12 +73,12 @@ export function useAudioRecorder() {
       mediaStream.getTracks().forEach((track) => {
         track.onended = () => {
           if (!isRecording.value) return
-          console.warn('[RECORDER] capture track ended — stopping')
+          warn('recorder.track_ended')
           stopRecording()
           try {
             onStreamEnded?.()
           } catch (err) {
-            console.error('[RECORDER] onStreamEnded handler threw:', err)
+            error('recorder.stream_ended_handler_threw', { err: String(err) })
           }
         }
       })
@@ -95,7 +96,7 @@ export function useAudioRecorder() {
       muteGain.connect(audioContext.destination)
 
       isRecording.value = true
-      console.log('[RECORDER] AudioWorklet recording started (16kHz PCM)')
+      info('recorder.started', { sample_rate: 16000 })
 
       // Start volume meter loop (reuse buffer to avoid per-frame GC churn)
       const updateVolume = () => {
@@ -124,7 +125,7 @@ export function useAudioRecorder() {
       }
       updateVolume()
     } catch (err) {
-      console.error('[RECORDER] Failed to start recording:', err)
+      error('recorder.start_failed', { err: String(err) })
       stopRecording()
       throw err
     }

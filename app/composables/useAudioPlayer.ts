@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { debug, error } from '~/utils/logger'
 
 export function useAudioPlayer() {
   const isPlaying = ref(false)
@@ -25,7 +26,7 @@ export function useAudioPlayer() {
     if (audioContext.state === 'suspended') {
       await audioContext.resume()
     }
-    console.log('[PLAYER] AudioContext initialized, state:', audioContext.state, 'sampleRate:', audioContext.sampleRate)
+    debug('player.context_init', { state: audioContext.state, sample_rate: audioContext.sampleRate })
   }
 
   let vizBuffer: Uint8Array<ArrayBuffer> | null = null
@@ -136,7 +137,7 @@ export function useAudioPlayer() {
         }
       }
     } catch (err) {
-      console.error('[PLAYER] Error playing audio chunk:', err)
+      error('player.play_failed', { err: String(err) })
     }
   }
 

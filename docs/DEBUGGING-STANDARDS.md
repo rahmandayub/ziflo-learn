@@ -866,7 +866,7 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 1. ✅ Mint `session_id` at upgrade; return it in the first `status` frame.
 2. ✅ Client sends `turn_id` on turn signals; backend echoes and logs it.
 3. ✅ Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
-4. ⬜ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
+4. ✅ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
 
 **Phase 1b delivered (turn id):**
 - `ClientMessage.TurnID` / `ServerMessage.TurnID`, both `omitempty` so unrelated
@@ -902,6 +902,23 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
   remains allowed.
 - The policy scanner now also inspects injected-sink helpers; a planted leak
   through `c.logInfo(...)` proved the previous scan had a hole.
+
+**Phase 1e delivered (frontend sink):**
+- `app/utils/logger.ts`: JSON records, level gating (production default
+  `warn`), deny-list redaction with camelCase stems, 200-char truncation, and
+  `session_id`/`turn_id` stamped on every record.
+- All 51 `console.*` call sites migrated to `debug`/`info`/`warn`/`error` with
+  catalog event names; interpolated strings became structured fields.
+- `debugLog` delegates to the sink, so its gating and redaction are central.
+- `setSession`/`setTurn` are wired at the status frame and at turn start.
+- The policy scanner now also covers the frontend sink helpers; a planted leak
+  through `debug(...)` proved the frontend scan had the same hole as the
+  backend one, and a type-guard false positive (`typeof msg.message`) was
+  fixed in the scanner rather than by weakening the call site.
+
+**Phase 1 complete.** Browser → backend → provider records now share
+`session_id` and `turn_id`, and all three paths apply the same redaction
+policy.
 
 **Phase 1a delivered:**
 - `session.NewSession` mints a ULID (`internal/session/id.go`): 48-bit
