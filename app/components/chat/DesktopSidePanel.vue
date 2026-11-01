@@ -148,6 +148,12 @@ const getRule = (msg: ChatMsg): string => {
 const getExamples = (msg: ChatMsg): { correct: string; incorrect: string } => {
   if (msg.analysis && msg.analysis.errors.length > 0) {
     const err = msg.analysis.errors[0]
+    if (!err) {
+      return {
+        correct: msg.analysis.corrected_full || msg.text,
+        incorrect: msg.text,
+      }
+    }
     return {
       correct: err.example_correct || msg.analysis.corrected_full,
       incorrect: err.example_incorrect || msg.text,

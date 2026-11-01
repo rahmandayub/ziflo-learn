@@ -12,7 +12,7 @@ export interface GrammarExplanation {
   incorrectExample: string
 }
 
-const COMMON_RULES: Record<string, GrammarExplanation> = {
+const COMMON_RULES: Record<'past_tense' | 'verb_agreement' | 'preposition' | 'vocabulary', GrammarExplanation> = {
   past_tense: {
     rule: "Use the simple past tense (e.g., 'went') for actions that were completed in the past.",
     ruleId: "Gunakan bentuk lampau (simple past tense, misal 'went') untuk tindakan yang sudah selesai di masa lalu.",

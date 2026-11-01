@@ -34,7 +34,7 @@ export function computeHelpTimeout(
   averageLatencyMs: number = 0
 ): number {
   const normLevel = (level in LEVEL_TIMEOUTS ? level : 'Intermediate') as keyof typeof LEVEL_TIMEOUTS
-  let base = LEVEL_TIMEOUTS[normLevel]
+  let base: number = LEVEL_TIMEOUTS[normLevel]
   if (tryWithoutHelp) {
     base += 6000
   }
@@ -81,8 +81,8 @@ const FALLBACK_SUGGESTIONS: Record<string, Record<number, HelpSuggestion[]>> = {
 }
 
 export function useHelpSuggestions(options: {
-  status: Ref<SessionStatus>
-  conversationState: Ref<ConversationState>
+  status: Ref<SessionStatus | string>
+  conversationState: Ref<ConversationState | string>
   userLevel: Ref<string>
   topic?: Ref<string>
   messages: Ref<ChatMsg[]>
@@ -159,10 +159,13 @@ export function useHelpSuggestions(options: {
     }
 
     if (!items || items.length === 0) {
-      items = FALLBACK_SUGGESTIONS[levelKey]?.[stage] || FALLBACK_SUGGESTIONS.Intermediate[stage]
+      items =
+        FALLBACK_SUGGESTIONS[levelKey]?.[stage] ??
+        FALLBACK_SUGGESTIONS['Intermediate']?.[stage] ??
+        []
     }
 
-    currentSuggestions.value = items
+    currentSuggestions.value = items ?? []
     isHelpVisible.value = true
   }
 

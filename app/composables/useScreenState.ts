@@ -69,17 +69,17 @@ export function getStatusMeta(
 }
 
 export function useScreenState(options: {
-  status: Ref<SessionStatus | string>
-  conversationState: Ref<ConversationState | string>
-  isTalking: Ref<boolean>
-  persona?: Ref<string> | string
+  status: Ref<SessionStatus | string | undefined>
+  conversationState: Ref<ConversationState | string | undefined>
+  isTalking: Ref<boolean | undefined>
+  persona?: Ref<string | undefined> | string | undefined
 }) {
   const { status, conversationState, isTalking } = options
   const personaRef = computed(() =>
     typeof options.persona === 'string' ? options.persona : (options.persona?.value ?? 'Kai')
   )
   const screenState = computed<ScreenState>(() =>
-    getScreenState(conversationState.value, status.value, isTalking.value)
+    getScreenState(conversationState.value, status.value, isTalking.value ?? false)
   )
   const isRecording = computed(() => screenState.value === 'recording')
   const statusLabel = computed(() => getStatusMeta(screenState.value, personaRef.value, conversationState.value).label)

@@ -28,7 +28,7 @@ export function useAudioPlayer() {
     console.log('[PLAYER] AudioContext initialized, state:', audioContext.state, 'sampleRate:', audioContext.sampleRate)
   }
 
-  let vizBuffer: Uint8Array | null = null
+  let vizBuffer: Uint8Array<ArrayBuffer> | null = null
   const startVisualizer = () => {
     if (animFrameId !== null) return // already running
     const update = () => {
@@ -46,15 +46,17 @@ export function useAudioPlayer() {
           isPlaying.value = false
           aiVolume.value = 0
         } else {
-          if (!vizBuffer || vizBuffer.length !== analyserNode.frequencyBinCount) {
-            vizBuffer = new Uint8Array(analyserNode.frequencyBinCount)
+          const analyser = analyserNode
+          if (!vizBuffer || vizBuffer.length !== analyser.frequencyBinCount) {
+            vizBuffer = new Uint8Array(analyser.frequencyBinCount)
           }
-          analyserNode.getByteFrequencyData(vizBuffer)
+          const buf: Uint8Array<ArrayBuffer> = vizBuffer
+          analyser.getByteFrequencyData(buf)
           let sum = 0
-          for (let i = 0; i < vizBuffer.length; i++) {
-            sum += vizBuffer[i]
+          for (let i = 0; i < buf.length; i++) {
+            sum += buf[i] ?? 0
           }
-          const avg = sum / vizBuffer.length
+          const avg = buf.length > 0 ? sum / buf.length : 0
           aiVolume.value = Math.min(100, Math.round((avg / 128) * 100))
         }
         animFrameId = requestAnimationFrame(update)
@@ -106,7 +108,7 @@ export function useAudioPlayer() {
       const buffer = audioContext.createBuffer(1, int16.length, 24000)
       const ch = buffer.getChannelData(0)
       for (let i = 0; i < int16.length; i++) {
-        ch[i] = int16[i] / 32768.0
+        ch[i] = (int16[i] ?? 0) / 32768.0
       }
 
       const source = audioContext.createBufferSource()

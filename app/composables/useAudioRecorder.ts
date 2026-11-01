@@ -10,7 +10,7 @@ export function useAudioRecorder() {
   let workletNode: AudioWorkletNode | null = null
   let analyserNode: AnalyserNode | null = null
   let animFrameId: number | null = null
-  let vizBuffer: Uint8Array | null = null
+  let vizBuffer: Uint8Array<ArrayBuffer> | null = null
 
   const startRecording = async (onChunk: (pcmBuffer: ArrayBuffer, rms: number) => void) => {
     if (isRecording.value) return
@@ -56,7 +56,8 @@ export function useAudioRecorder() {
 
       workletNode.port.onmessage = (event: MessageEvent<{ buffer: ArrayBuffer; rms: number }>) => {
         if (!isMuted.value && isRecording.value && event.data) {
-          onChunk(event.data.buffer, event.data.rms)
+          const pcm: ArrayBuffer = event.data.buffer
+          onChunk(pcm, event.data.rms)
         }
       }
 
@@ -83,16 +84,18 @@ export function useAudioRecorder() {
           animFrameId = requestAnimationFrame(updateVolume)
           return
         }
-        if (!vizBuffer || vizBuffer.length !== analyserNode.frequencyBinCount) {
-          vizBuffer = new Uint8Array(analyserNode.frequencyBinCount)
+        const analyser: AnalyserNode = analyserNode
+        if (!vizBuffer || vizBuffer.length !== analyser.frequencyBinCount) {
+          vizBuffer = new Uint8Array(analyser.frequencyBinCount)
         }
-        analyserNode.getByteFrequencyData(vizBuffer)
+        const buf: Uint8Array<ArrayBuffer> = vizBuffer
+        analyser.getByteFrequencyData(buf)
 
         let sum = 0
-        for (let i = 0; i < vizBuffer.length; i++) {
-          sum += vizBuffer[i]
+        for (let i = 0; i < buf.length; i++) {
+          sum += buf[i] ?? 0
         }
-        const avg = sum / vizBuffer.length
+        const avg = buf.length > 0 ? sum / buf.length : 0
         // Normalize 0 - 100
         volume.value = Math.min(100, Math.round((avg / 128) * 100))
 

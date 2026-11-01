@@ -66,14 +66,14 @@ export function validateStage1Suggestion(text: string): string {
   // If formatted as a first-person quoted statement:
   const firstPersonPrefer = /^I\s+(?:usually\s+)?prefer\s+(.*)/i.exec(cleaned)
   if (firstPersonPrefer) {
-    const rest = firstPersonPrefer[1]
+    const rest = firstPersonPrefer[1] ?? ''
     const gerund = rest.startsWith('to ') ? rest.slice(3) : rest
     return `You could mention: preferring ${gerund}`
   }
 
   const firstPersonGeneral = /^I\s+(?:am|feel|like|think|stay|enjoy|usually)\s+(.*)/i.exec(cleaned)
   if (firstPersonGeneral) {
-    return `Consider talking about: ${firstPersonGeneral[1]}`
+    return `Consider talking about: ${firstPersonGeneral[1] ?? ''}`
   }
 
   return cleaned
@@ -229,6 +229,7 @@ export function splitFullCorrection(
 ): {
   originalSegments: { text: string; isError: boolean }[]
   correctedSegments: { text: string; isChanged: boolean }[]
+  correctedFull: string
 } {
   const origSegments: { text: string; isError: boolean }[] = []
   const corrSegments: { text: string; isChanged: boolean }[] = []
@@ -237,6 +238,7 @@ export function splitFullCorrection(
     return {
       originalSegments: [{ text: original || '', isError: false }],
       correctedSegments: [{ text: correctedFull || '', isChanged: false }],
+      correctedFull: correctedFull || '',
     }
   }
 
@@ -307,6 +309,7 @@ export function splitFullCorrection(
   return {
     originalSegments: rawOrig,
     correctedSegments: rawCorr,
+    correctedFull,
   }
 }
 

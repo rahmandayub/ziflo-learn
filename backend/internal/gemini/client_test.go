@@ -86,4 +86,3 @@ func TestPedagogicalRules(t *testing.T) {
 		t.Error("System prompt must require stage 1 to be hints/ideas and not first-person quoted sentences")
 	}
 }
-
