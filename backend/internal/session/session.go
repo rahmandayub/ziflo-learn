@@ -83,6 +83,7 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 	return &Session{
 		clientConn:  clientConn,
 		cfg:         cfg,
+		sessionID:   newSessionID(),
 		targetLang:  targetLang,
 		userLevel:   userLevel,
 		voiceName:   voiceName,
@@ -484,11 +485,7 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 			s.Close()
 			return
 		}
-		s.sendClientMessage(gemini.ServerMessage{
-			Type:    "status",
-			Status:  "reconnecting",
-			Message: "Reconnecting to Kai without starting over...",
-		})
+		s.sendStatus("reconnecting", "Reconnecting to Kai without starting over...")
 		log.Printf("[SESSION] Reconnect attempt %d with resumption handle (len=%d)", attempt+1, len(handle))
 		client, err := s.connectGemini(callbacks, handle)
 		if err != nil {
@@ -546,21 +543,13 @@ func (s *Session) Start() {
 			s.geminiMu.Unlock()
 			if isResume {
 				log.Println("[SESSION] Gemini re-setup complete (context resumed, greeting skipped)")
-				s.sendClientMessage(gemini.ServerMessage{
-					Type:    "status",
-					Status:  "listening",
-					Message: "Kai reconnected — let's continue...",
-				})
+				s.sendStatus("listening", "Kai reconnected — let's continue...")
 				return
 			}
 			connectedAt = time.Now()
 			// Topic is free-form user text; log whether one was set, not its content.
 			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic_set=%v (chars=%d). Kicking off conversation...", s.targetLang, s.userLevel, s.topic != "", len(s.topic))
-			s.sendClientMessage(gemini.ServerMessage{
-				Type:    "status",
-				Status:  "listening",
-				Message: "Ready! Kai is listening...",
-			})
+			s.sendStatus("listening", "Ready! Kai is listening...")
 
 			// Prompt Kai to initiate the greeting in the target language (new sessions only,
 			// not resumed ones — so context does not restart from scratch).
@@ -670,11 +659,7 @@ func (s *Session) Start() {
 		},
 		OnGoAway: func(timeLeft string) {
 			log.Printf("[SESSION] GoAway warning (timeLeft=%s) — server will reset, preparing resume", timeLeft)
-			s.sendClientMessage(gemini.ServerMessage{
-				Type:    "status",
-				Status:  "reconnecting",
-				Message: "Kai is preparing a fresh connection (Google is about to reset the session)...",
-			})
+			s.sendStatus("reconnecting", "Kai is preparing a fresh connection (Google is about to reset the session)...")
 			// Reconnect proactively before the server disconnects to minimize the audio gap.
 			// Bump the generation so OnClose from the old connection does not double-reconnect.
 			if s.isSessionClosed() || s.getResumeHandle() == "" {
@@ -732,11 +717,7 @@ func (s *Session) Start() {
 		},
 	}
 
-	s.sendClientMessage(gemini.ServerMessage{
-		Type:    "status",
-		Status:  "connecting",
-		Message: "Connecting to Gemini Live...",
-	})
+	s.sendStatus("connecting", "Connecting to Gemini Live...")
 
 	client, err := s.connectGemini(callbacks, "")
 	if err != nil {
@@ -897,6 +878,18 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	if err := s.clientConn.WriteJSON(msg); err != nil {
 		log.Printf("[SESSION] Failed to send message to client: %v", err)
 	}
+}
+
+// sendStatus emits a lifecycle frame carrying the session id. The first status
+// frame is how the browser learns the id it should log (DEBUGGING-STANDARDS
+// TRC-2). Audio frames deliberately do not carry it: they are high-frequency.
+func (s *Session) sendStatus(status, message string) {
+	s.sendClientMessage(gemini.ServerMessage{
+		Type:      "status",
+		Status:    status,
+		Message:   message,
+		SessionID: s.sessionID,
+	})
 }
 
 // sendClientError reports a failure with a stable code and a user-safe message.

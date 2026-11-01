@@ -118,6 +118,30 @@ export const VOICE_OPTIONS = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as co
 
 export const SURPRISE_TOPIC_LABEL = 'Surprise me'
 
+// Stable server error codes -> user-facing copy. The browser never displays the
+// server's raw message: provider prose can change without warning, and it may
+// carry internals (DEBUGGING-STANDARDS ERR-3). An unknown code falls back to a
+// generic sentence rather than leaking the payload.
+export const ERROR_MESSAGES: Record<string, string> = {
+  upstream_unavailable: 'Kai could not reach the tutor service. Please retry.',
+  upstream_error: 'The tutor service rejected the request. Please restart the call.',
+  session_lost: 'Lost connection to Kai. Please restart the call.',
+  reconnect_exhausted: 'Could not reconnect to Kai. Please restart the call.',
+  config_missing_key: 'The tutor service is not configured. Please contact support.',
+  session_max_lifetime: 'Session time limit reached. Please start a new call.',
+  internal: 'Something went wrong. Please restart the call.',
+}
+
+/** Resolve a server error code to user-safe copy. */
+export function errorMessageFor(code?: string, fallback?: string): string {
+  if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
+  // Unknown code: prefer the server's sentence only if it is short and looks
+  // like prose (no '=' or ':' signalling embedded metadata), else generic.
+  const safe = typeof fallback === 'string' && fallback.length > 0 && fallback.length <= 140 &&
+    !/[=:]/.test(fallback)
+  return safe ? (fallback as string) : 'A server error occurred. Please restart the call.'
+}
+
 /** Normalize a welcome-view topic choice. Returns '' for surprise/empty. */
 export function normalizeTopic(topic?: unknown): string {
   if (typeof topic !== 'string') return ''
@@ -344,6 +368,10 @@ function createLiveSession() {
   let turnSeq = 0
   let activitySinceAt = 0
   let lastTurnEndAt = 0
+  // Server-minted correlation id, learned from the first status frame. Every
+  // debug line carries it so a console screenshot can be joined to server logs
+  // (DEBUGGING-STANDARDS TRC-2/TRC-4).
+  let sessionId = ''
 
   // Manual-VAD debug diagnostics (NUXT_PUBLIC_DEBUG). Off by default; logs turn
   // ids, reasons and timings only — never audio content or transcript text.
@@ -362,7 +390,7 @@ function createLiveSession() {
 
   const debugLog = (event: string, detail: string) => {
     if (!debugEnabled()) return
-    console.log(`[LIVE][debug] turn=${turnSeq} ${event} ${detail}`)
+    console.log(`[LIVE][debug] session=${sessionId || '-'} turn=${turnSeq} ${event} ${detail}`)
   }
 
   const resetActivityClock = () => {
@@ -1190,6 +1218,10 @@ function createLiveSession() {
 
           switch (msg.type) {
             case 'status':
+              // First status frame carries the server-minted session id.
+              if (typeof msg.session_id === 'string' && msg.session_id) {
+                sessionId = msg.session_id
+              }
               if (msg.status === 'listening') {
                 // Resume path: explicit listening after reconnect.
                 aiTurnActive.value = false
@@ -1353,9 +1385,9 @@ function createLiveSession() {
 
             case 'error':
               console.error(
-                `[LIVE] Server error: code=${msg.code ?? 'unknown'} chars=${typeof msg.message === 'string' ? msg.message.length : 0}`
+                `[LIVE] Server error: code=${msg.code ?? 'unknown'} session=${sessionId || '-'} chars=${typeof msg.message === 'string' ? msg.message.length : 0}`
               )
-              handleFatalError(msg.message || 'A server error occurred')
+              handleFatalError(errorMessageFor(msg.code, msg.message))
               break
           }
         } catch (err) {

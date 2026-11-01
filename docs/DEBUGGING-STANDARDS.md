@@ -861,15 +861,27 @@ Ordered by value ÷ risk. Each phase is independently shippable.
 call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 `gofmt -l`, and 173 node tests all green.
 
-### Phase 1 — Correlation (1–2 PRs)
+### Phase 1 — Correlation (1–2 PRs) — 🟡 PARTIAL
 
-1. Mint `session_id` at upgrade; return it in the first `status` frame.
-2. Client sends `turn_id` on turn signals; backend echoes and logs it.
-3. Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
-4. Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
+1. ✅ Mint `session_id` at upgrade; return it in the first `status` frame.
+2. ⬜ Client sends `turn_id` on turn signals; backend echoes and logs it.
+3. ⬜ Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
+4. ⬜ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
 
-**Acceptance:** one console line and one server line for the same turn share
-`session_id` + `turn_id`.
+**Phase 1a delivered:**
+- `session.NewSession` mints a ULID (`internal/session/id.go`): 48-bit
+  millisecond prefix + 80 bits of entropy, monotonic within a millisecond so
+  ids sort in creation order without a timestamp join. No external dependency.
+- `Session.sendStatus` attaches the id to lifecycle frames only; audio frames
+  stay lean (verified by `TestAudioFramesDoNotCarrySessionID`).
+- All five status sites use `sendStatus`; the browser stores `msg.session_id`
+  and prefixes every `debugLog` line with `session=<id>`.
+- The browser now renders errors from `ERROR_MESSAGES` keyed on `code`, with a
+  fallback that rejects prose containing `=` or `:` (embedded metadata) or
+  longer than 140 chars.
+
+**Acceptance (partial):** one console line and one server line for the same
+session share `session_id`. The `turn_id` half still needs the wire change.
 
 ### Phase 2 — Error taxonomy (1 PR)
 
