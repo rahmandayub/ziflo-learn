@@ -935,15 +935,30 @@ policy.
 **Acceptance (partial):** one console line and one server line for the same
 session share `session_id`. The `turn_id` half still needs the wire change.
 
-### Phase 2 — Error taxonomy (1 PR)
+### Phase 2 — Error taxonomy (1 PR) — 🟡 PARTIAL
 
-1. Sentinels for §4.1 classes; wrap at boundaries.
-2. Retry policy as data with jitter (§ERR-10/12).
-3. Panic boundaries on all long-lived goroutines (§ERR-7).
-4. Log-once discipline; delete duplicate `error` records.
+1. ⬜ Sentinels for §4.1 classes; wrap at boundaries.
+2. 🟡 Retry policy as data with jitter (§ERR-10/12) — jitter done, policy
+   object still hard-coded.
+3. ✅ Panic boundaries on all long-lived goroutines (§ERR-7).
+4. ⬜ Log-once discipline; delete duplicate `error` records.
 
-**Acceptance:** an induced provider 500 produces exactly one `error` record
-with `err.code`, `retryable`, `attempt`, `disposition`, and a user-safe frame.
+**Phase 2a delivered (panic boundaries + jitter):**
+- `Session.safeGo(where, body, cleanup)` recovers, logs `session.panic` with a
+  stack, and always runs cleanup. Wired into `reconnectLoop` and the GoAway
+  resume goroutine; `Session.Start` and `Client.readLoop` carry their own
+  deferred boundary.
+- Panic values are scrubbed with `obs.RedactSecrets` before logging: a
+  free-form panic string has no key for the deny-list to match.
+- `jitter(base, seed)` adds 0–50% to every reconnect wait, including the first,
+  so clients that lost the same provider connection no longer retry in
+  lockstep. Never returns below `base`.
+- Tests trigger real panics and assert the process survives, the stack is
+  recorded, cleanup runs, and credentials are scrubbed.
+
+**Acceptance (partial):** a panic in any long-lived goroutine is contained to
+that session. The induced-500 single-record criterion still needs the error
+taxonomy work in 2b.
 
 ### Phase 3 — Metrics (1–2 PRs)
 

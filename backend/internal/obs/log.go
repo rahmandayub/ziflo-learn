@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -38,6 +39,16 @@ var deniedStems = []string{"base64", "transcript", "payload", "apikey", "audioby
 // redacted replaces a denied value. The key is kept so the record still shows
 // that a field was suppressed, which is useful when debugging the redaction.
 const redacted = "[REDACTED]"
+
+// secretPattern matches credentials embedded in URLs and headers. Free-form
+// strings (error text, panic values) are not covered by the deny-list because
+// they have no key to match, so they pass through this scrubber instead.
+var secretPattern = regexp.MustCompile(`(?i)(key|token|api_key|authorization)=[^&\s"']+`)
+
+// RedactSecrets strips credentials from a free-form string.
+func RedactSecrets(s string) string {
+	return secretPattern.ReplaceAllString(s, "$1=[REDACTED]")
+}
 
 // Logger is the backend's logging surface. It wraps slog so callers get a small
 // API and tests can swap the sink without touching call sites.

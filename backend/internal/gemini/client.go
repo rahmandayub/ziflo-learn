@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"runtime/debug"
 	"ziflo/backend/internal/obs"
 )
 
@@ -580,6 +581,12 @@ func (c *Client) SendToolResponse(id, name string, response map[string]interface
 
 func (c *Client) readLoop() {
 	defer func() {
+		// A panic while decoding a provider frame must not take down the
+		// process; close the socket and let the session reconnect (ERR-7).
+		if r := recover(); r != nil {
+			c.logError("gemini.panic", "where", "read_loop", "panic", obs.RedactSecrets(fmt.Sprint(r)),
+				"stack", string(debug.Stack()))
+		}
 		c.Close()
 		if !c.suppressOnClose.Load() && c.callbacks.OnClose != nil {
 			c.callbacks.OnClose()

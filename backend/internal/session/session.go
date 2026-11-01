@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"regexp"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -186,6 +186,37 @@ func (s *Session) debugf(format string, args ...interface{}) {
 		return
 	}
 	log.Printf("[SESSION][debug] "+format, args...)
+}
+
+// safeGo runs body in a goroutine with a panic boundary. In Go an unrecovered
+// panic in any goroutine terminates the process, so one session's bad state
+// would drop every other live call (DEBUGGING-STANDARDS ERR-7).
+//
+// cleanup always runs, whether body panicked or not, so sockets and the Gemini
+// client are released rather than leaked.
+func (s *Session) safeGo(where string, body func(), cleanup func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logPanic(where, r)
+			}
+			if cleanup != nil {
+				cleanup()
+			}
+		}()
+		body()
+	}()
+}
+
+// logPanic records a recovered panic with a stack, scrubbing credentials from
+// the free-form panic value first (the sink's deny-list only covers known keys).
+func (s *Session) logPanic(where string, r any) {
+	detail := obs.RedactSecrets(fmt.Sprint(r))
+	if s.log != nil {
+		s.log.Error("session.panic", "where", where, "panic", detail, "stack", string(debug.Stack()))
+		return
+	}
+	log.Printf("[SESSION] panic in %s: %s\n%s", where, detail, debug.Stack())
 }
 
 // nextTurnID allocates a monotonic id for a new user turn.
@@ -505,6 +536,24 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 	return client, nil
 }
 
+// jitter returns base plus a random fraction of base/2. Without it, every
+// client that lost the same provider connection retries on the same schedule
+// and they collide (ERR-12). The result is never below base, so a retry cannot
+// be faster than the policy intends.
+func jitter(base time.Duration, seed int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	// math/rand is deliberately avoided: its global source is locked, and this
+	// runs on the reconnect path. A per-call hash keeps the spread adequate
+	// without contending on a shared RNG.
+	n := time.Now().UnixNano() + int64(seed)
+	h := uint64(n) * 6364136223846793005
+	h ^= h >> 33
+	frac := time.Duration(h % uint64(base/2)) // [0, base/2)
+	return base + frac
+}
+
 // reconnectLoop is called when the Gemini connection drops outside user control
 // (periodic server reset ~10 minutes, GoAway, network blip). The browser WS stays
 // open; context is restored via the last token. Total failure -> error to FE.
@@ -521,11 +570,9 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 		if gen != currentGen {
 			return
 		}
-		if attempt > 0 {
-			time.Sleep(wait)
-		} else {
-			time.Sleep(time.Second)
-		}
+		// Jitter every wait, including the first: a provider reset wakes many
+		// clients at once and identical delays would make them retry in lockstep.
+		time.Sleep(jitter(wait, attempt+1))
 		if s.isSessionClosed() {
 			return
 		}
@@ -577,7 +624,13 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 }
 
 func (s *Session) Start() {
-	defer s.Close()
+	// A panic here would otherwise take down the whole process (ERR-7).
+	defer func() {
+		if r := recover(); r != nil {
+			s.logPanic("session.start", r)
+		}
+		s.Close()
+	}()
 
 	if s.cfg.GeminiAPIKey == "" {
 		s.sendClientError("config_missing_key",
@@ -699,7 +752,7 @@ func (s *Session) Start() {
 			gen := s.reconnectGen
 			s.geminiMu.Unlock()
 			log.Printf("[SESSION] Gemini connection closed, starting transparent resume (gen=%d)", gen)
-			go s.reconnectLoop(callbacks, gen)
+			s.safeGo("session.reconnect", func() { s.reconnectLoop(callbacks, gen) }, nil)
 		},
 		OnResumptionUpdate: func(newHandle string) {
 			s.setResumeHandle(newHandle)
@@ -717,7 +770,7 @@ func (s *Session) Start() {
 			gen := s.reconnectGen
 			old := s.geminiClient
 			s.geminiMu.Unlock()
-			go func() {
+			s.safeGo("session.goaway_resume", func() {
 				time.Sleep(500 * time.Millisecond)
 				if s.isSessionClosed() {
 					return
@@ -736,7 +789,7 @@ func (s *Session) Start() {
 				client, err := s.connectGemini(callbacks, handle)
 				if err != nil {
 					log.Printf("[SESSION] Proactive GoAway resume failed: %v (falling back to reconnectLoop)", err)
-					go s.reconnectLoop(callbacks, gen)
+					s.safeGo("session.reconnect", func() { s.reconnectLoop(callbacks, gen) }, nil)
 					return
 				}
 				s.geminiMu.Lock()
@@ -760,7 +813,7 @@ func (s *Session) Start() {
 				// Same as reconnectLoop: the new socket has no open activity.
 				s.resetUserActivity()
 				log.Println("[SESSION] Proactive GoAway resume connected, context preserved")
-			}()
+			}, nil)
 		},
 	}
 
@@ -972,13 +1025,10 @@ func (s *Session) sendClientError(code, message string, err error) {
 	})
 }
 
-// secretPattern matches credentials embedded in URLs and headers.
-var secretPattern = regexp.MustCompile(`(?i)(key|token|api_key|authorization)=[^&\s"']+`)
-
 // redactError renders an error for the log with credentials stripped. Errors
 // are otherwise kept verbatim: they are the operator's evidence.
 func redactError(err error) string {
-	return secretPattern.ReplaceAllString(err.Error(), "$1=[REDACTED]")
+	return obs.RedactSecrets(err.Error())
 }
 
 func (s *Session) Close() {
