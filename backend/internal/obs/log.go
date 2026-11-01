@@ -1,0 +1,138 @@
+// Package obs owns every observability sink in the backend: log formatting,
+// redaction, truncation and correlation. Business packages inject a Logger and
+// emit semantic events; they never format log lines themselves
+// (docs/DEBUGGING-STANDARDS.md LOG-17, DEC-3).
+package obs
+
+import (
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+)
+
+// ServiceName identifies this process in a shared log store (LOG-2).
+const ServiceName = "ziflo-backend"
+
+// maxStringLen bounds free-form values so one bad field cannot flood a store
+// (LOG-16).
+const maxStringLen = 200
+
+// deniedKeys are dropped at the sink regardless of call site (LOG-9, LOG-11).
+// Call-site discipline alone has already failed once, so this is the backstop.
+var deniedKeys = map[string]struct{}{
+	"text": {}, "transcript": {}, "original": {}, "corrected": {},
+	"corrected_full": {}, "rule": {}, "why_wrong": {},
+	"audio": {}, "data": {}, "payload": {}, "base64": {},
+	"api_key": {}, "key": {}, "authorization": {}, "token": {},
+	"handle": {}, "prompt": {}, "system_instruction": {},
+	"inline_data": {}, "message_text": {}, "topic": {},
+}
+
+// deniedStems catch camelCase compounds such as audioBytes or base64Str.
+var deniedStems = []string{"base64", "transcript", "payload", "apikey", "audiobytes", "pcm"}
+
+// redacted replaces a denied value. The key is kept so the record still shows
+// that a field was suppressed, which is useful when debugging the redaction.
+const redacted = "[REDACTED]"
+
+// Logger is the backend's logging surface. It wraps slog so callers get a small
+// API and tests can swap the sink without touching call sites.
+type Logger struct {
+	l *slog.Logger
+}
+
+// NewLogger builds the process-wide logger. debug drives the minimum level:
+// verbose output is opt-in (LOG-13).
+func NewLogger(debug bool) *Logger {
+	return NewLoggerWithWriter(os.Stdout, debug)
+}
+
+// NewLoggerWithWriter is the test seam: same handler, caller-owned writer.
+func NewLoggerWithWriter(w io.Writer, debug bool) *Logger {
+	level := slog.LevelInfo
+	if debug {
+		level = slog.LevelDebug
+	}
+	h := slog.NewJSONHandler(w, &slog.HandlerOptions{
+		Level:       level,
+		ReplaceAttr: sanitize,
+	})
+	return &Logger{l: slog.New(h).With(slog.String("service", ServiceName))}
+}
+
+// sanitize enforces redaction and truncation on every attribute before it is
+// written, including attributes nested in groups.
+func sanitize(_ []string, a slog.Attr) slog.Attr {
+	if isDenied(a.Key) {
+		return slog.String(a.Key, redacted)
+	}
+	return a
+}
+
+// isDenied reports whether a key carries a payload. The terminal segment is
+// what matters: msg.data is the audio payload, data.Status is a safe enum.
+func isDenied(key string) bool {
+	k := strings.ToLower(key)
+	if i := strings.LastIndexByte(k, '.'); i >= 0 {
+		k = k[i+1:]
+	}
+	if _, bad := deniedKeys[k]; bad {
+		return true
+	}
+	for _, stem := range deniedStems {
+		if strings.HasPrefix(k, stem) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithSession returns a logger that stamps the correlation id on every record.
+func (l *Logger) WithSession(id string) *Logger {
+	return &Logger{l: l.l.With(slog.String("session_id", id))}
+}
+
+// With returns a logger with additional bound attributes.
+func (l *Logger) With(args ...any) *Logger {
+	return &Logger{l: l.l.With(args...)}
+}
+
+// Debug is per-frame or per-chunk detail; dropped unless debug is enabled.
+func (l *Logger) Debug(event string, args ...any) { l.l.Debug(event, truncate(args)...) }
+
+// Info is a bounded lifecycle transition.
+func (l *Logger) Info(event string, args ...any) { l.l.Info(event, truncate(args)...) }
+
+// Warn is a self-corrected or degraded condition.
+func (l *Logger) Warn(event string, args ...any) { l.l.Warn(event, truncate(args)...) }
+
+// Error is a failed user-visible outcome or a violated invariant.
+func (l *Logger) Error(event string, args ...any) { l.l.Error(event, truncate(args)...) }
+
+// truncate bounds free-form string arguments (key, value pairs) and appends a
+// single `truncated=true` flag when anything was cut. It runs before the sink,
+// so the record stays flat; the sink still redacts denied keys afterwards.
+func truncate(args []any) []any {
+	cut := false
+	out := make([]any, len(args))
+	copy(out, args)
+	for i := 0; i+1 < len(out); i += 2 {
+		s, ok := out[i+1].(string)
+		if !ok || len(s) <= maxStringLen {
+			continue
+		}
+		out[i+1] = s[:maxStringLen]
+		cut = true
+	}
+	if cut {
+		out = append(out, "truncated", true)
+	}
+	return out
+}
+
+// Noop returns a logger that discards everything. Tests use it so behavior
+// assertions are not coupled to log formatting (DEC-5).
+func Noop() *Logger {
+	return NewLoggerWithWriter(io.Discard, false)
+}

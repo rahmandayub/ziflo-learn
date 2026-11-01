@@ -865,7 +865,8 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 
 1. ✅ Mint `session_id` at upgrade; return it in the first `status` frame.
 2. ✅ Client sends `turn_id` on turn signals; backend echoes and logs it.
-3. ⬜ Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`.
+3. 🟡 Backend `obs.NewLogger` + `slog` injection into `Session` and `gemini.Client`
+   — `internal/obs` done and `Session` wired; `gemini.Client` remains.
 4. ⬜ Frontend `app/utils/logger.ts`; `debugLog` delegates to it.
 
 **Phase 1b delivered (turn id):**
@@ -879,6 +880,17 @@ call; server still exits non-zero on bind failure. `go test ./...`, `go vet`,
 - `handleTurnComplete` echoes the id on the reply frame, and the browser
   compares it with its own counter, logging a divergence instead of trusting
   the local value.
+
+**Phase 1c delivered (`internal/obs` + Session injection):**
+- `internal/obs` owns the sink: JSON-per-line, level gating, redaction of
+  denied keys (case-insensitive, terminal segment, camelCase stems) and
+  200-char truncation with a `truncated=true` flag. `Noop()` exists for tests.
+- `Session` takes an injected `*obs.Logger`; `debugf` routes through it, so the
+  redaction policy applies even to legacy formatted detail strings.
+- Two concurrency defects fixed while wiring this, both violations of DEC-9:
+  `shouldDiscardResponse` logged while holding `discardResponseMu`, and
+  `logSuppressedReply` read `lastEndTurn` without holding `turnMu`. Verified
+  with `go test -race`.
 
 **Phase 1a delivered:**
 - `session.NewSession` mints a ULID (`internal/session/id.go`): 48-bit

@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"regexp"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/gemini"
+	"ziflo/backend/internal/obs"
 )
 
 type Session struct {
@@ -18,7 +20,10 @@ type Session struct {
 	cfg          *config.Config
 	// sessionID correlates this browser call across client, backend and
 	// provider logs. Never contains user data (DEBUGGING-STANDARDS TRC-2).
-	sessionID   string
+	sessionID string
+	// log is the injected sink. Business code emits semantic events through it
+	// and never formats log lines itself (LOG-17, DEC-4).
+	log         *obs.Logger
 	targetLang  string
 	userLevel   string
 	voiceName   string
@@ -80,7 +85,7 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 	if !validPersona(personaName) {
 		personaName = "Kai"
 	}
-	return &Session{
+	s := &Session{
 		clientConn:  clientConn,
 		cfg:         cfg,
 		sessionID:   newSessionID(),
@@ -90,6 +95,8 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		personaName: personaName,
 		topic:       normalizeTopic(topic),
 	}
+	s.log = obs.NewLogger(cfg != nil && cfg.Debug).WithSession(s.sessionID)
+	return s
 }
 
 // normalizeTopic maps empty / "surprise me" to surprise mode ("") and bounds length.
@@ -162,10 +169,20 @@ func (s *Session) debugEnabled() bool {
 	return s.cfg != nil && s.cfg.Debug
 }
 
-// debugf logs one manual-VAD diagnostic line. Never pass audio content, user
-// text or transcripts through here: turn ids, reasons and timings only.
+// debugf logs one manual-VAD diagnostic line through the injected sink. Never
+// pass audio content, user text or transcripts through here: turn ids, reasons
+// and timings only.
+//
+// The formatted detail is kept as the record message rather than split into
+// fields, because these lines are read as a turn timeline. Structured call
+// sites use s.log.Debug directly (LOG-3 applies to new code).
 func (s *Session) debugf(format string, args ...interface{}) {
 	if !s.debugEnabled() {
+		return
+	}
+	detail := fmt.Sprintf(format, args...)
+	if s.log != nil {
+		s.log.Debug("session.debug", "detail", detail)
 		return
 	}
 	log.Printf("[SESSION][debug] "+format, args...)
@@ -364,19 +381,25 @@ func (s *Session) setDiscardResponseReason(v bool, reason string) {
 // shouldDiscardResponse reports whether server output belongs to an aborted turn.
 func (s *Session) shouldDiscardResponse() bool {
 	s.discardResponseMu.Lock()
-	defer s.discardResponseMu.Unlock()
 	if !s.discardResponse {
+		s.discardResponseMu.Unlock()
 		return false
 	}
 	if !s.discardResponseUntil.IsZero() && time.Now().After(s.discardResponseUntil) {
 		// Stale guard: let normal traffic through again.
-		s.debugf("suppression expired after %dms (turn=%d, reason=%q)", time.Since(s.discardResponseAt).Milliseconds(), s.lastEndTurn, s.discardReason)
+		// Capture the values under the lock, then log after unlocking so a slow
+		// sink cannot stall other goroutines (DEC-9).
+		age := time.Since(s.discardResponseAt).Milliseconds()
+		reason := s.discardReason
 		s.discardResponse = false
 		s.discardResponseAt = time.Time{}
 		s.discardResponseUntil = time.Time{}
 		s.discardReason = ""
+		s.discardResponseMu.Unlock()
+		s.debugf("suppression expired after %dms (reason=%q)", age, reason)
 		return false
 	}
+	s.discardResponseMu.Unlock()
 	return true
 }
 
@@ -390,7 +413,12 @@ func (s *Session) logSuppressedReply(kind string) {
 	age := time.Since(s.discardResponseAt).Milliseconds()
 	reason := s.discardReason
 	s.discardResponseMu.Unlock()
-	s.debugf("suppressed %s turn=%d age=%dms reason=%q", kind, s.lastEndTurn, age, reason)
+	// lastEndTurn is guarded by turnMu, not discardResponseMu: read it under
+	// its own lock and log outside both (DEC-9: never log holding a mutex).
+	s.turnMu.Lock()
+	turn := s.lastEndTurn
+	s.turnMu.Unlock()
+	s.debugf("suppressed %s turn=%d age=%dms reason=%q", kind, turn, age, reason)
 }
 
 // abortUserActivity ends an open activity and discards whatever Gemini answers
