@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/url"
@@ -13,6 +14,11 @@ import (
 )
 
 func main() {
+	// Raw frames can contain audio and transcript payloads. They are opt-in:
+	// the default report is shapes and timings only (DEBUGGING-STANDARDS DIA-3).
+	verbose := flag.Bool("verbose", false, "print raw payloads (may contain audio/transcript data)")
+	flag.Parse()
+
 	_ = godotenv.Load()
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
@@ -65,7 +71,11 @@ func main() {
 	}
 
 	setupBytes, _ := json.Marshal(setupMsg)
-	log.Printf("Sending setup: %s", string(setupBytes))
+	log.Printf("Sending setup (%d bytes)", len(setupBytes))
+	if *verbose {
+		// log-safe: raw payload, opt-in behind --verbose (DIA-3).
+		log.Printf("setup payload: %s", string(setupBytes))
+	}
 	if err := conn.WriteMessage(websocket.TextMessage, setupBytes); err != nil {
 		log.Fatalf("Failed to write setup: %v", err)
 	}
@@ -78,7 +88,12 @@ func main() {
 				log.Printf("Read error: %v", err)
 				return
 			}
-			log.Printf("[RAW RECV (type %d)]: %s", msgType, string(msg))
+			if *verbose {
+				// log-safe: raw frame, opt-in behind --verbose (DIA-3).
+				log.Printf("[RAW RECV (type %d)]: %s", msgType, string(msg))
+			} else {
+				log.Printf("[RECV (type %d)]: %d bytes", msgType, len(msg))
+			}
 		}
 	}()
 
@@ -93,7 +108,11 @@ func main() {
 		},
 	}
 	promptBytes, _ := json.Marshal(promptMsg)
-	log.Printf("Sending prompt: %s", string(promptBytes))
+	log.Printf("Sending prompt (%d bytes)", len(promptBytes))
+	if *verbose {
+		// log-safe: raw payload, opt-in behind --verbose (DIA-3).
+		log.Printf("prompt payload: %s", string(promptBytes))
+	}
 	if err := conn.WriteMessage(websocket.TextMessage, promptBytes); err != nil {
 		log.Fatalf("Failed to write prompt: %v", err)
 	}
@@ -115,7 +134,11 @@ func main() {
 		},
 	}
 	ccBytes, _ := json.Marshal(clientContentMsg)
-	log.Printf("Sending clientContent: %s", string(ccBytes))
+	log.Printf("Sending clientContent (%d bytes)", len(ccBytes))
+	if *verbose {
+		// log-safe: raw payload, opt-in behind --verbose (DIA-3).
+		log.Printf("clientContent payload: %s", string(ccBytes))
+	}
 	_ = conn.WriteMessage(websocket.TextMessage, ccBytes)
 
 	// Wait 5 seconds to observe responses

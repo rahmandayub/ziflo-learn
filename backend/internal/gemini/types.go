@@ -236,9 +236,14 @@ type TurnSuggestions struct {
 }
 
 type ServerMessage struct {
-	Type          string            `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
-	Status        string            `json:"status,omitempty"`
-	Message       string            `json:"message,omitempty"`
+	Type    string `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
+	Status  string `json:"status,omitempty"`
+	Message string `json:"message,omitempty"`
+	// Code is a stable machine-readable reason on error frames. The browser
+	// branches on this instead of parsing provider prose.
+	Code string `json:"code,omitempty"`
+	// SessionID lets a bug report be joined to server logs (DEBUGGING-STANDARDS TRC-2).
+	SessionID     string            `json:"session_id,omitempty"`
 	Data          string            `json:"data,omitempty"`           // base64 audio chunk
 	Speaker       string            `json:"speaker,omitempty"`        // "kai" | "user" for transcript messages
 	Original      string            `json:"original,omitempty"`       // for learning_feedback

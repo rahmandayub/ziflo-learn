@@ -1244,7 +1244,10 @@ function createLiveSession() {
               break
 
             case 'learning_feedback': {
-              console.log('[LIVE] Received learning_feedback:', msg)
+              // Shape only: the payload contains the learner's own words.
+              console.log(
+                `[LIVE] Received learning_feedback: status=${msg.status} errors=${Array.isArray(msg.errors) ? msg.errors.length : 0} suggestions=${Boolean(msg.suggestions)}`
+              )
               if (msg.suggestions) {
                 currentTurnSuggestions.value = msg.suggestions
               }
@@ -1349,7 +1352,9 @@ function createLiveSession() {
               break
 
             case 'error':
-              console.error('[LIVE] Server error:', msg.message)
+              console.error(
+                `[LIVE] Server error: code=${msg.code ?? 'unknown'} chars=${typeof msg.message === 'string' ? msg.message.length : 0}`
+              )
               handleFatalError(msg.message || 'A server error occurred')
               break
           }

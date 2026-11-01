@@ -33,8 +33,9 @@ func FilterCorrections(errors []ErrorDetail) (kept, dropped []ErrorDetail) {
 			reason = "duplicate_word"
 		}
 		if reason != "" {
-			log.Printf("[GEMINI] Dropped correction reason=%s category=%q original=%q corrected=%q confidence=%.2f stt=%v",
-				reason, e.Category, orig, corr, e.Confidence, e.LikelySTTError)
+			// Counts and categories only: the spans are the learner's own words.
+			log.Printf("[GEMINI] Dropped correction reason=%s category=%q original_chars=%d corrected_chars=%d confidence=%.2f stt=%v",
+				reason, e.Category, len(orig), len(corr), e.Confidence, e.LikelySTTError)
 			dropped = append(dropped, e)
 			continue
 		}

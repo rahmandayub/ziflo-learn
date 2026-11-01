@@ -92,7 +92,8 @@ func main() {
 		voice := r.URL.Query().Get("voice")
 		persona := r.URL.Query().Get("persona")
 		topic := r.URL.Query().Get("topic")
-		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic: %q)", conn.RemoteAddr().String(), lang, level, voice, persona, topic)
+		// Topic is free-form user text; log whether one was set, not its content.
+		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic_set: %v)", conn.RemoteAddr().String(), lang, level, voice, persona, topic != "")
 		sess := session.NewSession(conn, cfg, lang, level, voice, persona, topic)
 		// Run session in background goroutine
 		go sess.Start()
@@ -109,17 +110,32 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Serve in a goroutine but report failure to main: log.Fatalf here would
+	// skip deferred cleanup and bypass graceful shutdown (DEBUGGING-STANDARDS ERR-6).
+	serveErr := make(chan error, 1)
 	go func() {
 		log.Printf("[SERVER] Listening on http://localhost:%s\n", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[SERVER] Server crashed: %v", err)
+			serveErr <- err
 		}
 	}()
-	<-ctx.Done()
+
+	var exitCode int
+	select {
+	case err := <-serveErr:
+		log.Printf("[SERVER] Server crashed: %v", err)
+		exitCode = 1
+	case <-ctx.Done():
+	}
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("[SERVER] Graceful shutdown failed: %v", err)
 	}
 	log.Println("[SERVER] Shutdown complete")
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }

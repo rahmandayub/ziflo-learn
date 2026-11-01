@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"log"
+	"regexp"
 	"sync"
 	"time"
 
@@ -15,14 +16,17 @@ type Session struct {
 	clientConn   *websocket.Conn
 	geminiClient *gemini.Client
 	cfg          *config.Config
-	targetLang   string
-	userLevel    string
-	voiceName    string
-	personaName  string
-	topic        string
-	clientMu     sync.Mutex
-	isClosed     bool
-	closeMu      sync.Mutex
+	// sessionID correlates this browser call across client, backend and
+	// provider logs. Never contains user data (DEBUGGING-STANDARDS TRC-2).
+	sessionID   string
+	targetLang  string
+	userLevel   string
+	voiceName   string
+	personaName string
+	topic       string
+	clientMu    sync.Mutex
+	isClosed    bool
+	closeMu     sync.Mutex
 	// Manual-VAD turn state. The client signals activityStart on press and
 	// activityEnd on release; this flag keeps the two idempotent so a lost
 	// activityEnd (socket drop, blur, mic loss) can be repaired by the next
@@ -476,7 +480,7 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 		handle := s.getResumeHandle()
 		if handle == "" {
 			log.Println("[SESSION] No resumption handle — cannot resume, ending call")
-			s.sendClientMessage(gemini.ServerMessage{Type: "error", Message: "Lost connection to Gemini with no resume token. Please restart the call."})
+			s.sendClientError("session_lost", "Lost connection to Kai. Please restart the call.", nil)
 			s.Close()
 			return
 		}
@@ -514,7 +518,7 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 		return
 	}
 	log.Println("[SESSION] Gemini reconnect exhausted, ending call")
-	s.sendClientMessage(gemini.ServerMessage{Type: "error", Message: "Failed to reconnect to Gemini after several attempts. Please restart the call."})
+	s.sendClientError("reconnect_exhausted", "Could not reconnect to Kai. Please restart the call.", nil)
 	s.Close()
 }
 
@@ -522,10 +526,8 @@ func (s *Session) Start() {
 	defer s.Close()
 
 	if s.cfg.GeminiAPIKey == "" {
-		s.sendClientMessage(gemini.ServerMessage{
-			Type:    "error",
-			Message: "GEMINI_API_KEY is not configured on the server",
-		})
+		s.sendClientError("config_missing_key",
+			"The tutor service is not configured. Please contact support.", nil)
 		log.Println("[SESSION] Error: GEMINI_API_KEY is missing")
 		return
 	}
@@ -552,7 +554,8 @@ func (s *Session) Start() {
 				return
 			}
 			connectedAt = time.Now()
-			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic: %q. Kicking off conversation...", s.targetLang, s.userLevel, s.topic)
+			// Topic is free-form user text; log whether one was set, not its content.
+			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic_set=%v (chars=%d). Kicking off conversation...", s.targetLang, s.userLevel, s.topic != "", len(s.topic))
 			s.sendClientMessage(gemini.ServerMessage{
 				Type:    "status",
 				Status:  "listening",
@@ -637,18 +640,13 @@ func (s *Session) Start() {
 			// A transport read error / disconnect is followed by OnClose, which triggers
 			// a transparent reconnect — do not send a fatal error to the FE here.
 			if s.getResumeHandle() == "" {
-				s.sendClientMessage(gemini.ServerMessage{
-					Type:    "error",
-					Message: err.Error(),
-				})
+				s.sendClientError("upstream_unavailable",
+					"Kai could not reach the tutor service. Please restart the call.", err)
 			}
 		},
 		OnApiError: func(err error) {
-			log.Printf("[SESSION] Gemini API error: %v", err)
-			s.sendClientMessage(gemini.ServerMessage{
-				Type:    "error",
-				Message: err.Error(),
-			})
+			s.sendClientError("upstream_error",
+				"The tutor service rejected the request. Please restart the call.", err)
 		},
 		OnClose: func() {
 			// The socket died, so no activity is open on the wire any more.
@@ -743,10 +741,8 @@ func (s *Session) Start() {
 	client, err := s.connectGemini(callbacks, "")
 	if err != nil {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", err)
-		s.sendClientMessage(gemini.ServerMessage{
-			Type:    "error",
-			Message: "Failed to connect to Gemini Live: " + err.Error(),
-		})
+		s.sendClientError("upstream_unavailable",
+			"Failed to connect to the tutor service. Please retry.", err)
 		return
 	}
 	s.geminiMu.Lock()
@@ -770,7 +766,7 @@ func (s *Session) Start() {
 		// Enforce max session lifetime to bound quota burn on stuck clients.
 		if time.Since(connectedAt) > time.Duration(s.cfg.MaxSessionMins)*time.Minute {
 			log.Printf("[SESSION] Max session lifetime reached, closing")
-			s.sendClientMessage(gemini.ServerMessage{Type: "error", Message: "Session time limit reached"})
+			s.sendClientError("session_max_lifetime", "Session time limit reached. Please start a new call.", nil)
 			break
 		}
 
@@ -817,7 +813,7 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 				log.Printf("[SESSION] Dropped oversize text input (%d chars)", len(text))
 				break
 			}
-			log.Printf("[SESSION] Client sent text input: %s", text)
+			log.Printf("[SESSION] Client sent text input (%d chars)", len(text))
 			if gc := s.getGeminiClient(); gc != nil {
 				_ = gc.SendRealtimeText(text)
 			}
@@ -875,8 +871,8 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 }
 
 func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
-	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q original=%q corrected_full=%q errors=%d suggestions=%v",
-		data.Status, data.Original, data.CorrectedFull, len(data.Errors), data.Suggestions != nil)
+	log.Printf("[SESSION] Forwarding learning feedback to client: status=%q errors=%d suggestions=%v original_chars=%d corrected_chars=%d",
+		data.Status, len(data.Errors), data.Suggestions != nil, len(data.Original), len(data.CorrectedFull))
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:          "learning_feedback",
 		Status:        data.Status,
@@ -901,6 +897,30 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	if err := s.clientConn.WriteJSON(msg); err != nil {
 		log.Printf("[SESSION] Failed to send message to client: %v", err)
 	}
+}
+
+// sendClientError reports a failure with a stable code and a user-safe message.
+// The raw error is logged only after redaction: provider prose can carry
+// project ids, request metadata and API keys (DEBUGGING-STANDARDS ERR-3/ERR-8).
+func (s *Session) sendClientError(code, message string, err error) {
+	if err != nil {
+		log.Printf("[SESSION] error code=%s: %s", code, redactError(err))
+	}
+	s.sendClientMessage(gemini.ServerMessage{
+		Type:      "error",
+		Code:      code,
+		Message:   message,
+		SessionID: s.sessionID,
+	})
+}
+
+// secretPattern matches credentials embedded in URLs and headers.
+var secretPattern = regexp.MustCompile(`(?i)(key|token|api_key|authorization)=[^&\s"']+`)
+
+// redactError renders an error for the log with credentials stripped. Errors
+// are otherwise kept verbatim: they are the operator's evidence.
+func redactError(err error) string {
+	return secretPattern.ReplaceAllString(err.Error(), "$1=[REDACTED]")
 }
 
 func (s *Session) Close() {
