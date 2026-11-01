@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, toRef } from 'vue'
-import { useLiveSession, type MicMode, type ConversationState } from '~/composables/useLiveSession'
+import { useLiveSession, type MicMode, type TalkTrigger, type ConversationState } from '~/composables/useLiveSession'
 import { useScreenState, type ScreenState } from '~/composables/useScreenState'
 
 const props = withDefaults(
@@ -13,6 +13,14 @@ const props = withDefaults(
     displayedVolume: number
     aiVolume?: number
     disabled?: boolean
+    // Gesture for push_to_talk. 'hold' keeps the original captions verbatim.
+    talkTrigger?: TalkTrigger
+    // Tap mode only: whether tapping while Kai speaks is allowed to barge in.
+    allowInterruption?: boolean
+    // Tap mode only: "Still there?" warning after 3s of silence.
+    tapWarning?: boolean
+    // Tap mode only: transient message (cancel / recording cap / mic lost).
+    notice?: string
   }>(),
   {
     disabled: false,
@@ -21,6 +29,10 @@ const props = withDefaults(
     aiVolume: 0,
     conversationState: 'listening',
     screenState: '',
+    talkTrigger: 'hold',
+    allowInterruption: true,
+    tapWarning: false,
+    notice: '',
   }
 )
 
@@ -121,6 +133,12 @@ const isRecordingState = computed(() => screenStateResolved.value === 'recording
 const micButtonLabel = computed(() => {
   if (isAiSpeaking.value) return 'Kai is speaking…'
   if (props.isMuted) return 'Microphone muted'
+  // Tap mode: one tap starts, one tap sends. Captions never say "hold".
+  if (props.micMode === 'push_to_talk' && props.talkTrigger === 'tap') {
+    if (props.isTalking) return props.tapWarning ? 'Still there? Tap to send' : 'Tap to send'
+    if (isThinking.value) return 'Processing…'
+    return 'Tap to talk'
+  }
   // PTT is hold-to-talk: a tap alone never sends (pressTalk needs sustained
   // voice), so never promise "tap to talk".
   if (props.micMode === 'push_to_talk') {
@@ -131,6 +149,24 @@ const micButtonLabel = computed(() => {
   if (isThinking.value) return 'Thinking…'
   return 'Listening…'
 })
+
+// Tap mode with interruption off must not accept a tap while Kai speaks —
+// the store would cancel it anyway, but the button should not invite it.
+const isTapBlockedByKai = computed(
+  () =>
+    props.talkTrigger === 'tap' &&
+    props.allowInterruption === false &&
+    isAiSpeaking.value
+)
+
+// Hold mode keeps today's rule (mic inert while Kai speaks). Tap mode only
+// disables when the user has turned interruption off — otherwise the tap is
+// the barge-in gesture and must stay clickable.
+const isMicDisabled = computed(() =>
+  props.micMode === 'push_to_talk' && props.talkTrigger === 'tap'
+    ? props.disabled || isTapBlockedByKai.value
+    : props.disabled || isAiSpeaking.value
+)
 </script>
 
 <template>
@@ -214,6 +250,15 @@ const micButtonLabel = computed(() => {
             aria-hidden="true"
           ></div>
 
+          <!-- Tap mode: gentle amber ring after 3s of silence ("Still there?").
+               Purely decorative; reduced-motion users get the static ring. -->
+          <div
+            v-if="tapWarning && isRecordingState"
+            id="tapSilenceWarningRing"
+            class="absolute -inset-2.5 sm:-inset-3 rounded-full border-2 border-amber-400/70 bg-amber-300/10 pointer-events-none animate-tap-warning"
+            aria-hidden="true"
+          ></div>
+
           <button
             id="micBtn"
             type="button"
@@ -226,9 +271,10 @@ const micButtonLabel = computed(() => {
                 : 'bg-coral hover:bg-[#ff5538] active:scale-95 text-white shadow-lg shadow-coral/30 focus:ring-coral/30',
               props.isTalking ? 'ring-4 ring-coral/40 scale-105' : ''
             ]"
-            :disabled="props.disabled || isAiSpeaking"
+            :disabled="isMicDisabled"
             :aria-label="micButtonLabel"
             :title="micButtonLabel"
+            :aria-pressed="isRecordingState ? 'true' : 'false'"
             @pointerdown="emit('press-talk')"
             @pointerup="emit('release-talk')"
             @pointerleave="emit('release-talk')"
@@ -289,12 +335,27 @@ const micButtonLabel = computed(() => {
           </span>
           <p
             v-else
+            id="micCaption"
             class="text-xs sm:text-sm font-semibold transition-colors"
-            :class="isAiSpeaking ? 'text-sky-700' : 'text-ink/80'"
+            :class="[
+              isAiSpeaking ? 'text-sky-700' : 'text-ink/80',
+              tapWarning && isRecordingState ? 'text-amber-700' : '',
+            ]"
           >
             {{ micButtonLabel }}
           </p>
         </div>
+
+        <!-- Tap mode transient notice (cancel / recording cap / mic lost) -->
+        <p
+          v-if="notice"
+          id="micNotice"
+          class="mt-1.5 max-w-[280px] text-center text-xs font-medium text-ink-muted"
+          role="status"
+          aria-live="polite"
+        >
+          {{ notice }}
+        </p>
       </div>
 
       <!-- Right: Settings with small label -->
@@ -410,6 +471,22 @@ const micButtonLabel = computed(() => {
   animation: water-ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
 }
 
+/* Tap-mode "Still there?" ring: slow, gentle, no colour flash. */
+@keyframes tap-warning {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.animate-tap-warning {
+  animation: tap-warning 1.6s ease-in-out infinite;
+}
+
 @keyframes micro-pulse {
   0%, 100% {
     transform: scale(1);
@@ -442,6 +519,7 @@ const micButtonLabel = computed(() => {
   .animate-water-ripple,
   .animate-micro-pulse,
   .micro-pulse-button,
+  .animate-tap-warning,
   .animate-pulse {
     animation: none !important;
   }

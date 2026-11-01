@@ -31,8 +31,9 @@ const emit = defineEmits<{
 
 // Text mode disables the mic: same triple-gate as the footer mic button.
 // Read from the shared session (same instance the shell passes volumes from).
-const { micMode } = useLiveSession()
+const { micMode, talkTrigger } = useLiveSession()
 const micDisabled = computed(() => micMode.value === 'text')
+const isTapMode = computed(() => talkTrigger.value === 'tap')
 
 const tutorName = computed(() => (props.persona || 'Kai').trim() || 'Kai')
 
@@ -181,6 +182,8 @@ const onMicPointerDown = (e: PointerEvent) => {
 
 const onMicPointerEnd = () => {
   if (micDisabled.value) return
+  // Tap mode: the pointerup that ends the starting tap must not stop capture.
+  if (isTapMode.value) return
   emit('release-talk')
 }
 
@@ -197,6 +200,7 @@ const onMicKeyUp = (e: KeyboardEvent) => {
   if (micDisabled.value) return
   if (e.code !== 'Space' && e.code !== 'Enter') return
   e.preventDefault()
+  if (isTapMode.value) return
   emit('release-talk')
 }
 
@@ -331,7 +335,13 @@ watch(
     <!-- Focus Bottom Interaction Bar -->
     <footer class="relative z-10 flex flex-col items-center space-y-4">
       <p id="focusPttHint" class="text-xs text-slate-400">
-        {{ micDisabled ? 'Text mode — mic is off. Exit Focus Mode to switch modes.' : 'Hold the mic button (or hold Space) to speak, release to send' }}
+        {{
+          micDisabled
+            ? 'Text mode — mic is off. Exit Focus Mode to switch modes.'
+            : isTapMode
+            ? 'Tap the mic (or press Space) to start, tap again to send'
+            : 'Hold the mic button (or hold Space) to speak, release to send'
+        }}
       </p>
 
       <div class="flex items-center space-x-8">
@@ -342,7 +352,7 @@ watch(
           class="w-20 h-20 rounded-full bg-sky-600 hover:bg-sky-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-sky-500/50 ring-4 ring-sky-400/20 transition duration-200 select-none disabled:opacity-40 disabled:pointer-events-none focus-visible:ring-4 focus-visible:ring-sky-300"
           :class="volumes.talking ? 'bg-rose-600 ring-rose-500' : ''"
           :disabled="micDisabled"
-          :aria-label="micDisabled ? 'Microphone off in text mode' : 'Hold to talk'"
+          :aria-label="micDisabled ? 'Microphone off in text mode' : isTapMode ? 'Tap to talk' : 'Hold to talk'"
           :aria-pressed="volumes.talking"
           @pointerdown="onMicPointerDown"
           @pointerup="onMicPointerEnd"
