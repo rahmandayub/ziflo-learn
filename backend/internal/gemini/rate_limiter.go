@@ -28,15 +28,15 @@ import (
 // turn (audio + retained context re-billing); the v2 enhancement pass measured
 // ~1,000 tokens per turn on the production payload.
 const (
-	EstimateMainTurnTokens        = 4000
-	EstimateEnhancementTokens     = 1000
-	DefaultTPMCeiling             = 67000
-	DefaultTPMSafetyPct           = 15
-	DefaultMinTurnSpacingMs       = 0
-	DefaultV2BudgetPct            = 20
-	DefaultV2MaxConcurrent        = 2
-	safetyHeadroomNumerator       = 110
-	safetyHeadroomDenominator     = 100
+	EstimateMainTurnTokens    = 4000
+	EstimateEnhancementTokens = 1000
+	DefaultTPMCeiling         = 67000
+	DefaultTPMSafetyPct       = 15
+	DefaultMinTurnSpacingMs   = 0
+	DefaultV2BudgetPct        = 20
+	DefaultV2MaxConcurrent    = 2
+	safetyHeadroomNumerator   = 110
+	safetyHeadroomDenominator = 100
 )
 
 // RateLimitConfig is the production budgeting knobs. All come from config
@@ -100,11 +100,11 @@ type perKeySample struct {
 // PerKeyLimiter is the production token bucket. One instance per process,
 // shared by all sessions (the shared-key stage needs a global view).
 type PerKeyLimiter struct {
-	mu        sync.Mutex
-	cfg       RateLimitConfig
-	now       func() time.Time
-	buckets   map[string][]perKeySample
-	lastAdmit map[string]time.Time
+	mu         sync.Mutex
+	cfg        RateLimitConfig
+	now        func() time.Time
+	buckets    map[string][]perKeySample
+	lastAdmit  map[string]time.Time
 	inflightV2 int
 }
 
@@ -245,6 +245,41 @@ func (l *PerKeyLimiter) ReleaseEnhancement() {
 	if l.inflightV2 > 0 {
 		l.inflightV2--
 	}
+}
+
+// WouldAdmitEnhancement is the read-only admission check: same budget math
+// as AdmitEnhancement but takes no slot and records nothing. The 429 path
+// uses it to decide whether a 429 arrived "despite admission" (bucket had
+// room, so the ceiling/safety estimates need retuning) versus on a full
+// bucket (expected backpressure).
+func (l *PerKeyLimiter) WouldAdmitEnhancement(hash string) bool {
+	if hash == "" {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	samples := l.buckets[hash]
+	if spacing := time.Duration(l.cfg.WithDefaults().MinTurnSpacingMs) * time.Millisecond; spacing > 0 {
+		if last, ok := l.lastAdmit[hash]; ok {
+			if now.Sub(last) < spacing {
+				return false
+			}
+		}
+	}
+	if l.inflightV2 >= l.cfg.WithDefaults().V2MaxConcurrent {
+		return false
+	}
+	eff := l.cfg.EffectiveBudget()
+	v2cap := l.cfg.V2Budget()
+	used := usedOf(samples, now, false)
+	usedV2 := usedOf(samples, now, true)
+	estMain := estimateNext(samples, now, EstimateMainTurnTokens)
+	estV2 := EstimateEnhancementTokens
+	if used+estV2+estMain > eff {
+		return false
+	}
+	return usedV2+estV2 <= v2cap
 }
 
 // DefaultPerKeyLimiter is the process-wide instance used by sessions.

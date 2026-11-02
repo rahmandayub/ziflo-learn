@@ -25,6 +25,12 @@ type ZifloMetrics struct {
 	enhRetried     Metric
 	enhValidator   Metric
 	enhUnavailable Metric
+	// rateLimitedAdmitted counts provider 429s that arrived while the
+	// per-key bucket still had room (the limiter believed admission was
+	// safe). A rising rate means the ceiling/safety estimates are wrong and
+	// must be retuned; a 429 on a full bucket is expected backpressure, not
+	// a calibration signal.
+	rateLimitedAdmitted Metric
 }
 
 // Latency buckets: the product SLO is "first audio within 2.5s", so the
@@ -47,22 +53,23 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		r = NoopRegistry()
 	}
 	return &ZifloMetrics{
-		registry:         r,
-		sessionsActive:   r.NewGauge("ziflo_sessions_active", "Live browser sessions."),
-		sessionsOpened:   r.NewCounter("ziflo_sessions_opened_total", "Sessions opened since start."),
-		sessionDuration:  r.NewHistogram("ziflo_session_duration_seconds", "Session lifetime.", sessionDurationBuckets),
-		turnLatency:      r.NewHistogram("ziflo_turn_latency_seconds", "activityEnd to first output audio.", turnLatencyBuckets),
-		turnStarted:      r.NewCounter("ziflo_turn_started_total", "User turns started."),
-		turnCompleted:    r.NewCounter("ziflo_turn_completed_total", "User turns that produced output."),
-		turnSilent:       r.NewCounter("ziflo_turn_silent_total", "User turns that completed without audio."),
-		turnSuppressed:   r.NewCounter("ziflo_turn_suppressed_total", "Responses dropped for aborted turns."),
-		interruptSuspect: r.NewCounter("ziflo_interrupted_suspect_total", "Provider interruptions with no matching client speech gate (suspected echo)."),
-		reconnects:       r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
-		geminiErrors:     r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
-		chunksDropped:    r.NewCounter("ziflo_audio_chunks_dropped_total", "Mic chunks dropped, by reason."),
-		enhRetried:       r.NewCounter("ziflo_enhancement_retried_total", "Enhancement payloads that failed validation and were repaired once."),
-		enhValidator:     r.NewCounter("ziflo_enhancement_validator_failure_total", "Enhancement payloads dropped after a failed repair, by rule."),
-		enhUnavailable:   r.NewCounter("ziflo_feedback_unavailable_total", "Turns that ended with no feedback verdict, by reason."),
+		registry:            r,
+		sessionsActive:      r.NewGauge("ziflo_sessions_active", "Live browser sessions."),
+		sessionsOpened:      r.NewCounter("ziflo_sessions_opened_total", "Sessions opened since start."),
+		sessionDuration:     r.NewHistogram("ziflo_session_duration_seconds", "Session lifetime.", sessionDurationBuckets),
+		turnLatency:         r.NewHistogram("ziflo_turn_latency_seconds", "activityEnd to first output audio.", turnLatencyBuckets),
+		turnStarted:         r.NewCounter("ziflo_turn_started_total", "User turns started."),
+		turnCompleted:       r.NewCounter("ziflo_turn_completed_total", "User turns that produced output."),
+		turnSilent:          r.NewCounter("ziflo_turn_silent_total", "User turns that completed without audio."),
+		turnSuppressed:      r.NewCounter("ziflo_turn_suppressed_total", "Responses dropped for aborted turns."),
+		interruptSuspect:    r.NewCounter("ziflo_interrupted_suspect_total", "Provider interruptions with no matching client speech gate (suspected echo)."),
+		reconnects:          r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
+		geminiErrors:        r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
+		chunksDropped:       r.NewCounter("ziflo_audio_chunks_dropped_total", "Mic chunks dropped, by reason."),
+		enhRetried:          r.NewCounter("ziflo_enhancement_retried_total", "Enhancement payloads that failed validation and were repaired once."),
+		enhValidator:        r.NewCounter("ziflo_enhancement_validator_failure_total", "Enhancement payloads dropped after a failed repair, by rule."),
+		enhUnavailable:      r.NewCounter("ziflo_feedback_unavailable_total", "Turns that ended with no feedback verdict, by reason."),
+		rateLimitedAdmitted: r.NewCounter("ziflo_rate_limited_despite_admission_total", "Provider 429s that arrived while the per-key budget still had room."),
 	}
 }
 
@@ -230,4 +237,14 @@ func (m *ZifloMetrics) FeedbackUnavailable(reason string) {
 		reason = "other"
 	}
 	m.enhUnavailable.Inc("reason", reason)
+}
+
+// RateLimitedDespiteAdmission counts a provider 429 that arrived while the
+// per-key budget still had room. Callers check WouldAdmit before penalizing;
+// a 429 on a full bucket is expected backpressure and is not counted here.
+func (m *ZifloMetrics) RateLimitedDespiteAdmission() {
+	if m == nil {
+		return
+	}
+	m.rateLimitedAdmitted.Inc()
 }

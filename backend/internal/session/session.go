@@ -62,9 +62,9 @@ type Session struct {
 	// enhancementPool reuses one enhancement connection per user session
 	// when ZIFLO_ENHANCEMENT_POOL=1 (Phase 5). Nil when disabled.
 	enhancementPool *enhancementConnPool
-	clientMu     sync.Mutex
-	isClosed     bool
-	closeMu      sync.Mutex
+	clientMu        sync.Mutex
+	isClosed        bool
+	closeMu         sync.Mutex
 	// Manual-VAD turn state. The client signals activityStart on press and
 	// activityEnd on release; this flag keeps the two idempotent so a lost
 	// activityEnd (socket drop, blur, mic loss) can be repaired by the next
@@ -1489,6 +1489,15 @@ func (s *Session) handleApiError(err error) {
 	s.metrics.GeminiError("api")
 	class := gemini.ClassifyProviderError(err)
 	if class == gemini.ProviderErrorRateLimited {
+		// Calibration signal: a 429 while the bucket still had room means
+		// the ceiling/safety estimates are wrong. Check BEFORE penalizing,
+		// since Penalize fills the bucket by design.
+		if s.keyHash != "" && s.limiterFor().WouldAdmitEnhancement(s.keyHash) {
+			s.metrics.RateLimitedDespiteAdmission()
+			if s.log != nil {
+				s.log.Debug("feedback.rate_limited_despite_admission")
+			}
+		}
 		if s.keyHash != "" {
 			s.limiterFor().Penalize(s.keyHash)
 		}

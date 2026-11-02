@@ -133,6 +133,28 @@ func TestInflightCapBoundsConcurrency(t *testing.T) {
 	l.ReleaseEnhancement()
 }
 
+func TestWouldAdmitMirrorsAdmissionWithoutMutation(t *testing.T) {
+	l, _ := testLimiter()
+	hash := "would-admit"
+	if !l.WouldAdmitEnhancement(hash) {
+		t.Fatal("empty bucket must admit")
+	}
+	// A read-only check must not take the in-flight slot: repeated checks
+	// all pass, while real admissions exhaust the cap of 2.
+	for i := 0; i < 5; i++ {
+		if !l.WouldAdmitEnhancement(hash) {
+			t.Fatalf("read-only check %d must not consume capacity", i)
+		}
+	}
+	l.AdmitEnhancement(hash)
+	l.AdmitEnhancement(hash)
+	if l.WouldAdmitEnhancement(hash) {
+		t.Error("full in-flight cap must deny the read-only check too")
+	}
+	l.ReleaseEnhancement()
+	l.ReleaseEnhancement()
+}
+
 func TestKeyHashNeverContainsKey(t *testing.T) {
 	h := KeyHash("AIzaREALKEYMATERIAL1234567890")
 	if len(h) != 16 {
