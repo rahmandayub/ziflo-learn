@@ -1138,6 +1138,94 @@ func TestReproduceH405(t *testing.T) {
 	}
 }
 
+func TestContextPairConsistency(t *testing.T) {
+	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {
+		t.Skip("set ZIFLO_LIVE_EVAL=1 to run context pair consistency test")
+	}
+	_ = godotenv.Load("../../.env")
+	_ = godotenv.Load()
+
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		t.Fatal("GEMINI_API_KEY is not set")
+	}
+	model := os.Getenv("GEMINI_MODEL")
+	if model == "" {
+		model = "gemini-3.8-live"
+	}
+	if !strings.HasPrefix(model, "models/") {
+		model = "models/" + model
+	}
+
+	c := &Client{apiKey: apiKey, model: model, voiceName: "Aoede"}
+	c.SetFeedbackProfile("v2")
+
+	pairs := []evalItem{
+		{ID: "C01", Text: "Give me the menu.", Scenario: "ordering at a restaurant", Partner: "waiter", Formality: "polite", Level: "Intermediate"},
+		{ID: "C02", Text: "Give me the menu.", Scenario: "casual chat with a friend", Partner: "friend", Formality: "casual", Level: "Intermediate"},
+		{ID: "H403", Text: "Sit down.", Scenario: "job interview", Partner: "interviewer", Formality: "formal", Level: "Intermediate"},
+		{ID: "H404", Text: "Sit down.", Scenario: "casual chat with a friend", Partner: "friend", Formality: "casual", Level: "Intermediate"},
+		{ID: "H405", Text: "I want you to send me the report.", Scenario: "email to a boss", Partner: "boss", Formality: "formal", Level: "Intermediate"},
+		{ID: "H406", Text: "I want you to send me the report.", Scenario: "casual chat with a friend", Partner: "friend", Formality: "casual", Level: "Intermediate"},
+	}
+
+	limiter := newRateLimiter(rateLimitFromEnv())
+	type runRecord struct {
+		detected string
+		expected string
+		match    bool
+		alts     int
+		status   string
+	}
+	records := make(map[string][]runRecord)
+
+	t.Logf("running context pairs 5 times each under v2 at human cadence...")
+	for runIdx := 1; runIdx <= 5; runIdx++ {
+		t.Logf("--- PASS %d/5 ---", runIdx)
+		for _, it := range pairs {
+			limiter.wait()
+			perItem := c.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+			res := runOneTurn(apiKey, model, perItem, it)
+			limiter.record(res.TotalTokens)
+
+			status, _ := res.Args["status"].(string)
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			req := EnhancementRequest{
+				Text:             strings.TrimSpace(it.Text),
+				Scenario:         it.Scenario,
+				Level:            it.Level,
+				CorrectionStatus: status,
+			}
+			enhRes := c.AnalyzeEnhancement(ctx, req)
+			cancel()
+			if enhRes.Err == nil {
+				limiter.record(EstimateEnhancementTokens)
+			}
+
+			rec := runRecord{status: status}
+			if enhRes.Enhancement != nil {
+				rec.detected = enhRes.Enhancement.DetectedRegister
+				rec.expected = enhRes.Enhancement.ExpectedRegister
+				rec.match = enhRes.Enhancement.RegisterMatch
+				rec.alts = len(enhRes.Enhancement.Alternatives)
+			}
+			records[it.ID] = append(records[it.ID], rec)
+			t.Logf("[%s pass %d] L1 status=%q -> L2 det=%q exp=%q match=%v alts=%d (err=%v)",
+				it.ID, runIdx, status, rec.detected, rec.expected, rec.match, rec.alts, enhRes.Err)
+		}
+	}
+
+	t.Logf("=== CONTEXT PAIR CONSISTENCY SUMMARY (5 runs each) ===")
+	for _, it := range pairs {
+		runs := records[it.ID]
+		t.Logf("Item %s (%q | scenario: %s | formality: %s):", it.ID, it.Text, it.Scenario, it.Formality)
+		for i, r := range runs {
+			t.Logf("  Run %d: status=%s detected=%-8s expected=%-8s match=%-5v alts=%d",
+				i+1, r.status, r.detected, r.expected, r.match, r.alts)
+		}
+	}
+}
+
 func TestHarnessFailsLoudlyOnEmptyKeyOrFirstEnhancementError(t *testing.T) {
 	// 1. With empty API key on v2 profile, AnalyzeEnhancement must fail with a non-nil Err.
 	cEmpty := &Client{apiKey: "", model: "models/gemini-3.8-live"}
