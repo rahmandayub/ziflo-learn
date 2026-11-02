@@ -78,8 +78,7 @@ type Client struct {
 	// acknowledged immediately to keep audio flowing.
 	toolResponseDelay time.Duration
 
-	// correctionMode selects the tool-call contract:
-	//   "nonblocking" -> the measured cell-C contract: the declaration
+	// correctionMode selects the tool-call contract:	//   "nonblocking" -> the measured cell-C contract: the declaration
 	//                    carries behavior NON_BLOCKING, the response is
 	//                    scheduled SILENT, and the system instruction orders
 	//                    speech before the tool call, so Kai speaks first
@@ -88,6 +87,10 @@ type Client struct {
 	//                    no scheduling knob because nothing else measured safe.
 	//   anything else -> the original blocking contract.
 	correctionMode string
+
+	// feedbackProfile selects the feedback contract: "" (v1, default) or "v2".
+	// Set once from config; the gemini package never reads the environment.
+	feedbackProfile string
 
 	// Dedup for Kai transcripts: gemini-3.8-live emits the same sentence
 	// via both modelTurn.parts[].text and outputTranscription.text. The
@@ -118,6 +121,17 @@ func (c *Client) SetLogger(l *obs.Logger) { c.log = l }
 
 // SetCorrectionMode selects the tool-call contract (see Client.correctionMode).
 func (c *Client) SetCorrectionMode(mode string) { c.correctionMode = mode }
+
+// SetFeedbackProfile selects the feedback contract ("" = v1, "v2" = two-layer).
+// Matching is trimmed and case-insensitive so a stray space in .env cannot
+// silently leave the product on v1.
+func (c *Client) SetFeedbackProfile(p string) {
+	if strings.ToLower(strings.TrimSpace(p)) == FeedbackProfileV2 {
+		c.feedbackProfile = FeedbackProfileV2
+		return
+	}
+	c.feedbackProfile = ""
+}
 
 // ResolvedScheduling reports the scheduling value that will be put on the
 // wire for the current contract: SILENT for nonblocking, empty for blocking
@@ -314,6 +328,14 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 // is assembled, split out so tests can assert the exact wire shape.
 func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
 	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
+	if c.profileFor() == FeedbackProfileV2 {
+		// Replace the v1 correction-only rules with the two-layer contract.
+		// BuildSystemPrompt appends its rules at the end, so trim them off.
+		if i := strings.Index(systemPrompt, "\nPedagogical Tool Rules (English Learning MVP):"); i >= 0 {
+			systemPrompt = systemPrompt[:i]
+		}
+		systemPrompt += BuildFeedbackRulesV2()
+	}
 	if c.nonBlockingCorrections() {
 		// The speak-first rule is load-bearing, not decorative: SILENT means
 		// the tool result never triggers generation, so a turn that opens
@@ -325,7 +347,7 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 	return BidiSetupMessage{
 		Setup: SetupConfig{
 			Model: c.model,
-			Tools: c.buildTools(),
+			Tools: c.buildToolsForProfile(),
 			// Always opt in to session resumption so the server sends
 			// SessionResumptionUpdate. Empty object = new session,
 			// filled Handle = resume the previous conversation context.

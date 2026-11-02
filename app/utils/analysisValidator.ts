@@ -80,6 +80,110 @@ export interface TurnAnalysis {
   errors: ErrorSpan[]
 }
 
+// ---------------------------------------------------------------------------
+// Enhancement layer (feedback profile v2)
+//
+// Layer 2 answers "would a native speaker say it this way?", so it must be
+// able to attach to a sentence that is already grammatical. It is parsed
+// independently of the correction: a v1 payload has none of these fields and
+// yields undefined, which keeps every existing render path untouched.
+// ---------------------------------------------------------------------------
+
+export interface EnhancementAlternative {
+  register: 'casual' | 'neutral' | 'polite' | 'formal'
+  text: string
+  when_to_use?: string
+  why_better?: string
+  translation_id?: string
+}
+
+export interface TurnEnhancement {
+  naturalnessScore?: number
+  naturalnessLabel?: string
+  naturalnessIssue?: string
+  detectedRegister?: string
+  expectedRegister?: string
+  registerMatch?: boolean
+  alternatives: EnhancementAlternative[]
+  praise?: string
+  priorityItem?: string
+}
+
+const VALID_REGISTERS = new Set(['casual', 'neutral', 'polite', 'formal'])
+
+/**
+ * Parses the v2 enhancement block. Returns undefined when the payload carries
+ * no enhancement at all, so callers can treat "absent" and "empty" differently
+ * (absent = v1 server, empty = v2 server that found nothing to improve).
+ */
+export function parseEnhancement(raw: any): TurnEnhancement | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+
+  const hasAny =
+    raw.naturalness != null || raw.register != null || raw.alternatives != null || raw.praise != null
+  if (!hasAny) return undefined
+
+  const alternatives: EnhancementAlternative[] = []
+  if (Array.isArray(raw.alternatives)) {
+    for (const a of raw.alternatives) {
+      if (!a || typeof a !== 'object') continue
+      const text = typeof a.text === 'string' ? a.text.trim() : ''
+      if (!text) continue
+      const reg = typeof a.register === 'string' ? a.register.toLowerCase().trim() : ''
+      if (!VALID_REGISTERS.has(reg)) continue
+      alternatives.push({
+        register: reg as EnhancementAlternative['register'],
+        text,
+        ...(typeof a.when_to_use === 'string' && a.when_to_use.trim() ? { when_to_use: a.when_to_use.trim() } : {}),
+        ...(typeof a.why_better === 'string' && a.why_better.trim() ? { why_better: a.why_better.trim() } : {}),
+        ...(typeof a.translation_id === 'string' && a.translation_id.trim() ? { translation_id: a.translation_id.trim() } : {}),
+      })
+    }
+  }
+  // Cap at 3: the prompt asks for at most three registers, and a runaway list
+  // is exactly the cognitive-overload failure the cap exists to prevent.
+  const capped = alternatives.slice(0, 3)
+
+  const nat = raw.naturalness && typeof raw.naturalness === 'object' ? raw.naturalness : {}
+  const reg = raw.register && typeof raw.register === 'object' ? raw.register : {}
+
+  const score = typeof nat.score === 'number' ? nat.score : undefined
+  const out: TurnEnhancement = {
+    ...(score !== undefined ? { naturalnessScore: Math.max(0, Math.min(5, score)) } : {}),
+    ...(typeof nat.assessment === 'string' && nat.assessment.trim() ? { naturalnessLabel: nat.assessment.trim() } : {}),
+    ...(typeof nat.issue === 'string' && nat.issue.trim() ? { naturalnessIssue: nat.issue.trim() } : {}),
+    ...(typeof reg.detected === 'string' && reg.detected.trim() ? { detectedRegister: reg.detected.trim() } : {}),
+    ...(typeof reg.expected === 'string' && reg.expected.trim() ? { expectedRegister: reg.expected.trim() } : {}),
+    ...(typeof reg.match === 'boolean' ? { registerMatch: reg.match } : {}),
+    alternatives: capped,
+    ...(typeof raw.praise === 'string' && raw.praise.trim() ? { praise: raw.praise.trim() } : {}),
+    ...(typeof raw.priority_item === 'string' && raw.priority_item.trim() ? { priorityItem: raw.priority_item.trim() } : {}),
+  }
+
+  // A block with no alternatives, no register mismatch and no praise carries
+  // nothing the learner can act on. A bare score ("4/5") is not feedback: it
+  // would render as a number with nothing to do about it.
+  const meaningful =
+    out.alternatives.length > 0 ||
+    out.praise !== undefined ||
+    out.registerMatch === false
+  return meaningful ? out : undefined
+}
+
+/**
+ * Whether this turn deserves an enhancement card. Kept as a named function so
+ * the rule is testable and reviewable in one place: an alternative must exist,
+ * and we never show a "better way" for a help request.
+ */
+export function shouldShowEnhancement(
+  enhancement: TurnEnhancement | undefined,
+  opts: { isMeta?: boolean } = {}
+): boolean {
+  if (!enhancement) return false
+  if (opts.isMeta) return false
+  return enhancement.alternatives.length > 0
+}
+
 const META_PATTERNS = [
   /\b(?:i'?m|i am)\s+(?:still\s+)?stuck\b/i,
   /\b(?:i\s+)?don'?t\s+know\b/i,
