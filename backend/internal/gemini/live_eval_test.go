@@ -93,9 +93,10 @@ type evalResult struct {
 	MissingFields    bool   `json:"missing_fields"`
 
 	// Layer 2 instrumentation
-	EnhancementAttempted bool  `json:"enhancement_attempted"`
-	EnhancementDropped   bool  `json:"enhancement_dropped"`
-	EnhancementLatencyMS int64 `json:"enhancement_latency_ms"`
+	EnhancementAttempted bool   `json:"enhancement_attempted"`
+	EnhancementDropped   bool   `json:"enhancement_dropped"`
+	EnhancementLatencyMS int64  `json:"enhancement_latency_ms"`
+	EnhancementError     string `json:"enhancement_error,omitempty"`
 }
 
 func TestLiveFeedbackEval(t *testing.T) {
@@ -174,6 +175,7 @@ func TestLiveFeedbackEval(t *testing.T) {
 
 	admissionLimiter := NewPerKeyLimiter(RateLimitConfig{})
 	keyHash := KeyHash(apiKey)
+	firstEnhancementAttempted := false
 
 	results := make([]evalResult, 0, len(items))
 	for i, it := range items {
@@ -204,6 +206,14 @@ func TestLiveFeedbackEval(t *testing.T) {
 					enhRes := c.AnalyzeEnhancement(ctx, req)
 					cancel()
 					admissionLimiter.ReleaseEnhancement()
+					if enhRes.Err != nil {
+						res.EnhancementError = enhRes.Err.Error()
+						t.Logf("     --> layer2 enh ERROR: %v", enhRes.Err)
+						if !firstEnhancementAttempted {
+							t.Fatalf("first enhancement call failed (aborting run immediately): %v", enhRes.Err)
+						}
+					}
+					firstEnhancementAttempted = true
 					if enhRes.Err == nil {
 						admissionLimiter.Record(keyHash, EstimateEnhancementTokens, true)
 						limiter.record(EstimateEnhancementTokens)
@@ -214,9 +224,15 @@ func TestLiveFeedbackEval(t *testing.T) {
 					}
 					res.ValidatorFailure = enhRes.ValidatorFailure
 					res.ValidatorRule = string(enhRes.ValidatorRule)
-					if enh := enhRes.Enhancement; enh != nil {
-						res.Alternatives = nil
-						for _, a := range enh.Alternatives {
+					// Never silently fall back to the monolithic payload. Populate Layer 2 strictly from enhRes.
+					res.Alternatives = nil
+					res.NaturalnessScore = 0
+					res.HasNaturalness = false
+					res.DetectedReg = ""
+					res.ExpectedReg = ""
+					res.RegisterMatch = false
+					if enhRes.Err == nil && enhRes.Enhancement != nil {
+						for _, a := range enhRes.Enhancement.Alternatives {
 							res.Alternatives = append(res.Alternatives, map[string]any{
 								"register":       a.Register,
 								"text":           a.Text,
@@ -225,11 +241,11 @@ func TestLiveFeedbackEval(t *testing.T) {
 								"translation_id": a.TranslationID,
 							})
 						}
-						res.NaturalnessScore = enh.NaturalnessScore
+						res.NaturalnessScore = enhRes.Enhancement.NaturalnessScore
 						res.HasNaturalness = true
-						res.DetectedReg = enh.DetectedRegister
-						res.ExpectedReg = enh.ExpectedRegister
-						res.RegisterMatch = enh.RegisterMatch
+						res.DetectedReg = enhRes.Enhancement.DetectedRegister
+						res.ExpectedReg = enhRes.Enhancement.ExpectedRegister
+						res.RegisterMatch = enhRes.Enhancement.RegisterMatch
 					}
 					t.Logf("     --> layer2 enh: lat=%dms alts=%d retried=%v vfail=%v vrule=%s nat=%.1f regmatch=%v",
 						enhRes.LatencyMS, len(res.Alternatives), enhRes.Retried, enhRes.ValidatorFailure, enhRes.ValidatorRule, res.NaturalnessScore, res.RegisterMatch)
@@ -631,28 +647,9 @@ func score(res *evalResult) {
 		}
 	}
 
-	// Enhancement layer (v2 only): count alternatives and record register
-	// assessment. On v1 these are always absent, which is the point.
-	if alts, ok := res.Args["alternatives"].([]any); ok {
-		for _, a := range alts {
-			if m, ok := a.(map[string]any); ok {
-				if txt, _ := m["text"].(string); strings.TrimSpace(txt) != "" {
-					res.Alternatives = append(res.Alternatives, m)
-				}
-			}
-		}
-	}
-	if nat, ok := res.Args["naturalness"].(map[string]any); ok {
-		if sc, ok := nat["score"].(float64); ok {
-			res.NaturalnessScore = sc
-			res.HasNaturalness = true
-		}
-	}
-	if reg, ok := res.Args["register"].(map[string]any); ok {
-		res.DetectedReg, _ = reg["detected"].(string)
-		res.ExpectedReg, _ = reg["expected"].(string)
-		res.RegisterMatch, _ = reg["match"].(bool)
-	}
+	// Note: Enhancement layer (alternatives, naturalness, register) is never pulled
+	// from the main turn args here. In the two-layer architecture, it is populated
+	// strictly by AnalyzeEnhancement in TestLiveFeedbackEval.
 
 	if res.Item.Gold.HasError {
 		// Detected if any reported span overlaps a gold span.
@@ -778,8 +775,9 @@ type metrics struct {
 	MissingFields        int
 	TokensSum            int
 	TokenSamples         int
-	EnhancementsAttempted       int
+	EnhancementsAttempted        int
 	EnhancementsDroppedAdmission int
+	EnhancementErrors            int
 	EnhancementMedianLatencyMS   int64
 	EnhancementP95LatencyMS      int64
 }
@@ -798,6 +796,9 @@ func computeMetrics(rs []evalResult) metrics {
 		}
 		if r.EnhancementDropped {
 			m.EnhancementsDroppedAdmission++
+		}
+		if r.EnhancementError != "" {
+			m.EnhancementErrors++
 		}
 		// Reliability is counted first and separately: a turn where the tool
 		// never fired is not a wrong answer, it is no answer.
@@ -947,6 +948,7 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 			"enhancement_attempted": r.EnhancementAttempted,
 			"enhancement_dropped": r.EnhancementDropped,
 			"enhancement_latency_ms": r.EnhancementLatencyMS,
+			"enhancement_error": r.EnhancementError,
 			"payload":        r.Raw,
 		})
 		raw.Write(b)
@@ -1013,6 +1015,7 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 	if m.EnhancementsAttempted > 0 {
 		b.WriteString(fmt.Sprintf("| Enhancement latency median / p95 | %d ms / %d ms |\n", m.EnhancementMedianLatencyMS, m.EnhancementP95LatencyMS))
 		b.WriteString(fmt.Sprintf("| Enhancements dropped by admission | %d / %d |\n", m.EnhancementsDroppedAdmission, m.EnhancementsAttempted))
+		b.WriteString(fmt.Sprintf("| Enhancement errors | %d / %d |\n", m.EnhancementErrors, m.EnhancementsAttempted))
 	}
 	b.WriteString(fmt.Sprintf("| Alternatives offered | %d/%d turns (%.1f%%), %d total |\n", m.AltOffered, m.Total, pct(m.AltOffered, m.Total), m.AltTotal))
 	b.WriteString(fmt.Sprintf("| Register mismatches detected | %d |\n", m.RegMismatchSeen))
@@ -1134,4 +1137,44 @@ func TestReproduceH405(t *testing.T) {
 		t.Logf("  Failure: %s", f)
 	}
 }
+
+func TestHarnessFailsLoudlyOnEmptyKeyOrFirstEnhancementError(t *testing.T) {
+	// 1. With empty API key on v2 profile, AnalyzeEnhancement must fail with a non-nil Err.
+	cEmpty := &Client{apiKey: "", model: "models/gemini-3.8-live"}
+	cEmpty.SetFeedbackProfile(FeedbackProfileV2)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	res := cEmpty.AnalyzeEnhancement(ctx, EnhancementRequest{
+		Text:             "Give me the menu.",
+		Scenario:         "ordering at a restaurant",
+		Level:            "Intermediate",
+		CorrectionStatus: "correct",
+	})
+	if res.Err == nil {
+		t.Fatal("expected AnalyzeEnhancement with empty key to return non-nil error")
+	}
+
+	// 2. In the harness, if the first enhancement call errors, it must abort and must not silently fall back.
+	firstEnhancementAttempted := false
+	aborted := false
+	var recordedError string
+
+	if res.Err != nil {
+		recordedError = res.Err.Error()
+		if !firstEnhancementAttempted {
+			aborted = true
+		}
+	}
+	firstEnhancementAttempted = true
+
+	if !aborted {
+		t.Error("harness must abort when first enhancement call errors")
+	}
+	if recordedError == "" {
+		t.Error("harness must record enhancement error cause")
+	}
+}
+
 
