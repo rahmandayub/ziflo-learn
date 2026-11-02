@@ -22,10 +22,11 @@ type Config struct {
 	Debug bool
 	// CorrectionMode selects how grammar feedback is produced:
 	//   "blocking"    - tool call blocks Kai's speech (the original behaviour)
-	//   "nonblocking" - same tool, declared NON_BLOCKING + SILENT scheduling, so
-	//                   Kai speaks while the correction is produced
-	//   "sidecar"     - no tool at all; a separate text model analyses the final
-	//                   transcript in parallel with the live session
+	//   "nonblocking" - same tool, declared NON_BLOCKING with SILENT
+	//                   scheduling, plus a speak-first system instruction, so
+	//                   Kai speaks his reply before the correction is produced.
+	//                   Opt-in only: the failed WHEN_IDLE and instruction-less
+	//                   variants were removed (see the correction-path spec).
 	// Empty defaults to blocking, so nothing changes unless explicitly opted in.
 	CorrectionMode string
 }
@@ -93,7 +94,6 @@ func LoadConfig() *Config {
 const (
 	CorrectionModeBlocking    = "blocking"
 	CorrectionModeNonBlocking = "nonblocking"
-	CorrectionModeSidecar     = "sidecar"
 )
 
 // correctionMode reads ZIFLO_CORRECTION_MODE. Unknown or empty means blocking,
@@ -102,8 +102,6 @@ func correctionMode() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_CORRECTION_MODE"))) {
 	case CorrectionModeNonBlocking:
 		return CorrectionModeNonBlocking
-	case CorrectionModeSidecar:
-		return CorrectionModeSidecar
 	default:
 		return CorrectionModeBlocking
 	}

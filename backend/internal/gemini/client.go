@@ -40,6 +40,20 @@ type ClientCallbacks struct {
 	OnResumptionUpdate func(newHandle string)
 	OnGoAway           func(timeLeft string)
 	OnLearningFeedback func(data LearningFeedbackData)
+	// OnUsage fires for every response carrying usageMetadata, with that
+	// response's token counts. The session accumulates them into the open
+	// turn's timeline so each turn reports what it cost — counts only, never
+	// content.
+	OnUsage func(UsageTokens)
+	// OnToolCallReceived fires when a report_learning_feedback call arrives,
+	// before the FunctionResponse is sent. The session uses it to stamp the
+	// per-turn event timeline (Task 1).
+	OnToolCallReceived func()
+	// OnToolResponseSent fires after the FunctionResponse is sent, carrying
+	// the scheduling value that was put on the wire. In the delayed
+	// (benchmark) path it fires after the delay, so the timeline measures
+	// the real round-trip.
+	OnToolResponseSent func(scheduling string)
 }
 
 type Client struct {
@@ -65,9 +79,13 @@ type Client struct {
 	toolResponseDelay time.Duration
 
 	// correctionMode selects the tool-call contract:
-	//   "nonblocking" -> declaration carries behavior NON_BLOCKING and the
-	//                    response is scheduled SILENT, so Kai keeps speaking and
-	//                    never recites the correction.
+	//   "nonblocking" -> the measured cell-C contract: the declaration
+	//                    carries behavior NON_BLOCKING, the response is
+	//                    scheduled SILENT, and the system instruction orders
+	//                    speech before the tool call, so Kai speaks first
+	//                    while the correction is produced. The failed WHEN_IDLE
+	//                    and instruction-less variants were removed; there is
+	//                    no scheduling knob because nothing else measured safe.
 	//   anything else -> the original blocking contract.
 	correctionMode string
 }
@@ -93,6 +111,18 @@ func (c *Client) SetLogger(l *obs.Logger) { c.log = l }
 // SetCorrectionMode selects the tool-call contract (see Client.correctionMode).
 func (c *Client) SetCorrectionMode(mode string) { c.correctionMode = mode }
 
+// ResolvedScheduling reports the scheduling value that will be put on the
+// wire for the current contract: SILENT for nonblocking, empty for blocking
+// (no scheduling field). There is exactly one nonblocking contract because
+// WHEN_IDLE wedged the session in measurement and SILENT-without-speech-first
+// muted every turn; see the correction-path spec.
+func (c *Client) ResolvedScheduling() string {
+	if !c.nonBlockingCorrections() {
+		return ""
+	}
+	return SchedulingSilent
+}
+
 // nonBlockingCorrections reports whether the asynchronous contract is active.
 func (c *Client) nonBlockingCorrections() bool {
 	return c.correctionMode == "nonblocking"
@@ -103,15 +133,32 @@ func (c *Client) nonBlockingCorrections() bool {
 // production: zero means "acknowledge immediately".
 func (c *Client) SetToolResponseDelay(d time.Duration) { c.toolResponseDelay = d }
 
+// scrubStrings redacts embedded credentials from free-form string arguments.
+// The obs sink scrubs values on its own path, but the stdlib fallback below
+// has no sink: without this, a transport error echoing the request URL would
+// print the API key to stdout.
+func scrubStrings(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			out[i] = obs.RedactSecrets(s)
+			continue
+		}
+		out[i] = a
+	}
+	return out
+}
+
 // logDebug emits per-frame detail; dropped unless the sink enables debug.
 func (c *Client) logDebug(event string, args ...any) {
 	if c.log != nil {
-		c.log.Debug(event, args...)
+		c.log.Debug(event, scrubStrings(args)...)
 	}
 }
 
 // logInfo emits a lifecycle transition.
 func (c *Client) logInfo(event string, args ...any) {
+	args = scrubStrings(args)
 	if c.log != nil {
 		c.log.Info(event, args...)
 		return
@@ -121,6 +168,7 @@ func (c *Client) logInfo(event string, args ...any) {
 
 // logWarn emits a self-corrected or degraded condition.
 func (c *Client) logWarn(event string, args ...any) {
+	args = scrubStrings(args)
 	if c.log != nil {
 		c.log.Warn(event, args...)
 		return
@@ -130,6 +178,7 @@ func (c *Client) logWarn(event string, args ...any) {
 
 // logError emits a failed outcome or violated invariant.
 func (c *Client) logError(event string, args ...any) {
+	args = scrubStrings(args)
 	if c.log != nil {
 		c.log.Error(event, args...)
 		return
@@ -214,12 +263,12 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"   - suggestions: Provide scaffolded response options for how the learner can answer Kai's next question:\n" +
 		"     * stage_1: 1-2 guiding hints or ideas (e.g. 'Think about activities to beat the heat indoors'). Never format stage 1 as a first-person quoted sentence.\n" +
 		"     * stage_2: 2-3 sentence starter phrases (e.g. 'I usually prefer...').\n" +
-		"     * stage_3: 2 complete example response sentences.\n" +
+		"     * stage_3: 2 complete example response sentences that answer YOUR new question. Never restate the learner's previous sentence in any stage, corrected or not: a recited correction teaches nothing and breaks the notes-panel contract.\n" +
 		"     * For Beginner and Intermediate learners: Always provide accurate Indonesian translation in translation_id for every suggestion.\n" +
 		"     * For Advanced learners: English only (translation_id omitted).\n" +
 		"   - Self-Verification Pass: Before completing the tool call, silently verify that your corrected_full sentence contains zero remaining errors.\n" +
 		"   - Accurate Explanations: State each rule generally and accurately (e.g. 'enjoy is followed by a gerund: enjoy doing, not enjoy to do'; 'Use a/an + noun after I am to describe identity'). Whenever the error is an adjective/adverb or noun/verb confusion, state both word classes explicitly in the rule (e.g., ''indoors' is an adverb (stay indoors); 'indoor' is an adjective that comes before a noun (indoor activities)'). If unsure about a rule, describe simply what changed ('Changed 'indoor' to 'indoors'') rather than inventing an inapplicable rule. Never cite an inapplicable rule.\n" +
-		"2. CRITICAL: Never speak or explain the tool call verbally. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn.\n" +
+		"2. CRITICAL: Never speak or explain the tool call verbally, and never repeat the learner's corrected sentence aloud — not as an example, not inside a suggestion, not in quotes. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn that moves the conversation forward; corrections live only in the learner's notes panel.\n" +
 		"3. For backward compatibility, also populate 'replacement' and 'feedback' with the primary correction."
 	systemPrompt += pedagogicalRules
 	return systemPrompt
@@ -237,6 +286,13 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 // is assembled, split out so tests can assert the exact wire shape.
 func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
 	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
+	if c.nonBlockingCorrections() {
+		// The speak-first rule is load-bearing, not decorative: SILENT means
+		// the tool result never triggers generation, so a turn that opens
+		// with the tool call ends mute. Ordering speech first keeps every
+		// measured turn talking (63/63 engaged turns spoke before the call).
+		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool."
+	}
 
 	return BidiSetupMessage{
 		Setup: SetupConfig{
@@ -407,8 +463,8 @@ func (c *Client) sendRealtimeInput(label string, msg BidiRealtimeInputMessage) e
 
 func (c *Client) buildTools() []Tool {
 	// NON_BLOCKING lets Kai speak while this runs. SILENT scheduling on the
-	// response keeps the correction out of his mouth: it is shown in the UI,
-	// never recited. Empty behavior keeps the original blocking contract.
+	// response keeps the correction out of Kai's mouth: it is shown in the
+	// UI, never recited. Empty behavior keeps the original blocking contract.
 	behavior := ""
 	if c.nonBlockingCorrections() {
 		behavior = FunctionBehaviorNonBlocking
@@ -651,13 +707,19 @@ func (c *Client) readLoop() {
 			// Provider prose can echo request metadata; log only the stable fields.
 			// The session owns the error record; here it is frame detail only.
 			c.logDebug("gemini.api_error_frame", "code", resp.Error.Code, "status", resp.Error.Status, "message_chars", len(resp.Error.Message))
-			apiErr := fmt.Errorf("gemini error (%d): %s", resp.Error.Code, resp.Error.Message)
+			apiErr := &ApiError{Code: resp.Error.Code, Status: resp.Error.Status, Msg: resp.Error.Message}
 			if c.callbacks.OnApiError != nil {
 				c.callbacks.OnApiError(apiErr)
 			} else if c.callbacks.OnError != nil {
 				c.callbacks.OnError(apiErr)
 			}
 			continue
+		}
+
+		// Token accounting rides on responses throughout the turn. Counts only:
+		// the shape carries no audio, text or prompt, so it is safe to log.
+		if resp.UsageMetadata != nil && c.callbacks.OnUsage != nil {
+			c.callbacks.OnUsage(usageTokensOf(resp.UsageMetadata))
 		}
 
 		if resp.SetupComplete != nil {
@@ -690,7 +752,16 @@ func (c *Client) readLoop() {
 		}
 
 		if resp.ToolCall != nil && len(resp.ToolCall.FunctionCalls) > 0 {
-			c.logDebug("gemini.tool_call", "calls", len(resp.ToolCall.FunctionCalls))
+			// Function names are fixed identifiers, never user content.
+			names := make([]string, 0, len(resp.ToolCall.FunctionCalls))
+			for _, fc := range resp.ToolCall.FunctionCalls {
+				names = append(names, fc.Name)
+			}
+			c.logDebug("gemini.tool_call", "calls", len(resp.ToolCall.FunctionCalls), "names", strings.Join(names, ","))
+			if c.callbacks.OnToolCallReceived != nil {
+				c.callbacks.OnToolCallReceived()
+			}
+			scheduling := c.ResolvedScheduling()
 			var fnResponses []FunctionResponse
 			for _, fc := range resp.ToolCall.FunctionCalls {
 				fr := FunctionResponse{
@@ -698,11 +769,11 @@ func (c *Client) readLoop() {
 					Name:     fc.Name,
 					Response: map[string]interface{}{"status": "ok"},
 				}
-				if c.nonBlockingCorrections() {
+				if scheduling != "" {
 					// SILENT: the model may use the result later but must not
-					// speak about it now. This is what keeps the correction out
-					// of Kai's voice while he keeps talking.
-					fr.Scheduling = SchedulingSilent
+					// speak about it now. This is what keeps the correction
+					// out of Kai's voice while he keeps talking.
+					fr.Scheduling = scheduling
 				}
 				fnResponses = append(fnResponses, fr)
 			}
@@ -711,6 +782,11 @@ func (c *Client) readLoop() {
 			// wait must not happen on the read loop: sleeping here would also
 			// stop audio from being read, which is a stalled server, not a slow
 			// tool — and it would corrupt every measurement.
+			notifySent := func() {
+				if c.callbacks.OnToolResponseSent != nil {
+					c.callbacks.OnToolResponseSent(scheduling)
+				}
+			}
 			if c.toolResponseDelay > 0 {
 				responses := fnResponses
 				delay := c.toolResponseDelay
@@ -719,9 +795,13 @@ func (c *Client) readLoop() {
 					if err := c.SendToolResponses(responses); err != nil {
 						c.logError("gemini.tool_response_failed", "err", err.Error())
 					}
+					notifySent()
 				}()
-			} else if err := c.SendToolResponses(fnResponses); err != nil {
-				c.logError("gemini.tool_response_failed", "err", err.Error())
+			} else {
+				if err := c.SendToolResponses(fnResponses); err != nil {
+					c.logError("gemini.tool_response_failed", "err", err.Error())
+				}
+				notifySent()
 			}
 			// 2. Dispatch learning feedback callback(s)
 			for _, fc := range resp.ToolCall.FunctionCalls {

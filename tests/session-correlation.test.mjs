@@ -44,6 +44,7 @@ test('known error codes are mapped to user-safe copy', () => {
   for (const code of [
     'upstream_unavailable',
     'upstream_error',
+    'upstream_rate_limited',
     'session_lost',
     'reconnect_exhausted',
     'config_missing_key',
@@ -51,4 +52,20 @@ test('known error codes are mapped to user-safe copy', () => {
   ]) {
     assert.ok(ts.includes(code), `error code ${code} must be handled`)
   }
+})
+
+test('a rate-limited tutor is a notice, never a fatal error screen', () => {
+  const ts = sessionTs()
+  // The error branch must special-case the rate-limit code before the fatal
+  // path: the call stays up and the learner keeps talking.
+  assert.match(
+    ts,
+    /upstream_rate_limited[\s\S]{0,400}showNotice/,
+    'rate limits must surface as a transient notice'
+  )
+  assert.match(
+    ts,
+    /errorMessageFor\(msg\.code, msg\.message\)/,
+    'the notice copy must still come from the stable code map'
+  )
 })

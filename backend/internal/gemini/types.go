@@ -1,5 +1,10 @@
 package gemini
 
+import (
+	"errors"
+	"fmt"
+)
+
 // Gemini Live Request types
 type BidiSetupMessage struct {
 	Setup SetupConfig `json:"setup"`
@@ -42,12 +47,10 @@ const (
 // FunctionResponseScheduling controls what the model does when a function
 // response arrives. SILENT means "do not speak about it" — the knowledge is
 // available later in the conversation but Kai never recites the correction.
+// The constant pins the exact wire value: the enum member lives here, not in
+// string literals scattered across the client.
 // https://ai.google.dev/gemini-api/docs/live-api/tools
-const (
-	SchedulingSilent    = "SILENT"
-	SchedulingWhenIdle  = "WHEN_IDLE"
-	SchedulingInterrupt = "INTERRUPT"
-)
+const SchedulingSilent = "SILENT"
 
 type SchemaParameters struct {
 	Type       string                    `json:"type"` // "OBJECT"
@@ -175,6 +178,42 @@ type BidiServerResponse struct {
 	Error                   *GeminiError             `json:"error,omitempty"`
 	SessionResumptionUpdate *SessionResumptionUpdate `json:"sessionResumptionUpdate,omitempty"`
 	GoAway                  *GoAway                  `json:"goAway,omitempty"`
+	// UsageMetadata carries per-response token counts. Counts only: it never
+	// carries audio, transcripts or prompt text, so it is safe to log.
+	UsageMetadata *UsageMetadata `json:"usageMetadata,omitempty"`
+}
+
+// UsageMetadata mirrors the provider's token accounting for one response.
+type UsageMetadata struct {
+	PromptTokenCount     int `json:"promptTokenCount,omitempty"`
+	CachedContentTokens  int `json:"cachedContentTokenCount,omitempty"`
+	CandidatesTokenCount int `json:"candidatesTokenCount,omitempty"`
+	ThoughtsTokenCount   int `json:"thoughtsTokenCount,omitempty"`
+	TotalTokenCount      int `json:"totalTokenCount,omitempty"`
+}
+
+// UsageTokens is the client-facing rollup of one response's token counts.
+type UsageTokens struct {
+	Prompt     int
+	Cached     int
+	Candidates int
+	Thoughts   int
+	Total      int
+}
+
+// usageTokensOf maps the wire shape onto the rollup. Nil-safe: a response
+// without accounting contributes zero, never a nil dereference.
+func usageTokensOf(m *UsageMetadata) UsageTokens {
+	if m == nil {
+		return UsageTokens{}
+	}
+	return UsageTokens{
+		Prompt:     m.PromptTokenCount,
+		Cached:     m.CachedContentTokens,
+		Candidates: m.CandidatesTokenCount,
+		Thoughts:   m.ThoughtsTokenCount,
+		Total:      m.TotalTokenCount,
+	}
 }
 
 type SessionResumptionUpdate struct {
@@ -193,6 +232,44 @@ type GeminiError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Status  string `json:"status"`
+}
+
+// ApiError is the client-side form of a provider error frame. It keeps the
+// code structured so the session can branch on it (429 is a slow-down, not a
+// failure) without parsing the human message.
+type ApiError struct {
+	Code   int
+	Status string
+	Msg    string
+}
+
+func (e *ApiError) Error() string {
+	if e == nil {
+		return "gemini error (0): <nil>"
+	}
+	return fmt.Sprintf("gemini error (%d): %s", e.Code, e.Msg)
+}
+
+// ApiCodeOf extracts the provider code from an error, whether it arrived as
+// a structured ApiError or as the legacy formatted message (kept so older
+// call sites keep working).
+func ApiCodeOf(err error) int {
+	var apiErr *ApiError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return apiErr.Code
+	}
+	var code int
+	if _, scanErr := fmt.Sscanf(errString(err), "gemini error (%d)", &code); scanErr == nil {
+		return code
+	}
+	return 0
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 type ServerContent struct {

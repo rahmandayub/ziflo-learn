@@ -122,3 +122,48 @@ func TestServerMessageWithSuggestions(t *testing.T) {
 		t.Errorf("Unexpected suggestions payload: %+v", parsed.Suggestions)
 	}
 }
+
+// Usage mapping carries counts only, and tolerates absent or partial shapes:
+// accounting must never break the read loop.
+func TestUsageTokensOfMapsCounts(t *testing.T) {
+	got := usageTokensOf(&UsageMetadata{
+		PromptTokenCount: 1200, CachedContentTokens: 300,
+		CandidatesTokenCount: 150, ThoughtsTokenCount: 400, TotalTokenCount: 2050,
+	})
+	if got != (UsageTokens{Prompt: 1200, Cached: 300, Candidates: 150, Thoughts: 400, Total: 2050}) {
+		t.Errorf("counts must map one-to-one, got %+v", got)
+	}
+	if got := usageTokensOf(nil); got != (UsageTokens{}) {
+		t.Errorf("nil metadata must map to zero, got %+v", got)
+	}
+	got = usageTokensOf(&UsageMetadata{TotalTokenCount: 7})
+	if got.Total != 7 || got.Prompt != 0 {
+		t.Errorf("partial metadata must map present counts, got %+v", got)
+	}
+}
+
+// ApiCodeOf reads the structured code, falls back to the legacy formatted
+// message, and reports 0 when there is no code at all.
+func TestApiCodeOfReadsBothShapes(t *testing.T) {
+	if got := ApiCodeOf(&ApiError{Code: 429, Msg: "quota"}); got != 429 {
+		t.Errorf("structured code must win, got %d", got)
+	}
+	if got := ApiCodeOf(codeErr("gemini error (500): boom")); got != 500 {
+		t.Errorf("legacy message code must parse, got %d", got)
+	}
+	if got := ApiCodeOf(codeErr("dial failed")); got != 0 {
+		t.Errorf("codeless errors must report 0, got %d", got)
+	}
+	if got := ApiCodeOf(nil); got != 0 {
+		t.Errorf("nil must report 0, got %d", got)
+	}
+	if new(ApiError).Error() == "" {
+		t.Error("nil-receiver Error must still render")
+	}
+}
+
+type codeStringError string
+
+func (e codeStringError) Error() string { return string(e) }
+
+func codeErr(s string) error { return codeStringError(s) }

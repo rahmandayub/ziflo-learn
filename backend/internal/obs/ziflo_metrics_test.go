@@ -25,6 +25,7 @@ func TestZifloMetricsAreRegistered(t *testing.T) {
 		"ziflo_turn_latency_seconds",
 		"ziflo_turn_started_total",
 		"ziflo_turn_completed_total",
+		"ziflo_turn_silent_total",
 		"ziflo_turn_suppressed_total",
 		"ziflo_gemini_reconnects_total",
 		"ziflo_gemini_errors_total",
@@ -80,6 +81,22 @@ func TestTurnRecordedUpdatesLatency(t *testing.T) {
 	}
 }
 
+// A silent turn drives the safety-net counter, so the silent-turn ratio
+// (silent / started) is computable from the scrape endpoint.
+func TestSilentTurnIsCounted(t *testing.T) {
+	m := NewZifloMetrics(NewRegistry())
+	m.TurnStarted()
+	m.TurnSilent()
+
+	var b strings.Builder
+	m.Registry().Render(&b)
+	out := b.String()
+
+	if !strings.Contains(out, "ziflo_turn_silent_total 1") {
+		t.Errorf("silent turn not counted:\n%s", out)
+	}
+}
+
 // A nil metrics handle must be safe to call: sessions are constructed in tests
 // and by embedders without one.
 func TestNilMetricsIsSafe(t *testing.T) {
@@ -91,6 +108,7 @@ func TestNilMetricsIsSafe(t *testing.T) {
 	}()
 	m.TurnStarted()
 	m.TurnLatency(1)
+	m.TurnSilent()
 	m.AudioChunkDropped("text_mode")
 	m.SessionOpened()
 	m.SessionClosed(3.5)

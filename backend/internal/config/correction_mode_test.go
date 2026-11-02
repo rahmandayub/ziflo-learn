@@ -22,9 +22,10 @@ func TestCorrectionModeAcceptsKnownValues(t *testing.T) {
 	cases := map[string]string{
 		"blocking":    CorrectionModeBlocking,
 		"nonblocking": CorrectionModeNonBlocking,
-		"sidecar":     CorrectionModeSidecar,
 		"NONBLOCKING": CorrectionModeNonBlocking,
-		" Sidecar ":   CorrectionModeSidecar,
+		// The sidecar path was removed by product constraint (single model
+		// only): the value must fall back to blocking, never resurrect it.
+		"sidecar": CorrectionModeBlocking,
 	}
 	for value, want := range cases {
 		t.Setenv("ZIFLO_CORRECTION_MODE", value)

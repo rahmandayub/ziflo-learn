@@ -12,6 +12,7 @@ type ZifloMetrics struct {
 	turnLatency     Metric
 	turnStarted     Metric
 	turnCompleted   Metric
+	turnSilent      Metric
 	turnSuppressed  Metric
 	reconnects      Metric
 	geminiErrors    Metric
@@ -45,6 +46,7 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		turnLatency:     r.NewHistogram("ziflo_turn_latency_seconds", "activityEnd to first output audio.", turnLatencyBuckets),
 		turnStarted:     r.NewCounter("ziflo_turn_started_total", "User turns started."),
 		turnCompleted:   r.NewCounter("ziflo_turn_completed_total", "User turns that produced output."),
+		turnSilent:      r.NewCounter("ziflo_turn_silent_total", "User turns that completed without audio."),
 		turnSuppressed:  r.NewCounter("ziflo_turn_suppressed_total", "Responses dropped for aborted turns."),
 		reconnects:      r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
 		geminiErrors:    r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
@@ -92,6 +94,16 @@ func (m *ZifloMetrics) TurnCompleted() {
 		return
 	}
 	m.turnCompleted.Inc()
+}
+
+// TurnSilent counts a user turn that completed without any output audio.
+// The silent-turn ratio (silent / started) is the production tripwire for the
+// non-blocking silent-turn defect: a healthy path stays near zero.
+func (m *ZifloMetrics) TurnSilent() {
+	if m == nil {
+		return
+	}
+	m.turnSilent.Inc()
 }
 
 // TurnLatency observes activityEnd -> first output audio, the metric users
