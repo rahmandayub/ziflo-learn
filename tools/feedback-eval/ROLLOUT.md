@@ -29,6 +29,8 @@ The kill switch disables both for every session, immediately.
 | `ZIFLO_V2_BUDGET_PCT` | max share of the effective budget for enhancements (shared-pool guard) | `20` |
 | `ZIFLO_ENHANCEMENT_POOL` | `1` enables per-user enhancement connection reuse (Phase 5, revert if p50 < 300ms) | `0` |
 
+The per-key limiter is in-memory and per-process (no shared store; each backend instance tracks its own buckets).
+
 v2 enablement is per-user via **Settings → Style suggestions** (default OFF,
 `?style=1`, persisted in `localStorage`). The old percentage flag is frozen:
 assignment was per session id; do not extend it. The global kill switch stays

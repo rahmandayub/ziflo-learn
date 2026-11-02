@@ -4,6 +4,7 @@ import type { ChatMsg } from '~/composables/useLiveSession'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { splitFullCorrection, normalizeCategory, categoryLabel, type ErrorSpan } from '~/utils/analysisValidator'
 import { categoryOccurrence, repeatMarker } from '~/utils/correctionStore'
+import { enhancementDogfood } from '~/utils/enhancementDogfood'
 import { t } from '~/utils/i18n'
 
 const props = withDefaults(
@@ -26,6 +27,9 @@ const emit = defineEmits<{
 const isCollapsed = ref(false)
 const expandedExamples = ref<Record<number, boolean>>({})
 const tipDismissed = ref(false)
+// Enhancement cards the learner hid. The card stays hidden for the session;
+// the choice is logged to the dogfood log, not persisted.
+const enhancementHidden = ref<Record<number, boolean>>({})
 const toastText = ref<string | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -88,8 +92,23 @@ const toggleExamples = (msgId: number) => {
   // Toggle from what is actually rendered, not from the raw override map, or
   // the first click on the auto-opened newest card would appear to do nothing.
   const msg = props.messages.find((m) => m.id === msgId)
-  expandedExamples.value[msgId] = !(msg ? isWhyOpen(msg) : expandedExamples.value[msgId])
+  const wasOpen = msg ? isWhyOpen(msg) : !!expandedExamples.value[msgId]
+  expandedExamples.value[msgId] = !wasOpen
+  // Dogfooding: opening Why on a turn that carries an enhancement counts as
+  // engaging with the style card. First action per turn wins.
+  if (!wasOpen && msg && msg.enhancement && msg.enhancement.alternatives.length > 0) {
+    enhancementDogfood.interacted(msg.turnId ?? msg.id, 'expanded')
+  }
 }
+
+// Hiding the style ("More natural") card. Logged to the dogfood log.
+const hideEnhancement = (msg: ChatMsg) => {
+  enhancementHidden.value[msg.id] = true
+  enhancementDogfood.interacted(msg.turnId ?? msg.id, 'dismissed')
+}
+
+const enhancementVisible = (msg: ChatMsg): boolean =>
+  !!msg.enhancement && msg.enhancement.alternatives.length > 0 && !enhancementHidden.value[msg.id]
 
 const isMsgSaved = (m: ChatMsg): boolean => {
   if (m.analysis && m.analysis.errors.length > 0) {
@@ -572,19 +591,29 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
 
             <!-- Enhancement layer (v2): a better way to say the same thing,
                  grouped by register. Hidden entirely when the model found
-                 nothing worth changing. -->
+                 nothing worth changing, or when the learner hid the card. -->
             <div
-              v-if="hasEnhancement(msg)"
+              v-if="enhancementVisible(msg)"
               class="space-y-2 pt-2 border-t border-border/40"
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">More natural</span>
-                <span
-                  v-if="enhancementFor(msg)?.naturalnessScore !== undefined"
-                  class="text-xs font-semibold text-ink-muted"
-                  :title="enhancementFor(msg)?.naturalnessIssue || 'How natural this sounds to a native speaker'"
-                >
-                  {{ enhancementFor(msg)?.naturalnessScore }}/5 natural
+                <span class="flex items-center gap-2">
+                  <span
+                    v-if="enhancementFor(msg)?.naturalnessScore !== undefined"
+                    class="text-xs font-semibold text-ink-muted"
+                    :title="enhancementFor(msg)?.naturalnessIssue || 'How natural this sounds to a native speaker'"
+                  >
+                    {{ enhancementFor(msg)?.naturalnessScore }}/5 natural
+                  </span>
+                  <button
+                    type="button"
+                    class="text-xs font-semibold text-ink-faint hover:text-ink hover:underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 rounded px-1"
+                    :aria-label="'Hide style suggestions for this turn'"
+                    @click="hideEnhancement(msg)"
+                  >
+                    Hide
+                  </button>
                 </span>
               </div>
 

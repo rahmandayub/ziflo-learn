@@ -27,6 +27,7 @@ import {
   type SessionPhase,
 } from '~/utils/sessionPhase'
 import { evaluateTapTick } from '~/utils/tapTimers'
+import { enhancementDogfood } from '~/utils/enhancementDogfood'
 import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
@@ -1943,6 +1944,12 @@ function createLiveSession() {
               }
               eTarget.enhancement = enhancement
               eTarget.enhancementPending = false
+              // Dogfooding: a card was shown for this turn. Starts the
+              // ignored clock; expand/dismiss are logged by the panel.
+              // Counts only: turn id, alternative count, correction presence.
+              const dogTurn = eTarget.turnId ?? eTurnId
+              enhancementDogfood.shown(dogTurn, enhancement.alternatives.length, !!eTarget.turnCorrection)
+              enhancementDogfood.sweep(dogTurn)
               debug('learning.enhancement_received', {
                 turn_id: eTurnId,
                 alternatives: enhancement.alternatives.length,
