@@ -1151,6 +1151,15 @@ function createLiveSession() {
         debug('ptt.deferred', { reason: 'interrupt_off' })
       } else {
         sendTurnStart('ptt-press')
+        if (tapOverKai) {
+          // A press over Kai's audio is a deliberate barge-in, not echo:
+          // flag it like the RMS gate does so the backend's
+          // suspected-false-barge-in counter does not misread it.
+          // (tapOverKai here implies Interrupt ON; OFF defers above.)
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'interrupt', data: { source: 'ptt-press' } }))
+          }
+        }
       }
     }
     if (oldVal && !newVal) {
