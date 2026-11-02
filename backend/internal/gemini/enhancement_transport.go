@@ -26,6 +26,13 @@ func (c *Client) liveEndpoint() string {
 	)
 }
 
+// DialEnhancementConn opens a standalone enhancement connection for the
+// session pool. Exported so the session owns reuse/idle/max-lifetime while
+// the dial math stays here.
+func (c *Client) DialEnhancementConn(ctx context.Context) (*websocket.Conn, error) {
+	return c.dialLive(ctx)
+}
+
 // dialLive opens a standalone connection. It honours the caller's context so a
 // cancelled turn cannot leave a socket open.
 func (c *Client) dialLive(ctx context.Context) (*websocket.Conn, error) {

@@ -52,6 +52,29 @@ type Config struct {
 	// or rollout. Checked at session start, so flipping it takes effect on the
 	// next call without a deploy.
 	FeedbackKillSwitch bool
+	// --- Phase 2: per-key token budgeting (shared-key and BYOK) --------------
+	// TPMCeiling is the tokens-per-minute ceiling for one API key. Default
+	// 67k is the measured ceiling on the evaluation key; override per key tier
+	// (some BYOK tiers are lower). Env ZIFLO_TPM_CEILING.
+	TPMCeiling int
+	// TPMSafetyPct reserves headroom under the ceiling for in-flight turns
+	// and reply variance. Default 15. Env ZIFLO_TPM_SAFETY_PCT.
+	TPMSafetyPct int
+	// TPMMinSpacingMs enforces a minimum gap between admitted enhancement
+	// passes. Default 0 (human cadence already paces turns). Env
+	// ZIFLO_TPM_MIN_SPACING_MS.
+	TPMMinSpacingMs int
+	// V2BudgetPct caps enhancement tokens at this share of the effective
+	// budget, so v2 cannot starve conversation replies or v1 corrections.
+	// Default 20. Env ZIFLO_V2_BUDGET_PCT.
+	V2BudgetPct int
+	// V2MaxConcurrent caps in-flight enhancement passes process-wide.
+	// Default 2. Env ZIFLO_V2_MAX_CONCURRENT.
+	V2MaxConcurrent int
+	// EnhancementPool enables per-user-session connection reuse for the
+	// enhancement pass (Phase 5). Default off until measured. Env
+	// ZIFLO_ENHANCEMENT_POOL=1.
+	EnhancementPool bool
 }
 
 func LoadConfig() *Config {
@@ -114,6 +137,12 @@ func LoadConfig() *Config {
 		EnhancementTrigger: enhancementTriggerEnv(),
 		FeedbackRollout:    feedbackRolloutEnv(),
 		FeedbackKillSwitch: feedbackKillSwitchEnv(),
+		TPMCeiling:         tpmCeilingEnv(),
+		TPMSafetyPct:       tpmSafetyPctEnv(),
+		TPMMinSpacingMs:    tpmMinSpacingMsEnv(),
+		V2BudgetPct:        v2BudgetPctEnv(),
+		V2MaxConcurrent:    v2MaxConcurrentEnv(),
+		EnhancementPool:    enhancementPoolEnv(),
 	}
 }
 
@@ -198,6 +227,95 @@ func correctionMode() string {
 // Opt-in only: anything other than an explicit truthy value stays quiet.
 func isDebugEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_DEBUG"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// --- Phase 2 budgeting knobs ------------------------------------------------
+// Documented config keys:
+//   ZIFLO_TPM_CEILING (default 67000): tokens-per-minute ceiling for one API
+//     key. Shared-key stage uses the platform key ceiling; BYOK stages set
+//     this per key tier (some tiers are lower than 67k, some lack the model).
+//   ZIFLO_TPM_SAFETY_PCT (default 15): headroom reserved under the ceiling.
+//   ZIFLO_TPM_MIN_SPACING_MS (default 0): minimum gap between admitted
+//     enhancement passes.
+//   ZIFLO_V2_BUDGET_PCT (default 20): max share of the effective budget that
+//     enhancement passes may consume, so v2 never starves conversation
+//     replies or v1 corrections.
+//   ZIFLO_V2_MAX_CONCURRENT (default 2): max in-flight enhancement passes.
+//   ZIFLO_ENHANCEMENT_POOL (default off): reuse enhancement connections
+//     per user session (Phase 5, behind flag until measured).
+
+func tpmCeilingEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_TPM_CEILING"))
+	if v == "" {
+		return 67000
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		log.Printf("[CONFIG] ZIFLO_TPM_CEILING=%q is not a positive int; treating as 67000", v)
+		return 67000
+	}
+	return n
+}
+
+func tpmSafetyPctEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_TPM_SAFETY_PCT"))
+	if v == "" {
+		return 15
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 90 {
+		log.Printf("[CONFIG] ZIFLO_TPM_SAFETY_PCT=%q is not 0-90; treating as 15", v)
+		return 15
+	}
+	return n
+}
+
+func tpmMinSpacingMsEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_TPM_MIN_SPACING_MS"))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Printf("[CONFIG] ZIFLO_TPM_MIN_SPACING_MS=%q is not >= 0; treating as 0", v)
+		return 0
+	}
+	return n
+}
+
+func v2BudgetPctEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_V2_BUDGET_PCT"))
+	if v == "" {
+		return 20
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 || n > 100 {
+		log.Printf("[CONFIG] ZIFLO_V2_BUDGET_PCT=%q is not 1-100; treating as 20", v)
+		return 20
+	}
+	return n
+}
+
+func v2MaxConcurrentEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_V2_MAX_CONCURRENT"))
+	if v == "" {
+		return 2
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		log.Printf("[CONFIG] ZIFLO_V2_MAX_CONCURRENT=%q is not positive; treating as 2", v)
+		return 2
+	}
+	return n
+}
+
+func enhancementPoolEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_ENHANCEMENT_POOL"))) {
 	case "1", "true", "yes", "on":
 		return true
 	default:

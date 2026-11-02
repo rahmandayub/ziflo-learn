@@ -45,6 +45,23 @@ type Session struct {
 	voiceName    string
 	personaName  string
 	topic        string
+	// styleSuggestions is the per-user "Style suggestions" toggle (Phase 4).
+	// Default OFF; persisted client-side (localStorage) and sent as ?style=.
+	// It gates only the enhancement pass, never the correction.
+	styleSuggestions bool
+	// keyHash identifies the per-key token bucket without storing the key.
+	// Shared-key stage: every session hashes to the same bucket. BYOK: each
+	// user's key gets its own bucket. Empty when no key is configured.
+	keyHash string
+	// limiter is the per-key token budget. Defaults to the process-wide
+	// instance; tests inject a fresh one.
+	limiter *gemini.PerKeyLimiter
+	// tierDowngradeReason records a Phase 4 auto-fallback to v1 (low-tier key
+	// or inaccessible model). Non-empty means the user gets a one-time notice.
+	tierDowngradeReason string
+	// enhancementPool reuses one enhancement connection per user session
+	// when ZIFLO_ENHANCEMENT_POOL=1 (Phase 5). Nil when disabled.
+	enhancementPool *enhancementConnPool
 	clientMu     sync.Mutex
 	isClosed     bool
 	closeMu      sync.Mutex
@@ -132,13 +149,60 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		voiceName:   voiceName,
 		personaName: personaName,
 		topic:       normalizeTopic(topic),
+		limiter:     gemini.DefaultPerKeyLimiter,
 	}
 	// Resolve the feedback profile once, per session. A session must never
 	// switch contract mid-conversation: the learner would see one turn with
 	// alternatives and the next without, and the A/B would be unmeasurable.
 	s.feedbackProfile = resolveFeedbackProfile(cfg, s.sessionID)
+	// Phase 4 key-tier auto-fallback: a low-tier BYOK key (or inaccessible
+	// model) drops to v1 correction-only before the first turn, and the user
+	// is told why via a status notice in Start.
+	if s.feedbackProfile == gemini.FeedbackProfileV2 && cfg != nil {
+		if force, reason := gemini.ShouldForceV1ForTier(cfg.TPMCeiling, cfg.GeminiModel); force {
+			s.feedbackProfile = ""
+			s.tierDowngradeReason = string(reason)
+		}
+	}
+	if cfg != nil && cfg.GeminiAPIKey != "" {
+		s.keyHash = gemini.KeyHash(cfg.GeminiAPIKey)
+	}
 	s.log = obs.NewLogger(cfg != nil && cfg.Debug).WithSession(s.sessionID)
 	return s
+}
+
+// SetStyleSuggestions sets the per-user "Style suggestions" toggle (Phase 4).
+// Default OFF; the client persists it and sends it as ?style=1.
+func (s *Session) SetStyleSuggestions(on bool) { s.styleSuggestions = on }
+
+// SetLimiter injects a token budget (tests only; production uses the shared one).
+func (s *Session) SetLimiter(l *gemini.PerKeyLimiter) {
+	if l != nil {
+		s.limiter = l
+	}
+}
+
+// limiterFor returns the session limiter, defaulting to the process-wide one.
+func (s *Session) limiterFor() *gemini.PerKeyLimiter {
+	if s.limiter != nil {
+		return s.limiter
+	}
+	return gemini.DefaultPerKeyLimiter
+}
+
+// rateLimitConfigFor builds the limiter config from session cfg with defaults.
+func (s *Session) rateLimitConfigFor() gemini.RateLimitConfig {
+	cfg := gemini.RateLimitConfig{}
+	if s.cfg != nil {
+		cfg = gemini.RateLimitConfig{
+			TPMCeiling:       s.cfg.TPMCeiling,
+			SafetyPct:        s.cfg.TPMSafetyPct,
+			MinTurnSpacingMs: s.cfg.TPMMinSpacingMs,
+			V2BudgetPct:      s.cfg.V2BudgetPct,
+			V2MaxConcurrent:  s.cfg.V2MaxConcurrent,
+		}
+	}
+	return cfg.WithDefaults()
 }
 
 // resolveFeedbackProfile decides the contract for one session.
@@ -148,6 +212,11 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 //  2. explicit profile (ZIFLO_FEEDBACK_PROFILE) -> that profile.
 //  3. rollout percentage -> deterministic per session id, so a session cannot
 //     flip between turns and a retry lands in the same arm.
+//
+// DEPRECATED: ZIFLO_FEEDBACK_ROLLOUT is superseded by the per-user "Style
+// suggestions" toggle (Phase 4). It is kept so existing deploys do not change
+// behavior, but new code must gate the enhancement on the toggle, not on this
+// percentage. Do not fix the sessionID keying; leave it as is.
 //
 // The default configuration reaches none of these and stays on v1.
 func resolveFeedbackProfile(cfg *config.Config, sessionID string) string {
@@ -777,6 +846,10 @@ func (s *Session) Start() {
 			// Topic is free-form user text; log whether one was set, not its content.
 			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic_set=%v (chars=%d). Kicking off conversation...", s.targetLang, s.userLevel, s.topic != "", len(s.topic))
 			s.sendStatus("listening", "Ready! Kai is listening...")
+			// Phase 4: tell the user why style suggestions are off for this key.
+			if s.tierDowngradeReason != "" {
+				s.sendStatus("listening", "Style suggestions are off for this key tier ("+s.tierDowngradeReason+"), using correction-only mode.")
+			}
 
 			// Prompt Kai to initiate the greeting in the target language (new sessions only,
 			// not resumed ones — so context does not restart from scratch).
@@ -1132,7 +1205,14 @@ func (s *Session) handleLearningFeedbackForTurn(turnID int, data gemini.Learning
 	}
 }
 
-// shouldDispatchEnhancement applies the profile and trigger policy.
+// shouldDispatchEnhancement applies the profile, per-user toggle, trigger
+// policy, and token-budget admission.
+//
+// Degradation order (Phase 2): when the budget is tight the enhancement is
+// dropped first (the correction is already delivered); the correction itself
+// is never gated here, so conversation replies keep priority. The per-user
+// "Style suggestions" toggle (Phase 4, default OFF) gates the pass before the
+// budget does: an OFF toggle skips without touching the bucket.
 func (s *Session) shouldDispatchEnhancement(data gemini.LearningFeedbackData) bool {
 	if s.feedbackProfile != gemini.FeedbackProfileV2 {
 		return false
@@ -1140,11 +1220,25 @@ func (s *Session) shouldDispatchEnhancement(data gemini.LearningFeedbackData) bo
 	if s.cfg == nil {
 		return false
 	}
+	if !s.styleSuggestions {
+		return false
+	}
 	trigger := gemini.ParseEnhancementTrigger(s.cfg.EnhancementTrigger)
 	if !gemini.ShouldEnhance(trigger, data.Status) {
 		return false
 	}
-	return strings.TrimSpace(data.Original) != ""
+	if strings.TrimSpace(data.Original) == "" {
+		return false
+	}
+	// Token-budget admission, per API-key hash. A deny degrades silently to
+	// correction-only: the learner already has the higher-value message.
+	if s.keyHash != "" && !s.limiterFor().AdmitEnhancement(s.keyHash) {
+		if s.log != nil {
+			s.log.Debug("feedback.enhancement_skipped_budget", "reason", "budget")
+		}
+		return false
+	}
+	return true
 }
 
 // runEnhancement performs layer 2 for one turn, off the audio path.
@@ -1152,9 +1246,16 @@ func (s *Session) shouldDispatchEnhancement(data gemini.LearningFeedbackData) bo
 // It is only called when shouldDispatchEnhancement already said yes. The
 // goroutine carries its own panic boundary like every other async dispatch in
 // this file.
+//
+// Budget accounting: the admission slot was taken in
+// shouldDispatchEnhancement. It is released here, and the pass's token cost
+// is recorded against the same per-key budget so the next turn's admission
+// sees it. A 429 from the pass penalizes the bucket (degrade immediately,
+// never retry) instead of re-issuing.
 func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 	client := s.getGeminiClient()
 	if client == nil {
+		s.limiterFor().ReleaseEnhancement()
 		return
 	}
 	req := gemini.EnhancementRequest{
@@ -1163,12 +1264,35 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 		Level:            s.userLevel,
 		CorrectionStatus: data.Status,
 	}
+	hash := s.keyHash
+	limiter := s.limiterFor()
+	// Phase 5 pool, lazy per user session and flag-gated. Unchanged default:
+	// nil pool means every pass dials fresh.
+	if s.cfg != nil && s.cfg.EnhancementPool && s.enhancementPool == nil {
+		c := client
+		s.enhancementPool = newEnhancementConnPool(c, func(ctx context.Context) (*websocket.Conn, error) {
+			return c.DialEnhancementConn(ctx)
+		})
+	}
+	pool := s.enhancementPool
 	s.safeGo("session.enhancement", func() {
+		defer limiter.ReleaseEnhancement()
 		// Bounded: this pass is optional, so a slow provider must not leave a
 		// socket or goroutine hanging behind the conversation.
 		ctx, cancel := context.WithTimeout(context.Background(), enhancementTimeout)
 		defer cancel()
-		res := client.AnalyzeEnhancement(ctx, req)
+		var res gemini.EnhancementResult
+		if pool != nil {
+			res = client.AnalyzeEnhancementPooled(ctx, req, pool.acquire, pool.release)
+		} else {
+			res = client.AnalyzeEnhancement(ctx, req)
+		}
+		if res.Err != nil && hash != "" && gemini.IsRateLimitError(res.Err) {
+			limiter.Penalize(hash)
+		}
+		if res.Err == nil && hash != "" {
+			limiter.Record(hash, gemini.EstimateEnhancementTokens, true)
+		}
 		// Validator telemetry is recorded whether or not the pass succeeded:
 		// a repair rate that climbs is the early signal that the prompt and
 		// the validator have drifted apart.
@@ -1352,14 +1476,41 @@ func (s *Session) handleTransportError(err error) {
 // already recorded the frame at debug, so this is the single error record.
 // A 429 is a slow-down, not a failure: the learner is told to wait a moment
 // and the call stays up. Everything else is fatal as before.
+//
+// Phase 2: a rate-limit also penalizes the per-key bucket so the next
+// enhancement admission degrades immediately (never retries).
+// Phase 3: invalid_key / quota_or_billing / model_not_available get distinct
+// codes inside the existing upstream-error notice shape. The neutral
+// `unavailable` state is untouched: it stays pipeline-empty only.
 func (s *Session) handleApiError(err error) {
 	if err == nil {
 		return
 	}
 	s.metrics.GeminiError("api")
-	if gemini.ApiCodeOf(err) == 429 {
+	class := gemini.ClassifyProviderError(err)
+	if class == gemini.ProviderErrorRateLimited {
+		if s.keyHash != "" {
+			s.limiterFor().Penalize(s.keyHash)
+		}
+		if s.log != nil {
+			s.log.Debug("feedback.degraded", "reason", "rate_limited")
+		}
 		s.sendClientError("upstream_rate_limited",
 			"Kai is busy right now. Please wait a moment and keep talking.", err)
+		return
+	}
+	switch class {
+	case gemini.ProviderErrorInvalidKey:
+		s.sendClientError("upstream_invalid_key",
+			"The tutor service key is invalid. Please check the key in settings and try again.", err)
+		return
+	case gemini.ProviderErrorQuotaBilling:
+		s.sendClientError("upstream_quota_or_billing",
+			"The tutor service quota is exhausted or billing is disabled. Please check billing and try again.", err)
+		return
+	case gemini.ProviderErrorModelNotAvailable:
+		s.sendClientError("upstream_model_not_available",
+			"This tutor model is not available for the current key. Please check the model or key tier.", err)
 		return
 	}
 	s.sendClientError("upstream_error",
@@ -1403,6 +1554,10 @@ func (s *Session) Close() {
 		s.emitPendingTimeline()
 		if gc != nil {
 			gc.CloseSilently()
+		}
+		if s.enhancementPool != nil {
+			s.enhancementPool.close()
+			s.enhancementPool = nil
 		}
 		if s.clientConn != nil {
 			_ = s.clientConn.Close()

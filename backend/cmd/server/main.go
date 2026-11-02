@@ -98,9 +98,16 @@ func main() {
 		voice := r.URL.Query().Get("voice")
 		persona := r.URL.Query().Get("persona")
 		topic := r.URL.Query().Get("topic")
+		// Per-user "Style suggestions" toggle (Phase 4, default OFF).
+		// ?style=1|true|on enables the v2 enhancement pass for this session.
+		style := r.URL.Query().Get("style")
 		// Topic is free-form user text; log whether one was set, not its content.
 		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic_set: %v)", conn.RemoteAddr().String(), lang, level, voice, persona, topic != "")
 		sess := session.NewSession(conn, cfg, lang, level, voice, persona, topic)
+		switch style {
+		case "1", "true", "yes", "on":
+			sess.SetStyleSuggestions(true)
+		}
 		sess.SetMetrics(metrics)
 		// Run session in background goroutine. Session.Start carries its own
 		// panic boundary, so a bad turn closes that call only (ERR-7).

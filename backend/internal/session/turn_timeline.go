@@ -152,7 +152,9 @@ func (s *Session) noteTurnInterrupted(suspect bool) {
 
 // noteTurnUsage folds one response's token counts into the open turn.
 // Responses arrive throughout the turn, so the timeline sums them; a usage
-// report with no open turn (e.g. setup accounting) is dropped.
+// report with no open turn (e.g. setup accounting) is dropped. The total is
+// also recorded against the per-key token budget so the next enhancement
+// admission sees the true cost (Phase 2). Counts only: never content.
 func (s *Session) noteTurnUsage(t gemini.UsageTokens) {
 	s.tlMu.Lock()
 	defer s.tlMu.Unlock()
@@ -166,6 +168,9 @@ func (s *Session) noteTurnUsage(t gemini.UsageTokens) {
 	tl.usageThoughts += t.Thoughts
 	tl.usageTotal += t.Total
 	tl.usageFrames++
+	if t.Total > 0 && s.keyHash != "" {
+		s.limiterFor().Record(s.keyHash, t.Total, false)
+	}
 }
 
 // settleTurnTimeline records the provider's turnComplete. A turn that already

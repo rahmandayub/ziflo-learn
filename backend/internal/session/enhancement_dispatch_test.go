@@ -54,6 +54,13 @@ func newCaptureSession(t *testing.T, cfg *config.Config) (*Session, chan gemini.
 	return NewSession(clientConn, cfg, "English", "Intermediate", "Aoede", "Kai", ""), received
 }
 
+// freshLimiter isolates budget state between tests: the shared process
+// limiter must not leak admission across cases.
+func useFreshLimiter(t *testing.T, sess *Session) {
+	t.Helper()
+	sess.SetLimiter(gemini.NewPerKeyLimiter(gemini.RateLimitConfig{}))
+}
+
 func waitFrame(t *testing.T, ch chan gemini.ServerMessage, want string) gemini.ServerMessage {
 	t.Helper()
 	deadline := time.After(2 * time.Second)
@@ -97,6 +104,8 @@ func TestCorrectionFrameAnnouncesSecondEventOnV2CleanTurn(t *testing.T) {
 		EnhancementTrigger: config.EnhancementTriggerMismatch,
 	}
 	sess, received := newCaptureSession(t, cfg)
+	useFreshLimiter(t, sess)
+	sess.SetStyleSuggestions(true)
 	if sess.feedbackProfile != gemini.FeedbackProfileV2 {
 		t.Fatalf("session profile = %q, want v2", sess.feedbackProfile)
 	}
