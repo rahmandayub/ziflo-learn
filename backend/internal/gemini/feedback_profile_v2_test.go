@@ -47,26 +47,26 @@ func TestV1SetupHasNoEnhancementFields(t *testing.T) {
 	}
 }
 
-func TestV2SetupAddsEnhancementAndKeepsV1Fields(t *testing.T) {
+func TestV2SetupCorrectionOnlyAndKeepsV1Fields(t *testing.T) {
 	c := &Client{model: "models/x"}
 	c.SetFeedbackProfile("v2")
 	setup := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 	params := setup.Setup.Tools[0].FunctionDeclarations[0].Parameters
 
-	// Enhancement layer present.
-	for _, want := range []string{"naturalness", "register", "alternatives", "priority_item", "praise"} {
-		if _, ok := params.Properties[want]; !ok {
-			t.Errorf("v2 must declare %q", want)
+	// Layer 2 enhancement fields must NOT be in Layer 1 (keeps correction fast).
+	for _, forbidden := range []string{"naturalness", "register", "alternatives"} {
+		if _, ok := params.Properties[forbidden]; ok {
+			t.Errorf("v2 Layer 1 must NOT declare %q (enhancement belongs in Layer 2)", forbidden)
 		}
 	}
-	// v1 surface preserved (backward compatibility).
-	for _, want := range []string{"status", "original", "corrected_full", "errors", "suggestions"} {
+	// Layer 1 correction fields preserved.
+	for _, want := range []string{"status", "original", "corrected_full", "errors", "suggestions", "priority_item"} {
 		if _, ok := params.Properties[want]; !ok {
-			t.Errorf("v2 must keep v1 field %q", want)
+			t.Errorf("v2 Layer 1 must declare %q", want)
 		}
 	}
 
-	// Error items gained severity; alternatives carry register.
+	// Error items gained severity and category.
 	errItem := params.Properties["errors"].Items
 	if _, ok := errItem.Properties["severity"]; !ok {
 		t.Error("v2 error items must declare severity")
@@ -74,17 +74,11 @@ func TestV2SetupAddsEnhancementAndKeepsV1Fields(t *testing.T) {
 	if _, ok := errItem.Properties["category"]; !ok {
 		t.Error("v2 error items must keep the category")
 	}
-	altItem := params.Properties["alternatives"].Items
-	if _, ok := altItem.Properties["register"]; !ok {
-		t.Error("v2 alternatives must declare register")
-	}
-	if _, ok := altItem.Properties["when_to_use"]; !ok {
-		t.Error("v2 alternatives must declare when_to_use")
-	}
 
 	inst := setup.Setup.SystemInstruction.Parts[0].Text
-	if !strings.Contains(inst, "LAYER 2 — ENHANCEMENT") {
-		t.Error("v2 prompt must carry the enhancement rules")
+	// Layer 2 rules must not be in Layer 1 prompt.
+	if strings.Contains(inst, "LAYER 2 — ENHANCEMENT") {
+		t.Error("v2 Layer 1 prompt must not carry Layer 2 enhancement rules")
 	}
 	if !strings.Contains(inst, "DO NOT FLAG") {
 		t.Error("v2 prompt must carry the anti-over-correction rules")
