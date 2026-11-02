@@ -58,6 +58,28 @@ export type FeedbackStatus =
   | 'unavailable'
 
 export const TALK_TRIGGER_KEY = 'ziflo.talkTrigger'
+// Per-user "Style suggestions" toggle (Phase 4). Default OFF. Persisted on
+// the device; sent as ?style=1 so the backend gates the enhancement pass.
+export const STYLE_SUGGESTIONS_KEY = 'ziflo.styleSuggestions'
+
+/** Read the persisted style toggle. Missing/invalid -> false (OFF). */
+export function readStoredStyleSuggestions(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false
+    return window.localStorage.getItem(STYLE_SUGGESTIONS_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function writeStoredStyleSuggestions(on: boolean) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    window.localStorage.setItem(STYLE_SUGGESTIONS_KEY, on ? '1' : '0')
+  } catch {
+    // Private mode / quota: the choice simply does not survive a reload.
+  }
+}
 // Only an explicit voice-mode choice is persisted. 'text' never is.
 export const MIC_MODE_KEY = 'ziflo.micMode'
 
@@ -213,6 +235,9 @@ export const ERROR_MESSAGES: Record<string, string> = {
   upstream_unavailable: 'Kai could not reach the tutor service. Please retry.',
   upstream_error: 'The tutor service rejected the request. Please restart the call.',
   upstream_rate_limited: 'Kai is busy right now. Please wait a moment and keep talking.',
+  upstream_invalid_key: 'The tutor service key is invalid. Please check the key in settings and try again.',
+  upstream_quota_or_billing: 'The tutor service quota is exhausted or billing is disabled. Please check billing and try again.',
+  upstream_model_not_available: 'This tutor model is not available for the current key. Please check the model or key tier.',
   session_lost: 'Lost connection to Kai. Please restart the call.',
   reconnect_exhausted: 'Could not reconnect to Kai. Please restart the call.',
   config_missing_key: 'The tutor service is not configured. Please contact support.',
@@ -275,6 +300,8 @@ function createLiveSession() {
   // Gesture for push_to_talk only. Defaults to hold so existing users see no
   // behaviour change until they opt in via Settings.
   const talkTrigger = ref<TalkTrigger>(readStoredTalkTrigger())
+  // Style suggestions (v2 enhancement) per-user toggle. Default OFF.
+  const styleSuggestions = ref<boolean>(readStoredStyleSuggestions())
   const isTalking = ref(false) // For Push-to-Talk
   const noiseThreshold = ref(0.01) // Gate to filter background music/hum (tune: see console rms logs)
   const allowInterruption = ref(true) // Toggle: can user barge-in while Kai speaks?
@@ -313,6 +340,7 @@ function createLiveSession() {
   // (writeStoredMicMode drops it), so a reload cannot trap a user in typing.
   watch(talkTrigger, (value) => writeStoredTalkTrigger(value))
   watch(micMode, (value) => writeStoredMicMode(value))
+  watch(styleSuggestions, (value) => writeStoredStyleSuggestions(value))
 
   // ---- Tap-to-talk turn state -------------------------------------------
   // All timing decisions live in utils/tapTimers.ts (pure, unit-tested).
@@ -1705,7 +1733,7 @@ function createLiveSession() {
       }, handleStreamEnded)
 
       // 3. Connect WebSocket to Go backend with target language, level,
-      // voice, persona + dynamic topic query params
+      // voice, persona + dynamic topic + style toggle query params
       const params = new URLSearchParams({
         lang: targetLanguage.value,
         level: userLevel.value,
@@ -1714,6 +1742,9 @@ function createLiveSession() {
       })
       if (effectiveTopic) {
         params.set('topic', effectiveTopic)
+      }
+      if (styleSuggestions.value) {
+        params.set('style', '1')
       }
       const wsUrl = resolveWsUrl(params)
       info('ws.connecting')
@@ -2232,6 +2263,7 @@ function createLiveSession() {
     selectedTopic,
     micMode,
     talkTrigger,
+    styleSuggestions,
     isTalking,
     tapWarning,
     notice,

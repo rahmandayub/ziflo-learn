@@ -26,6 +26,7 @@ const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 const noiseThreshold = defineModel<number>('noiseThreshold', { default: 0.01 })
 const persona = defineModel<string>('persona', { default: 'Kai' })
 const voice = defineModel<string>('voice', { default: 'Aoede' })
+const styleSuggestions = defineModel<boolean>('styleSuggestions', { default: false })
 
 // Live controls: applied instantly mid-call (store reads them live per chunk).
 const micMode = defineModel<MicMode>('micMode', { default: 'push_to_talk' })
@@ -162,6 +163,26 @@ const selectClass =
       </div>
 
       <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
+
+      <!-- Style suggestions (v2 enhancement, per-user, default OFF) -->
+      <label
+        for="styleToggle"
+        class="w-full bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between space-x-3 text-xs shadow-sm cursor-pointer"
+      >
+        <div class="flex items-center space-x-2">
+          <div>
+            <p class="font-semibold text-slate-800 leading-tight">Style suggestions</p>
+            <p class="text-[11px] text-slate-500">Uses about 1,000 extra tokens per turn. Low-tier keys stay on correction-only.</p>
+          </div>
+        </div>
+        <span class="relative inline-flex items-center">
+          <input id="styleToggle" v-model="styleSuggestions" type="checkbox" class="sr-only peer" />
+          <span
+            class="block w-9 h-5 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 rounded-full peer-checked:bg-emerald-600 relative transition after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"
+            aria-hidden="true"
+          ></span>
+        </span>
+      </label>
 
       <!-- Mute microphone (live, hidden on welcome) -->
       <label

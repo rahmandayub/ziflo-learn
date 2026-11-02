@@ -21,6 +21,7 @@ const {
     micMode,
     talkTrigger,
     allowInterruption,
+    styleSuggestions,
     isMuted,
     showSettings,
     closeSettings,
@@ -198,6 +199,7 @@ onUnmounted(() => {
                     v-model:micMode="micMode"
                     v-model:talkTrigger="talkTrigger"
                     v-model:allowInterruption="allowInterruption"
+                    v-model:styleSuggestions="styleSuggestions"
                     v-model:isMuted="isMuted"
                     v-model:targetLanguage="targetLanguage"
                     v-model:userLevel="userLevel"
