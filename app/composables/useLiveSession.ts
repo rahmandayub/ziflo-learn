@@ -150,6 +150,11 @@ export type ChatMsg = {
   // rather than "is it wrong?". Absent on the v1 payload, so old servers render
   // exactly as before.
   enhancement?: TurnEnhancement
+  // True while the correction is on screen but the enhancement has not
+  // arrived yet. The panel shows a lightweight placeholder instead of an
+  // empty gap, then fills in. Cleared when the enhancement lands or when the
+  // turn is resolved without one.
+  enhancementPending?: boolean
 }
 
 /** One register-specific rewrite of the learner's own sentence. */
@@ -719,8 +724,20 @@ function createLiveSession() {
     // Enhancement (v2) is parsed before the correction verdict: it must attach
     // even when the sentence is correct, which is precisely the case the v1
     // "good" path would otherwise erase.
+    //
+    // On a split-delivery server (v2 two-event), the correction frame carries
+    // no enhancement; a pending flag is set so the panel can show a
+    // placeholder while the second frame is in flight. A monolithic server
+    // (older v2, or v1) puts everything in one payload and never sets it.
     const enhancement = parseEnhancement(payload)
-    if (target && enhancement) target.enhancement = enhancement
+    if (target) {
+      if (enhancement) {
+        target.enhancement = enhancement
+        target.enhancementPending = false
+      } else if (payload && payload.enhancement_pending === true) {
+        target.enhancementPending = true
+      }
+    }
     const analysis = parseAndValidateAnalysis(payload, target?.text || '')
     if (!analysis) {
       warn('analysis.invalid_payload', { turn_id: turnId })
@@ -1867,6 +1884,38 @@ function createLiveSession() {
                 aiTurnActive.value = false
                 expectingMoreChunks = false
               }
+              break
+            }
+
+            case 'learning_feedback_enhancement': {
+              // Event 2 of 2. Delivered separately from the correction so the
+              // learner never waits for it. Always turn-addressed: an
+              // enhancement applied to the wrong bubble would be worse than no
+              // enhancement at all, so a frame without a turn id is dropped
+              // rather than guessed at.
+              const eTurnId = typeof msg.turn_id === 'number' && msg.turn_id > 0
+                ? msg.turn_id
+                : null
+              if (eTurnId === null) {
+                warn('learning.enhancement_unaddressable')
+                break
+              }
+              const enhancement = parseEnhancement(msg.enhancement ?? msg)
+              if (!enhancement) break
+              // Race: the learner may have already moved on. The frame still
+              // belongs to its turn, so it is attached there and nowhere else.
+              // If that turn is gone (scrolled out of the kept window), drop it.
+              const eTarget = findTurnMessage(eTurnId)
+              if (!eTarget) {
+                debug('learning.enhancement_orphaned', { turn_id: eTurnId })
+                break
+              }
+              eTarget.enhancement = enhancement
+              eTarget.enhancementPending = false
+              debug('learning.enhancement_received', {
+                turn_id: eTurnId,
+                alternatives: enhancement.alternatives.length,
+              })
               break
             }
 

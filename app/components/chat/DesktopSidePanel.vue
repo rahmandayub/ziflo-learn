@@ -33,7 +33,17 @@ const { isSaved, toggle } = useSavedCorrections()
 
 const sessionCorrections = computed(() =>
   props.messages.filter(
-    (m) => m.role === 'user' && (m.correction || (m.analysis && m.analysis.status === 'corrected')) && !m.hidden
+    (m) =>
+      m.role === 'user' &&
+      (m.correction ||
+        (m.analysis && m.analysis.status === 'corrected') ||
+        // A v2 turn can be grammatically correct and still deserve a card:
+        // that is the whole point of the enhancement layer. While the second
+        // frame is still in flight the turn shows a placeholder card, so it
+        // must count here too or the placeholder would have no home.
+        m.enhancementPending ||
+        (m.enhancement && m.enhancement.alternatives.length > 0)) &&
+      !m.hidden
   )
 )
 
@@ -298,6 +308,41 @@ const contextualTip = computed(() => {
 const dismissTip = () => {
   tipDismissed.value = true
 }
+
+// --- Enhancement layer (v2) ------------------------------------------------
+// Shown on its own, below the correction, because it answers a different
+// question: not "is it wrong?" but "would a native speaker say it this way?".
+// A turn can have neither, either, or both.
+const enhancementFor = (msg: ChatMsg) => msg.enhancement
+
+const hasEnhancement = (msg: ChatMsg): boolean =>
+  !!msg.enhancement && msg.enhancement.alternatives.length > 0
+
+// Human label for the register chip. "Blunt" is what the model reports when a
+// learner uses a bare command in a setting that calls for a softer form.
+const REGISTER_LABELS: Record<string, string> = {
+  casual: 'Casual',
+  neutral: 'Neutral',
+  polite: 'Polite',
+  formal: 'Formal',
+}
+const registerLabel = (r?: string): string =>
+  (r && REGISTER_LABELS[r.toLowerCase()]) || (r ? r.charAt(0).toUpperCase() + r.slice(1) : '')
+
+// A one-line summary of WHY these alternatives exist, phrased for the learner
+// rather than as a schema dump.
+const registerSummary = (msg: ChatMsg): string | null => {
+  const e = msg.enhancement
+  if (!e || e.registerMatch !== false) return null
+  if (!e.expectedRegister) return 'This wording may not fit the situation.'
+  return `This sounds ${registerLabel(e.detectedRegister).toLowerCase() || 'direct'} — here it calls for ${registerLabel(e.expectedRegister).toLowerCase()}.`
+}
+
+// Turns with a correction get a category pill; enhancement-only turns get an
+// "Improve" pill so the panel never shows an empty category header.
+const isEnhancementOnly = (msg: ChatMsg): boolean =>
+  !(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && hasEnhancement(msg)
+
 </script>
 
 <template>
@@ -422,11 +467,11 @@ const dismissTip = () => {
               <button
                 type="button"
                 class="px-2 py-0.5 rounded-full text-xs font-bold tracking-wider bg-surface-soft text-ink border border-border hover:bg-border/40 transition cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-coral/40"
-                :title="'Click to view in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
-                :aria-label="'View correction in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
+                :title="isEnhancementOnly(msg) ? 'Click to view in chat: wording' : 'Click to view in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
+                :aria-label="isEnhancementOnly(msg) ? 'View wording note in chat' : 'View correction in chat: ' + formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category)"
                 @click="scrollToMessage(msg.id)"
               >
-                {{ formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}
+                {{ isEnhancementOnly(msg) ? 'Wording' : formatCategory(msg.analysis?.errors[0]?.category || msg.correction?.category) }}
               </button>
 
               <div class="flex items-center gap-1">
@@ -476,7 +521,11 @@ const dismissTip = () => {
 
             <!-- Full explanation lives here: what was said (wrong words
                  struck), what it should be, and the rule. The chat bubble only
-                 marks the sentence and links here, so nothing is printed twice. -->
+                 marks the sentence and links here, so nothing is printed twice.
+                 An enhancement-only turn has no "wrong" version, so the
+                 You-said/Better pair is replaced by the learner's sentence
+                 followed by the register alternatives. -->
+            <template v-if="!isEnhancementOnly(msg)">
             <div class="leading-relaxed">
               <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">{{ t('notes.youSaid') }}</span>
               <div class="mt-0.5 text-sm text-ink">
@@ -503,6 +552,80 @@ const dismissTip = () => {
             <p class="text-sm text-ink leading-relaxed font-normal">
               {{ getRule(msg) }}
             </p>
+            </template>
+
+            <!-- Enhancement layer (v2), placeholder state: the correction is
+                 already readable above, and the second frame is still in
+                 flight. A light skeleton, not a spinner: the learner is not
+                 blocked on this, and it must not look like an error. -->
+            <div
+              v-if="msg.enhancementPending && !hasEnhancement(msg)"
+              class="space-y-2 pt-2 border-t border-border/40"
+              aria-hidden="true"
+            >
+              <span class="text-xs font-semibold uppercase tracking-wide text-ink-faint">More natural</span>
+              <div class="space-y-1.5 animate-pulse">
+                <div class="h-3 w-3/4 rounded bg-border/50"></div>
+                <div class="h-3 w-1/2 rounded bg-border/40"></div>
+              </div>
+            </div>
+
+            <!-- Enhancement layer (v2): a better way to say the same thing,
+                 grouped by register. Hidden entirely when the model found
+                 nothing worth changing. -->
+            <div
+              v-if="hasEnhancement(msg)"
+              class="space-y-2 pt-2 border-t border-border/40"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">More natural</span>
+                <span
+                  v-if="enhancementFor(msg)?.naturalnessScore !== undefined"
+                  class="text-xs font-semibold text-ink-muted"
+                  :title="enhancementFor(msg)?.naturalnessIssue || 'How natural this sounds to a native speaker'"
+                >
+                  {{ enhancementFor(msg)?.naturalnessScore }}/5 natural
+                </span>
+              </div>
+
+              <p v-if="registerSummary(msg)" class="text-xs text-ink-muted italic">
+                {{ registerSummary(msg) }}
+              </p>
+
+              <ul class="space-y-2">
+                <li
+                  v-for="(alt, aIdx) in enhancementFor(msg)?.alternatives || []"
+                  :key="'alt-' + msg.id + '-' + aIdx"
+                  class="rounded-lg border border-border/70 bg-surface-soft/60 px-2.5 py-2 space-y-1"
+                >
+                  <div class="flex items-start gap-2">
+                    <span class="shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider bg-white text-ink-muted border border-border">
+                      {{ registerLabel(alt.register) }}
+                    </span>
+                    <span class="text-sm text-ink leading-relaxed select-text">{{ alt.text }}</span>
+                  </div>
+                  <p v-if="alt.translation_id" class="text-xs text-ink-muted leading-relaxed pl-1">
+                    {{ alt.translation_id }}
+                  </p>
+                  <p v-if="alt.when_to_use" class="text-xs text-ink-muted leading-relaxed pl-1">
+                    <span class="font-semibold">When:</span> {{ alt.when_to_use }}
+                  </p>
+                  <p v-if="alt.why_better" class="text-xs text-ink-muted leading-relaxed pl-1">
+                    <span class="font-semibold">Why:</span> {{ alt.why_better }}
+                  </p>
+                </li>
+              </ul>
+
+              <p v-if="enhancementFor(msg)?.praise" class="text-xs text-emerald-800 leading-relaxed">
+                👍 {{ enhancementFor(msg)?.praise }}
+              </p>
+              <p
+                v-if="enhancementFor(msg)?.priorityItem"
+                class="text-xs font-semibold text-[#B3301A] bg-coral-soft border border-coral/30 rounded-lg px-2 py-1 leading-relaxed"
+              >
+                Focus: {{ enhancementFor(msg)?.priorityItem }}
+              </p>
+            </div>
 
             <!-- Repeat marker: the same category keeps coming back -->
             <p

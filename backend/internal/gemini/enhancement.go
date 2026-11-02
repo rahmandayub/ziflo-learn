@@ -1,0 +1,334 @@
+package gemini
+
+// Non-blocking enhancement layer (feedback profile v2).
+//
+// Why this is a second call rather than extra fields on the correction call:
+//
+//  1. The Live API delivers functionCall.args as ONE complete JSON object.
+//     There is no partial/delta form, so correction fields cannot be parsed
+//     "first" out of a single call. Incremental delivery is not available.
+//  2. Sharing the call makes the correction pay for the enhancement. Measured
+//     on the production payload: a correction-only call runs 842 ms median,
+//     the v2 monolith 2,700 ms. The learner waited 3.2x longer for a verdict
+//     that could have been ready in under a second.
+//
+// So the correction keeps the fast, small schema, and the enhancement runs
+// afterwards against its own small prompt. The correction is delivered the
+// moment it is ready; the enhancement follows as a second event.
+//
+// Everything here is inert unless ZIFLO_FEEDBACK_PROFILE=v2. The default v1
+// path does not call this code at all.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// EnhancementTrigger decides whether the enhancement pass runs for a turn.
+//
+// Running it on every turn costs a second call per turn for feedback that is
+// often "nothing to improve". The default runs it only when it can produce
+// something the learner can act on: a register mismatch, or a sentence that is
+// grammatical but stiff. A turn that was corrected already has the learner's
+// attention on the error; stacking a rewrite on top is noise.
+type EnhancementTrigger string
+
+const (
+	// EnhancementAlways runs on every turn. Most expensive, most complete.
+	EnhancementAlways EnhancementTrigger = "always"
+	// EnhancementMismatch runs when the sentence is correct (so the learner
+	// gets nothing otherwise) or when a register mismatch is plausible.
+	// This is the default: it is the cheapest policy that still covers the
+	// case the enhancement layer exists for.
+	EnhancementMismatch EnhancementTrigger = "mismatch"
+	// EnhancementOff disables layer 2 entirely while keeping the v2 flag on.
+	EnhancementOff EnhancementTrigger = "off"
+)
+
+// DefaultEnhancementTrigger is the shipped policy.
+const DefaultEnhancementTrigger = EnhancementMismatch
+
+// ParseEnhancementTrigger maps an env value to a trigger, defaulting safely.
+func ParseEnhancementTrigger(s string) EnhancementTrigger {
+	switch EnhancementTrigger(strings.ToLower(strings.TrimSpace(s))) {
+	case EnhancementAlways:
+		return EnhancementAlways
+	case EnhancementOff:
+		return EnhancementOff
+	case EnhancementMismatch:
+		return EnhancementMismatch
+	default:
+		return DefaultEnhancementTrigger
+	}
+}
+
+// ShouldEnhance reports whether the enhancement pass should run for this turn.
+//
+// The rule is deliberately narrow and explainable:
+//   - off: never.
+//   - always: always.
+//   - mismatch (default): only when the correction layer found no error. A
+//     corrected turn already has the learner's attention; a second card about
+//     style is cognitive overload, and the correction is the higher-value
+//     message. A clean turn otherwise gets nothing at all, which is exactly
+//     the gap this layer exists to fill.
+func ShouldEnhance(trigger EnhancementTrigger, correctionStatus string) bool {
+	// not_applicable is a help request ("I'm stuck", "can you repeat?"). The
+	// learner needs scaffolding, not a style critique, and this holds for
+	// every trigger including "always": there is no configuration in which
+	// critiquing a request for help is the right call.
+	if correctionStatus == "not_applicable" {
+		return false
+	}
+	switch trigger {
+	case EnhancementOff:
+		return false
+	case EnhancementAlways:
+		return true
+	default:
+		// mismatch (the default): only turns the correction layer left clean.
+		// A corrected turn already has the learner's attention, and stacking a
+		// rewrite on top is cognitive overload.
+		return correctionStatus == "correct"
+	}
+}
+
+// EnhancementRequest is everything the analyzer needs. It is deliberately
+// small: the learner's sentence and the situation, nothing else.
+type EnhancementRequest struct {
+	Text     string
+	Scenario string
+	Level    string
+}
+
+// EnhancementResult is the parsed layer-2 output plus timing for telemetry.
+type EnhancementResult struct {
+	Enhancement *Enhancement
+	LatencyMS   int64
+	// Err is non-nil when the pass failed. Callers degrade silently: the
+	// correction is already on screen and must not be disturbed.
+	Err error
+}
+
+// BuildEnhancementPrompt is the whole system instruction for the layer-2 call.
+// Kept short on purpose: the pass is not on the critical path, but it is also
+// not free, and a long prompt buys nothing here.
+func BuildEnhancementPrompt(scenario, level string) string {
+	p := "You are an English usage analyst. The learner's sentence is given as input.\n" +
+		"Assess it on two axes and call `report_enhancement` exactly once.\n\n" +
+		"1. naturalness.score 0-5: 5 = a native speaker would say exactly this; " +
+		"4 = natural; 3 = correct but stiff or wordy; 2 = clearly unnatural; " +
+		"1 = translated word-for-word; 0 = unintelligible.\n" +
+		"2. register: detected (how the learner sounded: casual|neutral|polite|formal|blunt) " +
+		"versus expected (what this situation calls for), and match=true when they agree.\n\n" +
+		"Offer alternatives when naturalness.score <= 3 OR register.match=false.\n" +
+		"Each alternative rewrites the learner's OWN sentence -- never a new idea, never an " +
+		"answer to a different question -- and needs register, text, when_to_use, why_better.\n" +
+		"Give at most 2. Different registers, not two versions of the same one.\n" +
+		"If naturalness.score >= 4 AND register.match=true, return alternatives as an empty " +
+		"list and one short praise note. Do not invent improvements to look useful.\n" +
+		"Never report grammar errors: that is a different pass."
+	if scenario != "" {
+		p += "\n\nSituation: " + scenario + "."
+	}
+	if level != "" {
+		p += "\nLearner level: " + level + ". Keep alternatives within reach of this level."
+	}
+	return p
+}
+
+// buildEnhancementTools is the layer-2 function declaration. It shares nothing
+// with the correction schema, which is what keeps this call small and fast.
+func buildEnhancementTools() []Tool {
+	alt := SchemaProperty{
+		Type:        "OBJECT",
+		Description: "One rewrite of the learner's own sentence in a specific register.",
+		Properties: map[string]SchemaProperty{
+			"register": {
+				Type: "STRING",
+				Enum: []string{"casual", "neutral", "polite", "formal"},
+			},
+			"text":           {Type: "STRING", Description: "The full alternative sentence."},
+			"when_to_use":    {Type: "STRING", Description: "The situation this wording fits."},
+			"why_better":     {Type: "STRING", Description: "What improves: politeness, idiom, brevity, clarity."},
+			"translation_id": {Type: "STRING", Description: "Indonesian translation (Beginner/Intermediate only)."},
+		},
+		Required: []string{"register", "text"},
+	}
+	return []Tool{{
+		FunctionDeclarations: []FunctionDeclaration{{
+			Name: "report_enhancement",
+			Description: "Assess naturalness and register, and offer better-worded alternatives " +
+				"when the sentence could be more natural or better matched to the situation.",
+			Parameters: &SchemaParameters{
+				Type: "OBJECT",
+				Properties: map[string]SchemaProperty{
+					"naturalness": {
+						Type: "OBJECT",
+						Properties: map[string]SchemaProperty{
+							"score":      {Type: "NUMBER", Description: "0-5."},
+							"assessment": {Type: "STRING", Description: "natural | slightly_stiff | unnatural | translated_literally"},
+							"issue":      {Type: "STRING", Description: "One sentence naming what makes it stiff, if anything."},
+						},
+						Required: []string{"score", "assessment"},
+					},
+					"register": {
+						Type: "OBJECT",
+						Properties: map[string]SchemaProperty{
+							"detected": {Type: "STRING", Enum: []string{"casual", "neutral", "polite", "formal", "blunt"}},
+							"expected": {Type: "STRING", Enum: []string{"casual", "neutral", "polite", "formal"}},
+							"match":    {Type: "BOOLEAN"},
+						},
+						Required: []string{"detected", "expected", "match"},
+					},
+					"alternatives": {
+						Type:        "ARRAY",
+						Description: "At most 2 rewrites. Empty when the sentence is already natural and appropriate.",
+						Items:       &alt,
+					},
+					"praise":        {Type: "STRING", Description: "One short encouraging note, if warranted."},
+					"priority_item": {Type: "STRING", Description: "The single most useful improvement, in plain English."},
+				},
+				Required: []string{"naturalness", "register"},
+			},
+		}},
+	}}
+}
+
+// ErrEnhancementDisabled is returned when the profile or trigger turns layer 2
+// off. Callers treat it as "nothing to do", never as a failure.
+var ErrEnhancementDisabled = errors.New("enhancement disabled")
+
+// AnalyzeEnhancement runs the layer-2 pass against its own short-lived Live
+// session. It is called from a goroutine, never from the audio path.
+//
+// The timeout is deliberately generous relative to the measured 1.3s median:
+// this call is off the critical path, so waiting is cheaper than retrying, and
+// a timeout degrades to "no enhancement" rather than to a wrong correction.
+func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest) EnhancementResult {
+	start := time.Now()
+	if c.profileFor() != FeedbackProfileV2 {
+		return EnhancementResult{Err: ErrEnhancementDisabled}
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		return EnhancementResult{Err: errors.New("empty text")}
+	}
+	conn, err := c.dialLive(ctx)
+	if err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	defer conn.Close()
+
+	setup := BidiSetupMessage{Setup: SetupConfig{
+		Model:             c.model,
+		Tools:             buildEnhancementTools(),
+		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level)}}},
+		GenerationConfig:  &GenerationConfig{ResponseModalities: []string{"AUDIO"}},
+	}}
+	if err := conn.WriteJSON(setup); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	if err := awaitSetup(ctx, conn); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	if err := conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": req.Text}}); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	lat := time.Since(start).Milliseconds()
+	if err != nil {
+		return EnhancementResult{LatencyMS: lat, Err: err}
+	}
+	enh := ParseEnhancementArgs(args)
+	if enh == nil {
+		return EnhancementResult{LatencyMS: lat, Err: errors.New("empty enhancement payload")}
+	}
+	return EnhancementResult{Enhancement: enh, LatencyMS: lat}
+}
+
+// ParseEnhancementArgs converts the raw tool args into the typed payload.
+// Unknown or malformed pieces are dropped rather than propagated, because a
+// partial enhancement is still useful and must never break the panel.
+func ParseEnhancementArgs(args map[string]any) *Enhancement {
+	if len(args) == 0 {
+		return nil
+	}
+	e := &Enhancement{}
+	if nat, ok := args["naturalness"].(map[string]any); ok {
+		e.NaturalnessScore = numOf(nat["score"])
+		e.NaturalnessLabel, _ = nat["assessment"].(string)
+		e.NaturalnessIssue, _ = nat["issue"].(string)
+	}
+	if reg, ok := args["register"].(map[string]any); ok {
+		e.DetectedRegister, _ = reg["detected"].(string)
+		e.ExpectedRegister, _ = reg["expected"].(string)
+		e.RegisterMatch, _ = reg["match"].(bool)
+	}
+	if alts, ok := args["alternatives"].([]any); ok {
+		for _, a := range alts {
+			m, ok := a.(map[string]any)
+			if !ok {
+				continue
+			}
+			text := strings.TrimSpace(strOf(m["text"]))
+			reg := strings.ToLower(strings.TrimSpace(strOf(m["register"])))
+			if text == "" || reg == "" {
+				continue
+			}
+			e.Alternatives = append(e.Alternatives, EnhancementAlternative{
+				Register:      reg,
+				Text:          text,
+				WhenToUse:     strings.TrimSpace(strOf(m["when_to_use"])),
+				WhyBetter:     strings.TrimSpace(strOf(m["why_better"])),
+				TranslationID: strings.TrimSpace(strOf(m["translation_id"])),
+			})
+		}
+	}
+	e.Praise, _ = args["praise"].(string)
+	e.PriorityItem, _ = args["priority_item"].(string)
+
+	// Nothing actionable and no mismatch: do not send a frame the UI would
+	// have to suppress anyway.
+	if len(e.Alternatives) == 0 && e.Praise == "" && e.RegisterMatch {
+		return nil
+	}
+	return e
+}
+
+func strOf(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// numOf reads a JSON number that may arrive as float64, int or json.Number.
+// The Live API sends float64; saved fixtures may carry json.Number.
+func numOf(v any) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case int:
+		return float64(t)
+	case json.Number:
+		f, _ := t.Float64()
+		return f
+	}
+	return 0
+}
+
+// jsonArgs is a small helper so tests can build args without a map literal
+// dance. It deliberately ignores errors: tests pass literals.
+func jsonArgs(raw string) map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal([]byte(raw), &m)
+	return m
+}
+
+// fmtErr wraps an error with the stage that produced it, so a log line says
+// "setup" or "tool" without the caller reconstructing the flow.
+func fmtErr(stage string, err error) error {
+	return fmt.Errorf("enhancement %s: %w", stage, err)
+}

@@ -337,6 +337,31 @@ func (e ErrorDetail) CorrectedText() string {
 	return e.Corrected
 }
 
+// EnhancementAlternative is one register-specific rewrite of the learner's own
+// sentence. It answers "would a native speaker say it this way?", which is a
+// different question from "is it wrong?".
+type EnhancementAlternative struct {
+	Register      string `json:"register"`
+	Text          string `json:"text"`
+	WhenToUse     string `json:"when_to_use,omitempty"`
+	WhyBetter     string `json:"why_better,omitempty"`
+	TranslationID string `json:"translation_id,omitempty"`
+}
+
+// Enhancement is layer 2 of the feedback contract, delivered as its own event
+// so the correction is never held hostage to it.
+type Enhancement struct {
+	NaturalnessScore float64                  `json:"naturalness_score,omitempty"`
+	NaturalnessLabel string                   `json:"naturalness_label,omitempty"`
+	NaturalnessIssue string                   `json:"naturalness_issue,omitempty"`
+	DetectedRegister string                   `json:"detected_register,omitempty"`
+	ExpectedRegister string                   `json:"expected_register,omitempty"`
+	RegisterMatch    bool                     `json:"register_match"`
+	Alternatives     []EnhancementAlternative `json:"alternatives,omitempty"`
+	Praise           string                   `json:"praise,omitempty"`
+	PriorityItem     string                   `json:"priority_item,omitempty"`
+}
+
 type TurnSuggestions struct {
 	Stage1 []SuggestionItem `json:"stage_1,omitempty"`
 	Stage2 []SuggestionItem `json:"stage_2,omitempty"`
@@ -363,4 +388,12 @@ type ServerMessage struct {
 	Suggestions   *TurnSuggestions  `json:"suggestions,omitempty"`    // for learning_feedback
 	Correction    *CorrectionDetail `json:"correction,omitempty"`     // for backward compatibility
 	Feedback      string            `json:"feedback,omitempty"`       // for backward compatibility
+	// Enhancement carries layer 2 on a separate learning_feedback_enhancement
+	// frame. It is never present on the correction frame, so a client that
+	// does not understand it simply ignores an unknown type.
+	Enhancement *Enhancement `json:"enhancement,omitempty"`
+	// EnhancementPending tells the browser that a second frame is on its way
+	// for this turn, so it can show a placeholder instead of an empty gap.
+	// Absent on v1 and on turns the trigger policy skipped.
+	EnhancementPending bool `json:"enhancement_pending,omitempty"`
 }

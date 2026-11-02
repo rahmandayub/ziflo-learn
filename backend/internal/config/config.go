@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -29,6 +30,28 @@ type Config struct {
 	//                   variants were removed (see the correction-path spec).
 	// Empty defaults to blocking, so nothing changes unless explicitly opted in.
 	CorrectionMode string
+	// FeedbackProfile selects the feedback contract:
+	//   ""   - v1, correction only (shipped default)
+	//   "v2" - two layers: correction + naturalness/register alternatives
+	// Opt-in only, for the same reason as CorrectionMode: a typo must never
+	// silently change what learners see.
+	FeedbackProfile string
+	// EnhancementTrigger decides when the v2 enhancement pass runs. It only
+	// has meaning when FeedbackProfile is v2:
+	//   "mismatch" (default) - only on turns the correction layer left clean,
+	//                          which is where the learner would otherwise get
+	//                          nothing at all.
+	//   "always"             - every turn. Costs a second call per turn.
+	//   "off"                - v2 correction contract without layer 2.
+	EnhancementTrigger string
+	// FeedbackRollout is the percentage of sessions (0-100) that get v2 when
+	// FeedbackProfile is unset. 0 means v2 is only reachable by setting
+	// ZIFLO_FEEDBACK_PROFILE explicitly, which is the shipped default.
+	FeedbackRollout int
+	// FeedbackKillSwitch disables v2 for every session regardless of profile
+	// or rollout. Checked at session start, so flipping it takes effect on the
+	// next call without a deploy.
+	FeedbackKillSwitch bool
 }
 
 func LoadConfig() *Config {
@@ -82,12 +105,76 @@ func LoadConfig() *Config {
 		VoiceName:      voiceName,
 		AllowedOrigins: allowedOrigins,
 		// Guardrails for unauthenticated LAN/dev proxy: prevent quota burn.
-		MaxTextLen:     500,
-		MaxAudioBytes:  65536,
-		MaxSessionMins: 30,
-		Debug:          isDebugEnabled(),
-		CorrectionMode: correctionMode(),
+		MaxTextLen:         500,
+		MaxAudioBytes:      65536,
+		MaxSessionMins:     30,
+		Debug:              isDebugEnabled(),
+		CorrectionMode:     correctionMode(),
+		FeedbackProfile:    feedbackProfileEnv(),
+		EnhancementTrigger: enhancementTriggerEnv(),
+		FeedbackRollout:    feedbackRolloutEnv(),
+		FeedbackKillSwitch: feedbackKillSwitchEnv(),
 	}
+}
+
+// Enhancement triggers. See Config.EnhancementTrigger.
+const (
+	EnhancementTriggerMismatch = "mismatch"
+	EnhancementTriggerAlways   = "always"
+	EnhancementTriggerOff      = "off"
+)
+
+// enhancementTriggerEnv reads ZIFLO_ENHANCEMENT_TRIGGER. Unknown values fall
+// back to the cheapest safe policy rather than to "always", so a typo cannot
+// silently double the per-turn cost.
+func enhancementTriggerEnv() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_ENHANCEMENT_TRIGGER"))) {
+	case EnhancementTriggerAlways:
+		return EnhancementTriggerAlways
+	case EnhancementTriggerOff:
+		return EnhancementTriggerOff
+	default:
+		return EnhancementTriggerMismatch
+	}
+}
+
+// feedbackRolloutEnv reads ZIFLO_FEEDBACK_ROLLOUT as a percentage. Anything
+// outside 0-100, or unparseable, means 0: no traffic moves to v2 by accident.
+func feedbackRolloutEnv() int {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_FEEDBACK_ROLLOUT"))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 100 {
+		log.Printf("[CONFIG] ZIFLO_FEEDBACK_ROLLOUT=%q is not 0-100; treating as 0 (v2 off)", v)
+		return 0
+	}
+	return n
+}
+
+// feedbackKillSwitchEnv reads ZIFLO_FEEDBACK_KILL. Truthy means v2 is off for
+// every session. This is the emergency lever: it overrides both the explicit
+// profile and the rollout percentage.
+func feedbackKillSwitchEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_FEEDBACK_KILL"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// Feedback profiles. See Config.FeedbackProfile.
+const FeedbackProfileV2 = "v2"
+
+// feedbackProfileEnv reads ZIFLO_FEEDBACK_PROFILE. Empty or unknown means v1,
+// so the shipped behaviour cannot change by accident.
+func feedbackProfileEnv() string {
+	if strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_FEEDBACK_PROFILE"))) == FeedbackProfileV2 {
+		return FeedbackProfileV2
+	}
+	return ""
 }
 
 // Correction modes. See Config.CorrectionMode.

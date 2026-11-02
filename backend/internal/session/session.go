@@ -1,10 +1,12 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,11 @@ type Session struct {
 	clientConn   *websocket.Conn
 	geminiClient *gemini.Client
 	cfg          *config.Config
+	// feedbackProfile is the contract resolved once at construction
+	// ("" = v1, "v2" = correction + non-blocking enhancement). Stored on the
+	// session rather than read from cfg per turn so an A/B assignment cannot
+	// change mid-conversation.
+	feedbackProfile string
 	// sessionID correlates this browser call across client, backend and
 	// provider logs. Never contains user data (DEBUGGING-STANDARDS TRC-2).
 	sessionID string
@@ -126,8 +133,50 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		personaName: personaName,
 		topic:       normalizeTopic(topic),
 	}
+	// Resolve the feedback profile once, per session. A session must never
+	// switch contract mid-conversation: the learner would see one turn with
+	// alternatives and the next without, and the A/B would be unmeasurable.
+	s.feedbackProfile = resolveFeedbackProfile(cfg, s.sessionID)
 	s.log = obs.NewLogger(cfg != nil && cfg.Debug).WithSession(s.sessionID)
 	return s
+}
+
+// resolveFeedbackProfile decides the contract for one session.
+//
+// Precedence, highest first:
+//  1. kill switch  -> v1 for everyone, immediately.
+//  2. explicit profile (ZIFLO_FEEDBACK_PROFILE) -> that profile.
+//  3. rollout percentage -> deterministic per session id, so a session cannot
+//     flip between turns and a retry lands in the same arm.
+//
+// The default configuration reaches none of these and stays on v1.
+func resolveFeedbackProfile(cfg *config.Config, sessionID string) string {
+	if cfg == nil {
+		return ""
+	}
+	if cfg.FeedbackKillSwitch {
+		return ""
+	}
+	if cfg.FeedbackProfile == gemini.FeedbackProfileV2 {
+		return gemini.FeedbackProfileV2
+	}
+	if cfg.FeedbackRollout <= 0 {
+		return ""
+	}
+	if cfg.FeedbackRollout >= 100 {
+		return gemini.FeedbackProfileV2
+	}
+	// Bucket by a hash of the session id. Stable for the life of the session,
+	// uniformly distributed across sessions, and independent of wall-clock
+	// time, so two servers with the same config agree on the same arm.
+	sum := 0
+	for _, b := range []byte(sessionID) {
+		sum = (sum*31 + int(b)) % 1000
+	}
+	if sum%100 < cfg.FeedbackRollout {
+		return gemini.FeedbackProfileV2
+	}
+	return ""
 }
 
 // SetToolResponseDelay models a slow tool round-trip for the latency
@@ -589,6 +638,7 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 	// to nonblocking for the measured speak-first contract).
 	if s.cfg != nil {
 		client.SetCorrectionMode(s.cfg.CorrectionMode)
+		client.SetFeedbackProfile(s.feedbackProfile)
 	}
 	if err := client.Connect(); err != nil {
 		return nil, err
@@ -1047,24 +1097,97 @@ func (s *Session) handleTranscription(speaker, text string) {
 // handleLearningFeedbackForTurn forwards one correction payload stamped with
 // the user turn it describes. The browser attaches it to that turn even when
 // the frame arrives after Kai has already spoken (TRC-3).
+//
+// On the v2 profile this is event 1 of 2. The enhancement is kicked off here,
+// after the correction has already been written to the browser, so the learner
+// sees the correction at correction-only latency and the alternatives arrive
+// later on their own frame.
 func (s *Session) handleLearningFeedbackForTurn(turnID int, data gemini.LearningFeedbackData) {
 	log.Printf("[SESSION] Forwarding learning feedback to client: turn=%d status=%q errors=%d suggestions=%v original_chars=%d corrected_chars=%d",
 		turnID, data.Status, len(data.Errors), data.Suggestions != nil, len(data.Original), len(data.CorrectedFull))
+	// Decide the enhancement BEFORE writing the correction frame, so the frame
+	// can tell the browser whether a second event is coming. The pass itself
+	// still starts only after the correction is on the wire.
+	willEnhance := s.shouldDispatchEnhancement(data)
 	s.sendClientMessage(gemini.ServerMessage{
-		Type:          "learning_feedback",
-		TurnID:        turnID,
-		Status:        data.Status,
-		Original:      data.Original,
-		CorrectedFull: data.CorrectedFull,
-		Errors:        data.Errors,
-		Suggestions:   data.Suggestions,
+		Type:               "learning_feedback",
+		TurnID:             turnID,
+		Status:             data.Status,
+		Original:           data.Original,
+		CorrectedFull:      data.CorrectedFull,
+		Errors:             data.Errors,
+		Suggestions:        data.Suggestions,
+		EnhancementPending: willEnhance,
 		Correction: &gemini.CorrectionDetail{
 			Original:    data.LegacyOriginal,
 			Replacement: data.LegacyReplacement,
 		},
 		Feedback: data.LegacyFeedback,
 	})
+
+	// Event 2. Started only after event 1 is on the wire: the ordering is the
+	// whole point, and a shared goroutine could invert it.
+	if willEnhance {
+		s.runEnhancement(turnID, data)
+	}
 }
+
+// shouldDispatchEnhancement applies the profile and trigger policy.
+func (s *Session) shouldDispatchEnhancement(data gemini.LearningFeedbackData) bool {
+	if s.feedbackProfile != gemini.FeedbackProfileV2 {
+		return false
+	}
+	if s.cfg == nil {
+		return false
+	}
+	trigger := gemini.ParseEnhancementTrigger(s.cfg.EnhancementTrigger)
+	if !gemini.ShouldEnhance(trigger, data.Status) {
+		return false
+	}
+	return strings.TrimSpace(data.Original) != ""
+}
+
+// runEnhancement performs layer 2 for one turn, off the audio path.
+//
+// It is only called when shouldDispatchEnhancement already said yes. The
+// goroutine carries its own panic boundary like every other async dispatch in
+// this file.
+func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
+	client := s.getGeminiClient()
+	if client == nil {
+		return
+	}
+	req := gemini.EnhancementRequest{
+		Text:     strings.TrimSpace(data.Original),
+		Scenario: s.topic,
+		Level:    s.userLevel,
+	}
+	s.safeGo("session.enhancement", func() {
+		// Bounded: this pass is optional, so a slow provider must not leave a
+		// socket or goroutine hanging behind the conversation.
+		ctx, cancel := context.WithTimeout(context.Background(), enhancementTimeout)
+		defer cancel()
+		res := client.AnalyzeEnhancement(ctx, req)
+		if res.Err != nil {
+			// Degrade silently: the correction is already on screen and must
+			// not be disturbed by a failed style pass.
+			if s.log != nil {
+				s.log.Debug("feedback.enhancement_failed", "turn_id", turnID, "err", res.Err.Error())
+			}
+			return
+		}
+		s.sendClientMessage(gemini.ServerMessage{
+			Type:        "learning_feedback_enhancement",
+			TurnID:      turnID,
+			Enhancement: res.Enhancement,
+		})
+	}, nil)
+}
+
+// enhancementTimeout bounds the optional layer-2 pass. Measured median is
+// ~1.3s; the budget allows for a slow turn without letting a stuck socket
+// outlive the conversation.
+const enhancementTimeout = 12 * time.Second
 
 func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	write := s.clientWrite
