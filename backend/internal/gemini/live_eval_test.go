@@ -15,6 +15,7 @@ package gemini
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -77,6 +78,7 @@ type evalResult struct {
 	// event; it must never be scored as a detection miss.
 	ToolCalled   bool   `json:"tool_called"`
 	StopReason   string `json:"stop_reason"`   // tool_call | spoke_no_tool | silent_no_tool | timeout | rate_limited | error
+	FinishReason string `json:"finish_reason,omitempty"`
 	PayloadEmpty bool   `json:"payload_empty"` // tool call arrived but carried no args
 	RetryCount   int    `json:"retry_count"`
 	// Tokens are the provider's own accounting for the turn. The benchmark
@@ -89,6 +91,11 @@ type evalResult struct {
 	ValidatorFailure bool   `json:"validator_failure"`
 	ValidatorRule    string `json:"validator_rule,omitempty"`
 	MissingFields    bool   `json:"missing_fields"`
+
+	// Layer 2 instrumentation
+	EnhancementAttempted bool  `json:"enhancement_attempted"`
+	EnhancementDropped   bool  `json:"enhancement_dropped"`
+	EnhancementLatencyMS int64 `json:"enhancement_latency_ms"`
 }
 
 func TestLiveFeedbackEval(t *testing.T) {
@@ -149,7 +156,7 @@ func TestLiveFeedbackEval(t *testing.T) {
 	t.Logf("running %d utterances against the production prompt", len(items))
 
 	// Production prompt + production tool schema, exactly as the session builds them.
-	c := &Client{model: model, voiceName: "Aoede"}
+	c := &Client{apiKey: apiKey, model: model, voiceName: "Aoede"}
 	c.SetFeedbackProfile(os.Getenv("ZIFLO_FEEDBACK_PROFILE"))
 
 	// A real conversation runs at 4-6 turns/minute; this harness used to run at
@@ -165,6 +172,9 @@ func TestLiveFeedbackEval(t *testing.T) {
 	limiter := newRateLimiter(rateLimitFromEnv())
 	t.Logf("pacing: %s", limiter.describe())
 
+	admissionLimiter := NewPerKeyLimiter(RateLimitConfig{})
+	keyHash := KeyHash(apiKey)
+
 	results := make([]evalResult, 0, len(items))
 	for i, it := range items {
 		limiter.wait()
@@ -173,6 +183,60 @@ func TestLiveFeedbackEval(t *testing.T) {
 		perItem := c.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
 		res := runOneTurn(apiKey, model, perItem, it)
 		limiter.record(res.TotalTokens)
+		admissionLimiter.Record(keyHash, res.TotalTokens, false)
+
+		if c.profileFor() == FeedbackProfileV2 && res.ToolCalled && !res.PayloadEmpty {
+			status, _ := res.Args["status"].(string)
+			trigger := ParseEnhancementTrigger(os.Getenv("ZIFLO_ENHANCEMENT_TRIGGER"))
+			if ShouldEnhance(trigger, status) && strings.TrimSpace(it.Text) != "" {
+				res.EnhancementAttempted = true
+				if !admissionLimiter.AdmitEnhancement(keyHash) {
+					res.EnhancementDropped = true
+					t.Logf("     --> enhancement dropped by admission budget (status=%s)", status)
+				} else {
+					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+					req := EnhancementRequest{
+						Text:             strings.TrimSpace(it.Text),
+						Scenario:         it.Scenario,
+						Level:            it.Level,
+						CorrectionStatus: status,
+					}
+					enhRes := c.AnalyzeEnhancement(ctx, req)
+					cancel()
+					admissionLimiter.ReleaseEnhancement()
+					if enhRes.Err == nil {
+						admissionLimiter.Record(keyHash, EstimateEnhancementTokens, true)
+						limiter.record(EstimateEnhancementTokens)
+					}
+					res.EnhancementLatencyMS = enhRes.LatencyMS
+					if enhRes.Retried {
+						res.RetryCount = 1
+					}
+					res.ValidatorFailure = enhRes.ValidatorFailure
+					res.ValidatorRule = string(enhRes.ValidatorRule)
+					if enh := enhRes.Enhancement; enh != nil {
+						res.Alternatives = nil
+						for _, a := range enh.Alternatives {
+							res.Alternatives = append(res.Alternatives, map[string]any{
+								"register":       a.Register,
+								"text":           a.Text,
+								"when_to_use":    a.WhenToUse,
+								"why_better":     a.WhyBetter,
+								"translation_id": a.TranslationID,
+							})
+						}
+						res.NaturalnessScore = enh.NaturalnessScore
+						res.HasNaturalness = true
+						res.DetectedReg = enh.DetectedRegister
+						res.ExpectedReg = enh.ExpectedRegister
+						res.RegisterMatch = enh.RegisterMatch
+					}
+					t.Logf("     --> layer2 enh: lat=%dms alts=%d retried=%v vfail=%v vrule=%s nat=%.1f regmatch=%v",
+						enhRes.LatencyMS, len(res.Alternatives), enhRes.Retried, enhRes.ValidatorFailure, enhRes.ValidatorRule, res.NaturalnessScore, res.RegisterMatch)
+				}
+			}
+		}
+
 		results = append(results, res)
 		t.Logf("[%2d/%2d] %-4s tool=%-5v stop=%-15s errors=%d tok=%-5d lat=%dms  %s",
 			i+1, len(items), it.ID, res.ToolCalled, res.StopReason, res.ErrorCount, res.TotalTokens, res.LatencyMS, it.Text)
@@ -469,6 +533,14 @@ func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalR
 			}
 		}
 		if sc, ok := f["serverContent"].(map[string]any); ok {
+			if fr, ok := sc["finishReason"].(string); ok && fr != "" {
+				res.FinishReason = fr
+			}
+			if mt, ok := sc["modelTurn"].(map[string]any); ok {
+				if fr, ok := mt["finishReason"].(string); ok && fr != "" {
+					res.FinishReason = fr
+				}
+			}
 			if _, ok := sc["outputTranscription"]; ok {
 				res.Spoke = true
 			}
@@ -481,6 +553,8 @@ func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalR
 					} else {
 						res.StopReason = "silent_no_tool"
 					}
+					b, _ := json.Marshal(sc)
+					res.Raw = "serverContent: " + string(b)
 				}
 				break
 			}
@@ -704,13 +778,27 @@ type metrics struct {
 	MissingFields        int
 	TokensSum            int
 	TokenSamples         int
+	EnhancementsAttempted       int
+	EnhancementsDroppedAdmission int
+	EnhancementMedianLatencyMS   int64
+	EnhancementP95LatencyMS      int64
 }
 
 func computeMetrics(rs []evalResult) metrics {
 	m := metrics{ByCategory: map[string]int{}, MissedByCategory: map[string]int{}}
 	var lats []int64
+	var enhLats []int64
 	for _, r := range rs {
 		m.Total++
+		if r.EnhancementAttempted {
+			m.EnhancementsAttempted++
+			if r.EnhancementLatencyMS > 0 {
+				enhLats = append(enhLats, r.EnhancementLatencyMS)
+			}
+		}
+		if r.EnhancementDropped {
+			m.EnhancementsDroppedAdmission++
+		}
 		// Reliability is counted first and separately: a turn where the tool
 		// never fired is not a wrong answer, it is no answer.
 		if !r.ToolCalled {
@@ -823,6 +911,11 @@ func computeMetrics(rs []evalResult) metrics {
 		m.MedianLatencyMS = lats[len(lats)/2]
 		m.P95LatencyMS = lats[int(math.Round(float64(len(lats)-1)*0.95))]
 	}
+	sort.Slice(enhLats, func(i, j int) bool { return enhLats[i] < enhLats[j] })
+	if len(enhLats) > 0 {
+		m.EnhancementMedianLatencyMS = enhLats[len(enhLats)/2]
+		m.EnhancementP95LatencyMS = enhLats[int(math.Round(float64(len(enhLats)-1)*0.95))]
+	}
 	return m
 }
 
@@ -845,11 +938,15 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 			// Pipeline instrumentation. Kept on every row so a no-call turn
 			// carries its own explanation instead of looking like a miss.
 			"tool_called": r.ToolCalled, "stop_reason": r.StopReason,
+			"finish_reason": r.FinishReason,
 			"payload_empty": r.PayloadEmpty, "retry_count": r.RetryCount,
 			"prompt_tokens": r.PromptTokens, "candidate_tokens": r.CandidateTokens,
 			"total_tokens": r.TotalTokens, "rate_limited": r.RateLimited,
 			"validator_failure": r.ValidatorFailure, "validator_rule": r.ValidatorRule,
 			"missing_fields": r.MissingFields,
+			"enhancement_attempted": r.EnhancementAttempted,
+			"enhancement_dropped": r.EnhancementDropped,
+			"enhancement_latency_ms": r.EnhancementLatencyMS,
 			"payload":        r.Raw,
 		})
 		raw.Write(b)
@@ -913,6 +1010,10 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 	b.WriteString(fmt.Sprintf("| Register/naturalness alternative offered | %d/%d = %.1f%% |\n", m.RegisterCovered, m.Total, pct(m.RegisterCovered, m.Total)))
 	b.WriteString(fmt.Sprintf("| Max corrections in one turn | %d |\n", m.MaxErrorsInTurn))
 	b.WriteString(fmt.Sprintf("| Correction latency median / p95 | %d ms / %d ms |\n", m.MedianLatencyMS, m.P95LatencyMS))
+	if m.EnhancementsAttempted > 0 {
+		b.WriteString(fmt.Sprintf("| Enhancement latency median / p95 | %d ms / %d ms |\n", m.EnhancementMedianLatencyMS, m.EnhancementP95LatencyMS))
+		b.WriteString(fmt.Sprintf("| Enhancements dropped by admission | %d / %d |\n", m.EnhancementsDroppedAdmission, m.EnhancementsAttempted))
+	}
 	b.WriteString(fmt.Sprintf("| Alternatives offered | %d/%d turns (%.1f%%), %d total |\n", m.AltOffered, m.Total, pct(m.AltOffered, m.Total), m.AltTotal))
 	b.WriteString(fmt.Sprintf("| Register mismatches detected | %d |\n", m.RegMismatchSeen))
 	b.WriteString(fmt.Sprintf("| …of those, alternative given | %d/%d = %.1f%% |\n", m.RegMismatchHit, m.RegMismatchSeen, pct(m.RegMismatchHit, m.RegMismatchSeen)))
@@ -966,3 +1067,71 @@ func pct(n, d int) float64 {
 	}
 	return float64(n) / float64(d) * 100
 }
+
+func TestReproduceH405(t *testing.T) {
+	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {
+		t.Skip("set ZIFLO_LIVE_EVAL=1 to run H405 reproduction")
+	}
+	_ = godotenv.Load("../../.env")
+	_ = godotenv.Load()
+
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		t.Fatal("GEMINI_API_KEY is not set")
+	}
+	model := os.Getenv("GEMINI_MODEL")
+	if model == "" {
+		model = "gemini-3.8-live"
+	}
+	if !strings.HasPrefix(model, "models/") {
+		model = "models/" + model
+	}
+
+	profile := os.Getenv("ZIFLO_FEEDBACK_PROFILE")
+	c := &Client{apiKey: apiKey, model: model, voiceName: "Aoede"}
+	c.SetFeedbackProfile(profile)
+
+	it := evalItem{
+		ID:        "H405",
+		Text:      "I want you to send me the report.",
+		Scenario:  "email to a boss",
+		Partner:   "boss",
+		Formality: "formal",
+		Level:     "Intermediate",
+	}
+
+	limiter := newRateLimiter(rateLimitFromEnv())
+	t.Logf("replaying H405 10 times at human cadence (profile=%q)...", profile)
+
+	toolFired := 0
+	failedCount := 0
+	var failures []string
+
+	for i := 1; i <= 10; i++ {
+		limiter.wait()
+		perItem := c.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		res := runOneTurn(apiKey, model, perItem, it)
+		limiter.record(res.TotalTokens)
+
+		t.Logf("[Run %2d/10] tool=%v stop=%s finish_reason=%q latency=%dms",
+			i, res.ToolCalled, res.StopReason, res.FinishReason, res.LatencyMS)
+
+		if res.ToolCalled {
+			toolFired++
+		} else {
+			failedCount++
+			failures = append(failures, fmt.Sprintf("Run %d: stop_reason=%s, finish_reason=%q, raw=%s",
+				i, res.StopReason, res.FinishReason, res.Raw))
+		}
+	}
+
+	fireRate := float64(toolFired) / 10.0
+	t.Logf("=== H405 REPLAY RESULTS ===")
+	t.Logf("Total runs: 10")
+	t.Logf("Tool fired: %d/10 (fire rate: %.1f%%)", toolFired, fireRate*100)
+	t.Logf("Failed: %d/10", failedCount)
+	for _, f := range failures {
+		t.Logf("  Failure: %s", f)
+	}
+}
+
