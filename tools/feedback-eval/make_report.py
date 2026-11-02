@@ -173,6 +173,26 @@ def main():
                 f"<code>{esc(', '.join(m['detection']['missed_ids']))}</code>.</p>"
             )
 
+    uncertain_rows = []
+    for label, m in data:
+        u = m.get("uncertain") or {}
+        if u.get("items"):
+            uncertain_rows.append(
+                f"<tr><td>{esc(label)}</td><td class='num'>{u['items']}</td>"
+                f"<td class='num'>{u['error_items']}</td><td class='num'>{u['detected']}</td>"
+                f"<td class='num'>{u['false_positives']}</td></tr>"
+            )
+    if uncertain_rows:
+        uncertain_block = (
+            "<div class='tablewrap'><table><thead><tr><th>Run</th>"
+            "<th>Items</th><th>With error</th><th>Detected</th><th>Clean but flagged</th>"
+            "</tr></thead><tbody>" + "".join(uncertain_rows) + "</tbody></table></div>"
+            "<p class='axis-note'>Counted, not folded in: these labels a native"
+            " speaker could dispute, so they are excluded from headline claims.</p>"
+        )
+    else:
+        uncertain_block = "<p>No item in these corpora is marked uncertain.</p>"
+
     doc = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -196,6 +216,24 @@ def main():
     (what the learner actually received).</p>
   </div>
 
+  <div class="callout bad">
+    <div class="hd">These labels are biased, and the bias is known</div>
+    <p>The corpus utterances and their gold labels were written by the same agent
+    that built the feedback system. That makes this a regression test, not a
+    benchmark: it over-represents errors the prompt was tuned to catch, and it
+    cannot show how the system behaves on phrasing nobody anticipated.</p>
+    <p>Remaining risks: <strong>(1)</strong> labels encode the builder's
+    intuitions about correctness, so a defensible alternative is scored as a
+    miss; <strong>(2)</strong> the error distribution is not the learners';
+    <strong>(3)</strong> no item comes from real speech with real disfluency;
+    <strong>(4)</strong> items marked <code>uncertain</code> are counted but
+    reported separately, and a label two native speakers would argue about is
+    not evidence either way.</p>
+    <p>Mitigation in progress: <code>corpus-hard.jsonl</code> adds adversarial
+    cases, and <code>REAL-DATA.md</code> is the path to a human-labelled set.
+    Until that exists, treat every number here as an upper bound on quality.</p>
+  </div>
+
   <h2>Metrics</h2>
   <div class="tablewrap">
     <table>
@@ -210,6 +248,9 @@ def main():
     <p class="axis-note">Scale 0–{total} turns. A zero bar means the schema has
     no field to carry an alternative, not that every sentence was already ideal.</p>
   </div>
+
+  <h2>Uncertain gold labels</h2>
+  {uncertain_block}
 
   <h2>Reliability detail</h2>
   {''.join(notes) or '<p>No tool-call failures in these runs.</p>'}

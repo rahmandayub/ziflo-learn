@@ -123,6 +123,13 @@ def analyse(rows, gold_by_id):
         "missed_by_category": {},
         "by_group": {},
         "tool_fire_by_group": {},
+        # Items whose gold label a native speaker could dispute. They are
+        # scored but reported separately: averaging them into the headline
+        # would let an arguable label move a number that looks objective.
+        "uncertain_items": 0,
+        "uncertain_error_items": 0,
+        "uncertain_detected": 0,
+        "uncertain_false_pos": 0,
     }
 
     # Denominators come from the corpus, not from the rows: a turn with no tool
@@ -133,8 +140,13 @@ def analyse(rows, gold_by_id):
         if g is None or r.get("id") in seen:
             continue
         seen.add(r.get("id"))
+        uncertain = bool(g["gold"].get("uncertain"))
+        if uncertain:
+            m["uncertain_items"] += 1
         if g["gold"].get("has_error"):
             m["gold_error_items"] += 1
+            if uncertain:
+                m["uncertain_error_items"] += 1
         else:
             m["clean_items_total"] += 1
 
@@ -169,10 +181,13 @@ def analyse(rows, gold_by_id):
         m["reported_spans"] += len(spans)
 
         gold = g["gold"]
+        is_uncertain = bool(gold.get("uncertain"))
         if gold.get("has_error"):
             m["error_items"] += 1
             m["by_group"][group]["error"] += 1
             hit = any(overlaps(s, e["span"]) for s in spans for e in gold.get("errors", []))
+            if is_uncertain and hit:
+                m["uncertain_detected"] += 1
             if hit:
                 m["detected"] += 1
                 m["by_group"][group]["detected"] += 1
@@ -190,6 +205,8 @@ def analyse(rows, gold_by_id):
             m["clean_items"] += 1
             if spans:
                 m["false_pos_items"] += 1
+                if is_uncertain:
+                    m["uncertain_false_pos"] += 1
 
         if gold.get("should_suggest"):
             m["suggest_items"] += 1
@@ -281,6 +298,14 @@ def analyse(rows, gold_by_id):
             "p95": int(_percentile(m["lat"], 0.95)),
             "max": max(m["lat"]) if m["lat"] else 0,
         },
+        "uncertain": {
+            # Reported, never folded into the headline. A label two native
+            # speakers would argue about is not evidence.
+            "items": m["uncertain_items"],
+            "error_items": m["uncertain_error_items"],
+            "detected": m["uncertain_detected"],
+            "false_positives": m["uncertain_false_pos"],
+        },
         "by_category": {
             cat: {
                 "items": total,
@@ -350,6 +375,12 @@ def render_text(m):
     lines.append("\nrecall by category")
     for cat, v in m["by_category"].items():
         lines.append(f"  {cat:<20} {v['items'] - v['missed']}/{v['items']} = {v['recall_pct']:.0f}%")
+    u = m["uncertain"]
+    if u["items"]:
+        lines.append(
+            f"\nuncertain gold labels    {u['items']} items "
+            f"({u['error_items']} with error, {u['detected']} detected; "
+            f"{u['false_positives']} clean items flagged) -- excluded from headline claims")
     lines.append("\ntool fire by group")
     for grp, v in m["by_group"].items():
         lines.append(f"  {grp:<20} {v['total'] - v['no_call']}/{v['total']} = {v['tool_fire_pct']:.0f}%")

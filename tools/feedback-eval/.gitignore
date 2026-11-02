@@ -14,6 +14,12 @@ out-*/
 # Generated presentation. Rebuild with `make report` / `make_report.py`.
 report.html
 
+# Judge output and its cache. Derived from run payloads, regenerable, and the
+# human-review CSV contains real learner text when the real-data path is used.
+judge-*.jsonl
+judge-*.cache.jsonl
+human-review-*.csv
+
 # Language and tool caches
 __pycache__/
 *.py[cod]
@@ -24,7 +30,7 @@ venv/
 real-data/
 *.review.csv
 
-# STALE: superseded by show_enhancement.py. Kept on disk but not committed,
-# because this filename shadows the stdlib `inspect` module whenever this
-# directory is first on sys.path. Safe to delete once reviewed.
-inspect.py
+# STALE: superseded by show_enhancement.py. Kept on disk but not committed.
+# Was renamed from inspect.py, which shadowed the stdlib `inspect` module
+# whenever this directory was first on sys.path and broke `python3 -m unittest`.
+legacy_inspect.py
