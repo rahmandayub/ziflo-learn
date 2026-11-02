@@ -61,7 +61,7 @@ def tool_fire(rows):
     corpus, and because two call sites computing it two ways is exactly how
     the report and the script drifted apart by 0.1pp before.
     """
-    no_call = [r.get("id") for r in rows if not r.get("payload")]
+    no_call = [r.get("id") for r in rows if ("tool_called" in r and not r["tool_called"]) or not r.get("payload")]
     return {
         "total": len(rows),
         "fired": len(rows) - len(no_call),
@@ -164,7 +164,7 @@ def analyse(rows, gold_by_id):
         m["by_group"][group]["total"] += 1
 
         # --- reliability, first and separately -------------------------------
-        if not r.get("payload"):
+        if ("tool_called" in r and not r["tool_called"]) or not r.get("payload"):
             m["no_call"] += 1
             m["no_call_ids"].append(r["id"])
             m["by_group"][group]["no_call"] += 1
