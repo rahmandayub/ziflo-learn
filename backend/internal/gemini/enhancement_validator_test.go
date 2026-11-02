@@ -160,6 +160,94 @@ func TestValidatorIgnoresNilPayload(t *testing.T) {
 	}
 }
 
+func TestValidatorRejectsRegisterMatchInconsistent(t *testing.T) {
+	e := &Enhancement{
+		DetectedRegister: "casual",
+		ExpectedRegister: "neutral",
+		RegisterMatch:    true,
+		Alternatives:     nil,
+	}
+	v := ValidateEnhancement(e, "That's wrong.", "correct")
+	if v == nil || v.Rule != RuleRegisterMatchInconsistent {
+		t.Fatalf("expected %q, got %v", RuleRegisterMatchInconsistent, v)
+	}
+}
+
+func TestReplayFiveSavedPayloads(t *testing.T) {
+	cases := []struct {
+		id          string
+		text        string
+		status      string
+		rawJSON     string
+		wantRule    EnhancementRule
+		wantPass    bool
+		wantTrigger bool
+	}{
+		{
+			id:          "P05",
+			text:        "He is the best student in our class.",
+			status:      "correct",
+			rawJSON:     `{"naturalness":{"assessment":"natural","score":5},"register":{"detected":"neutral","expected":"casual","match":false},"alternatives":[]}`,
+			wantRule:    RuleMismatchNeedsAlternative,
+			wantPass:    false,
+			wantTrigger: true, // triggers repair because match=false and alts=0
+		},
+		{
+			id:          "C06",
+			text:        "What?",
+			status:      "not_applicable",
+			rawJSON:     `{"naturalness":{"assessment":"natural","score":5},"register":{"detected":"casual","expected":"neutral","match":false},"alternatives":[]}`,
+			wantRule:    RuleMismatchNeedsAlternative,
+			wantPass:    false,
+			wantTrigger: true, // mismatch without alternatives
+		},
+		{
+			id:          "H412",
+			text:        "That's wrong.",
+			status:      "not_applicable",
+			rawJSON:     `{"naturalness":{"assessment":"natural","score":5},"register":{"detected":"casual","expected":"neutral","match":true},"alternatives":[]}`,
+			wantRule:    RuleMismatchNeedsAlternative,
+			wantPass:    false,
+			wantTrigger: true, // detected (casual) != expected (neutral) derives match=false -> triggers repair
+		},
+		{
+			id:          "C05",
+			text:        "I need your help now.",
+			status:      "not_applicable",
+			rawJSON:     `{"naturalness":{"assessment":"natural","score":5},"register":{"detected":"neutral","expected":"neutral","match":true},"alternatives":[]}`,
+			wantRule:    "",
+			wantPass:    true,
+			wantTrigger: false,
+		},
+		{
+			id:          "H409",
+			text:        "I need your help now.",
+			status:      "not_applicable",
+			rawJSON:     `{"naturalness":{"assessment":"natural","score":5},"register":{"detected":"neutral","expected":"neutral","match":true},"alternatives":[]}`,
+			wantRule:    "",
+			wantPass:    true,
+			wantTrigger: false,
+		},
+	}
+
+	for _, tc := range cases {
+		args := jsonArgs(tc.rawJSON)
+		enh := ParseEnhancementArgs(args)
+		v := ValidateEnhancement(enh, tc.text, tc.status)
+		if tc.wantPass {
+			if v != nil {
+				t.Errorf("%s: expected pass, got violation %s", tc.id, v.Rule)
+			}
+		} else {
+			if v == nil {
+				t.Errorf("%s: expected violation %s, but passed", tc.id, tc.wantRule)
+			} else if v.Rule != tc.wantRule {
+				t.Errorf("%s: violation rule = %s, want %s", tc.id, v.Rule, tc.wantRule)
+			}
+		}
+	}
+}
+
 func TestRepairInstructionQuotesTheRule(t *testing.T) {
 	v := &EnhancementViolation{
 		Rule:        RuleMismatchNeedsAlternative,

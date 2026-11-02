@@ -330,6 +330,13 @@ func ParseEnhancementArgs(args map[string]any) *Enhancement {
 		e.DetectedRegister, _ = reg["detected"].(string)
 		e.ExpectedRegister, _ = reg["expected"].(string)
 		e.RegisterMatch, _ = reg["match"].(bool)
+		// Deterministic derivation: if both detected and expected are present,
+		// match is strictly true if and only if they match (case-insensitive).
+		det := strings.ToLower(strings.TrimSpace(e.DetectedRegister))
+		exp := strings.ToLower(strings.TrimSpace(e.ExpectedRegister))
+		if det != "" && exp != "" {
+			e.RegisterMatch = (det == exp)
+		}
 	}
 	if alts, ok := args["alternatives"].([]any); ok {
 		for _, a := range alts {

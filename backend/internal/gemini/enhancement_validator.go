@@ -46,6 +46,8 @@ const (
 	// RuleAlternativesRepeat: two alternatives in the same register are one
 	// alternative written twice.
 	RuleAlternativesRepeat EnhancementRule = "alternatives_repeat"
+	// RuleRegisterMatchInconsistent: detected register != expected register must not claim match=true.
+	RuleRegisterMatchInconsistent EnhancementRule = "register_match_inconsistent"
 )
 
 // MaxEnhancementAlternatives is the volume cap. The prompt asks for at most 2;
@@ -118,6 +120,17 @@ func ValidateEnhancement(e *Enhancement, original, correctionStatus string) *Enh
 			}
 		}
 		seenRegister[reg] = true
+	}
+
+	det := strings.ToLower(strings.TrimSpace(e.DetectedRegister))
+	exp := strings.ToLower(strings.TrimSpace(e.ExpectedRegister))
+	if det != "" && exp != "" && det != exp && e.RegisterMatch {
+		return &EnhancementViolation{
+			Rule: RuleRegisterMatchInconsistent,
+			Instruction: fmt.Sprintf(
+				"Detected register %q does not match expected register %q. Set register.match=false "+
+					"and offer an alternative, or set expected to %q.", det, exp, det),
+		}
 	}
 
 	// A detected mismatch must come with something to say instead.
