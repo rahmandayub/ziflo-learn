@@ -169,9 +169,9 @@ onMounted(() => {
               <div
                 :id="'msg-' + msg.id"
                 tabindex="-1"
-                class="user-bubble bg-coral-soft text-ink border-l-[3px] border-coral/70 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-[8.5rem] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="user-bubble bg-coral-soft text-ink px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-[8.5rem] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :class="[
-                  msg.streaming ? 'ring-2 ring-coral/15' : '',
+                  msg.streaming ? 'is-streaming' : '',
                   isRecording ? 'opacity-70' : '',
                   isHighlighted(msg) ? 'ring-2 ring-coral/50' : '',
                 ]"
@@ -305,9 +305,57 @@ onMounted(() => {
   font-weight: 600;
 }
 
+/* Streaming user bubble: a coral gradient ring sweeps around the bubble while
+   the transcript is still arriving, echoing the live "generating" edge on
+   assistant bubbles without adding a static left border. */
+.user-bubble {
+  position: relative;
+}
+
+.user-bubble.is-streaming {
+  box-shadow: 0 0 14px rgba(255, 101, 74, 0.18);
+}
+
+.user-bubble.is-streaming::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  background: linear-gradient(
+    110deg,
+    #ff654a 0%,
+    #ffb199 25%,
+    #ffe58a 50%,
+    #ffb199 75%,
+    #ff654a 100%
+  );
+  background-size: 300% 300%;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: user-stream-sheen 2.4s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes user-stream-sheen {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 200% 50%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse,
-  .animate-spin {
+  .animate-spin,
+  .user-bubble.is-streaming::before {
     animation: none !important;
   }
 }
