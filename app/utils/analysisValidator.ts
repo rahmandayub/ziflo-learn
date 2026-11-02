@@ -73,6 +73,46 @@ export function isDuplicateWordCorrection(original: string, corrected: string): 
   return false
 }
 
+/**
+ * Reports a correction whose only effect is removing a word the speaker
+ * repeated ("the the" -> "the").
+ *
+ * A repetition is a disfluency, not a grammar error. The prompt says not to
+ * flag fillers and repetitions, but the model does it anyway: measured on the
+ * hard corpus, "Um I would like to uhm ask about the the refund policy please."
+ * came back as a correction of "the the" -> "the", which was the only false
+ * positive in the 51-item adversarial set.
+ *
+ * Mirrors gemini.IsStutterCorrection on the backend. The duplicate-word check
+ * above does not catch this: it looks for a repeated word in the *corrected*
+ * text, while here the repetition is in the original and the edit removes it.
+ */
+export function isStutterCorrection(original: string, corrected: string): boolean {
+  const wordTokens = (s: string) => (s || '').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const origTokens = wordTokens(original)
+  const corrTokens = wordTokens(corrected)
+  if (!origTokens.length || !corrTokens.length) return false
+  if (origTokens.length !== corrTokens.length + 1) return false
+
+  let repeated = ''
+  for (let i = 1; i < origTokens.length; i++) {
+    if (origTokens[i] === origTokens[i - 1]) {
+      repeated = origTokens[i]
+      break
+    }
+  }
+  if (!repeated) return false
+
+  for (let i = 0; i < origTokens.length; i++) {
+    if (origTokens[i] !== repeated) continue
+    const without = [...origTokens.slice(0, i), ...origTokens.slice(i + 1)]
+    if (without.length === corrTokens.length && without.every((t, k) => t === corrTokens[k])) {
+      return true
+    }
+  }
+  return false
+}
+
 export interface TurnAnalysis {
   status: 'correct' | 'corrected' | 'not_applicable'
   original: string
@@ -346,6 +386,7 @@ export function parseAndValidateAnalysis(raw: any, userText: string): TurnAnalys
     if (typeof e.confidence === 'number' && e.confidence < MIN_CORRECTION_CONFIDENCE) return false
     if (e.span_original && sanitizeFrag(e.span_original) === sanitizeFrag(e.span_corrected)) return false
     if (isDuplicateWordCorrection(e.span_original, e.span_corrected)) return false
+    if (isStutterCorrection(e.span_original, e.span_corrected)) return false
     return true
   }).slice(0, 2)
 

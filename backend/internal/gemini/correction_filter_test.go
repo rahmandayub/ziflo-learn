@@ -129,3 +129,44 @@ func TestIsDuplicateWordCorrection(t *testing.T) {
 		t.Error("go->went must not be duplicate")
 	}
 }
+
+// A repeated word is a disfluency, not a grammar error. This was the only
+// false positive in the 51-item hard corpus:
+//
+//	"Um I would like to uhm ask about the the refund policy please."
+//	reported as: "the the" -> "the"
+func TestFilterCorrectionsDropsStutterCorrections(t *testing.T) {
+	cases := []struct {
+		orig, corr string
+		want       bool
+	}{
+		{"the the", "the", true},
+		{"I I think so", "I think so", true},
+		{"We we discussed it", "We discussed it", true},
+		// Not stutters: real edits that happen to be short.
+		{"I go", "I went", false},
+		{"a umbrella", "an umbrella", false},
+		{"the cat", "a cat", false},
+		// Two removals, not one: out of scope for this rule.
+		{"the the the", "the", false},
+	}
+	for _, c := range cases {
+		if got := IsStutterCorrection(c.orig, c.corr); got != c.want {
+			t.Errorf("IsStutterCorrection(%q, %q) = %v, want %v", c.orig, c.corr, got, c.want)
+		}
+	}
+}
+
+func TestFilterCorrectionsDropsStutterEndToEnd(t *testing.T) {
+	kept, dropped := FilterCorrections([]ErrorDetail{{
+		Original:  "the the",
+		Corrected: "the",
+		Category:  "article",
+	}})
+	if len(kept) != 0 {
+		t.Errorf("a stutter correction must be dropped, kept %d", len(kept))
+	}
+	if len(dropped) != 1 {
+		t.Fatalf("expected 1 dropped, got %d", len(dropped))
+	}
+}
