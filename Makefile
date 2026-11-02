@@ -92,4 +92,30 @@ clean: ## Remove build output (.output, .nuxt, backend/bin)
 	rm -rf $(BIN_DIR)
 	@echo "Clean."
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean
+# ───────────────────────────────────────────────────────────────
+# Feedback evaluation (tools/feedback-eval)
+# ───────────────────────────────────────────────────────────────
+EVAL_DIR    := tools/feedback-eval
+EVAL_CORPUS := $(EVAL_DIR)/corpus.jsonl
+PY          ?= python3
+
+eval-metrics: ## Print canonical metrics for the saved v1 and v2 runs
+	cd $(EVAL_DIR) && $(PY) metrics.py --corpus corpus.jsonl --results runs/baseline-v1/results.jsonl
+	@echo ""
+	cd $(EVAL_DIR) && $(PY) metrics.py --corpus corpus.jsonl --results runs/v2-final/results.jsonl
+
+eval-compare: ## Compare the saved v2 run against the committed v1 baseline
+	cd $(EVAL_DIR) && $(PY) compare.py --baseline --after runs/v2-final/results.jsonl --corpus corpus.jsonl
+
+eval-report: ## Regenerate report.html from saved runs (gitignored output)
+	cd $(EVAL_DIR) && $(PY) make_report.py
+	@echo "Open $(EVAL_DIR)/report.html"
+
+eval-baseline: ## Rebuild baseline-v1.json from the saved v1 run (commit it if it changes)
+	cd $(EVAL_DIR) && $(PY) metrics.py --corpus corpus.jsonl --results runs/baseline-v1/results.jsonl --json --out baseline-v1.json
+	@echo "Review the diff before committing: $(EVAL_DIR)/baseline-v1.json"
+
+eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
+	$(PY) -m unittest discover -s $(EVAL_DIR) -p 'test_*.py' -v
+
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test

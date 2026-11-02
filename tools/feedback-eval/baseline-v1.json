@@ -1,0 +1,150 @@
+{
+  "by_category": {
+    "article": {
+      "items": 4,
+      "missed": 0,
+      "recall_pct": 100.0
+    },
+    "preposition": {
+      "items": 3,
+      "missed": 0,
+      "recall_pct": 100.0
+    },
+    "verb_form": {
+      "items": 15,
+      "missed": 0,
+      "recall_pct": 100.0
+    },
+    "word_choice": {
+      "items": 1,
+      "missed": 0,
+      "recall_pct": 100.0
+    },
+    "word_form": {
+      "items": 4,
+      "missed": 0,
+      "recall_pct": 100.0
+    },
+    "word_order": {
+      "items": 5,
+      "missed": 0,
+      "recall_pct": 100.0
+    }
+  },
+  "by_group": {
+    "C": {
+      "detected": 1,
+      "error": 1,
+      "no_call": 0,
+      "recall_pct": 100.0,
+      "tool_fire_pct": 100.0,
+      "total": 6
+    },
+    "G": {
+      "detected": 12,
+      "error": 12,
+      "no_call": 0,
+      "recall_pct": 100.0,
+      "tool_fire_pct": 100.0,
+      "total": 12
+    },
+    "L": {
+      "detected": 9,
+      "error": 9,
+      "no_call": 0,
+      "recall_pct": 100.0,
+      "tool_fire_pct": 100.0,
+      "total": 10
+    },
+    "P": {
+      "detected": 0,
+      "error": 0,
+      "no_call": 0,
+      "recall_pct": null,
+      "tool_fire_pct": 100.0,
+      "total": 12
+    },
+    "S": {
+      "detected": 8,
+      "error": 8,
+      "no_call": 4,
+      "recall_pct": 100.0,
+      "tool_fire_pct": 66.7,
+      "total": 12
+    },
+    "U": {
+      "detected": 2,
+      "error": 2,
+      "no_call": 1,
+      "recall_pct": 100.0,
+      "tool_fire_pct": 90.0,
+      "total": 10
+    },
+    "V": {
+      "detected": 0,
+      "error": 0,
+      "no_call": 0,
+      "recall_pct": null,
+      "tool_fire_pct": 100.0,
+      "total": 6
+    }
+  },
+  "detection": {
+    "detected": 32,
+    "error_items": 32,
+    "f1": 0.9706,
+    "gold_error_items": 36,
+    "missed_ids": [],
+    "overall_recall_pct": 88.88888888888889,
+    "precision_pct": 94.29,
+    "recall_pct": 100.0,
+    "reported_spans": 35,
+    "valid_spans": 33
+  },
+  "enhancement": {
+    "alternatives_total": 0,
+    "coverage_pct": 0.0,
+    "register_mismatch": 0,
+    "register_mismatch_ok": 0,
+    "register_mismatch_without_alternative": 0,
+    "turns_with_alternatives": 0
+  },
+  "false_positives": {
+    "clean_items": 32,
+    "clean_items_scored": 31,
+    "items": 1,
+    "rate_pct": 3.125
+  },
+  "items": 68,
+  "latency_ms": {
+    "max": 3238,
+    "median": 1530,
+    "n": 63,
+    "p95": 2659
+  },
+  "reliability": {
+    "missing_fields": 0,
+    "retries": 0,
+    "retry_rate_pct": 0.0,
+    "turns_with_retry": 0,
+    "validator_failure_rate_pct": 0.0,
+    "validator_failures": 0
+  },
+  "suggestions": {
+    "coverage_pct": 75.0,
+    "covered": 12,
+    "needed": 16
+  },
+  "tool_fire": {
+    "fired": 63,
+    "no_call": 5,
+    "no_call_ids": [
+      "S01",
+      "S02",
+      "S03",
+      "S04",
+      "U05"
+    ],
+    "rate_pct": 92.6
+  }
+}

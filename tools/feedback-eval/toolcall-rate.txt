@@ -1,0 +1,6 @@
+runs/baseline-v1/results.jsonl
+  turns: 68  tool fired: 63 (92.6%)  no tool call: 5 (7.4%)
+  ids: S01, S02, S03, S04, U05
+runs/v2-final/results.jsonl
+  turns: 68  tool fired: 65 (95.6%)  no tool call: 3 (4.4%)
+  ids: G11, S07, L03
