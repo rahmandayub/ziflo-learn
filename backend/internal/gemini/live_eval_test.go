@@ -499,19 +499,6 @@ func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalR
 	return res
 }
 
-// numOf reads a JSON number that may arrive as float64 or json.Number.
-func numOf(v any) float64 {
-	switch t := v.(type) {
-	case float64:
-		return t
-	case int:
-		return float64(t)
-	case json.Number:
-		f, _ := t.Float64()
-		return f
-	}
-	return 0
-}
 
 // isRateLimit reports whether a provider error is quota/throughput pressure
 // rather than a defect in the request or the model's behaviour.
