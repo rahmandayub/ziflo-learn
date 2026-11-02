@@ -1,14 +1,38 @@
 <script setup lang="ts">
 // v-model:allowInterruption — flips immediately mid-call; the recorder
 // callback reads it live so Kai's audio drops on the next chunk.
+import { ref } from 'vue'
+import { t } from '~/utils/i18n'
+
 const allowInterruption = defineModel<boolean>('allowInterruption', { required: true })
+
+// One-line headphones hint, shown once per device: speaker echo is the main
+// false-barge-in source, and copy is the only risk-free mitigation.
+const HEADPHONES_HINT_KEY = 'ziflo.headphonesHintDismissed'
+const showHeadphonesHint = ref(false)
+try {
+  if (typeof window === 'undefined' || window.localStorage?.getItem(HEADPHONES_HINT_KEY) !== '1') {
+    showHeadphonesHint.value = true
+  }
+} catch {
+  showHeadphonesHint.value = true
+}
+const dismissHeadphonesHint = () => {
+  showHeadphonesHint.value = false
+  try {
+    window.localStorage?.setItem(HEADPHONES_HINT_KEY, '1')
+  } catch {
+    // Private mode: the hint simply returns next visit. Nothing breaks.
+  }
+}
 </script>
 
 <template>
-  <label
-    for="interruptToggle"
-    class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-sm cursor-pointer"
-  >
+  <div class="w-full sm:w-auto">
+    <label
+      for="interruptToggle"
+      class="w-full sm:w-auto bg-white border border-slate-200/90 rounded-2xl px-3.5 py-1.5 flex items-center justify-between sm:justify-start space-x-3 text-xs shadow-sm cursor-pointer"
+    >
     <div class="flex items-center space-x-2">
       <svg
         class="w-4 h-4 text-amber-500"
@@ -33,5 +57,18 @@ const allowInterruption = defineModel<boolean>('allowInterruption', { required: 
         aria-hidden="true"
       ></span>
     </span>
-  </label>
+    </label>
+    <p
+      v-if="showHeadphonesHint"
+      class="mt-1.5 ml-1 flex items-center justify-between gap-2 text-[11px] text-slate-500"
+    >
+      <span>{{ t('headphones.hint') }}</span>
+      <button
+        type="button"
+        class="shrink-0 underline underline-offset-2 hover:text-slate-700"
+        :aria-label="t('headphones.dismiss')"
+        @click="dismissHeadphonesHint"
+      >×</button>
+    </p>
+  </div>
 </template>

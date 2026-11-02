@@ -153,6 +153,13 @@ onMounted(() => {
               >
                 <span>{{ msg.text }}</span>
               </div>
+              <!-- Cut marker: the bubble was interrupted and the restart
+                   continued here, so the "…" seam reads as one turn. -->
+              <span
+                v-if="msg.interrupted"
+                class="mt-1 ml-1 text-xs font-semibold text-ink-muted"
+                :aria-label="t('chat.interruptedContinued')"
+              >{{ t('chat.interruptedContinued') }}</span>
             </div>
 
             <!-- User: distinct accent surface so the two voices are never

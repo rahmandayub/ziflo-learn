@@ -21,6 +21,13 @@ const en: Messages = {
   'status.error': 'Error',
   'status.caption.ready': 'Ready when you are',
   'status.caption.error': 'Connection problem',
+  // One-line, dismissible, shown once per device next to the Interrupt
+  // toggle: echo from speakers is the main false-barge-in source.
+  'headphones.hint': 'Tip: wearing headphones stops Kai echoing back into your mic.',
+  'headphones.dismiss': 'Dismiss headphones tip',
+  // Shown under a Kai bubble that was cut off by an interruption and then
+  // continued in the same bubble.
+  'chat.interruptedContinued': 'Interrupted — continued',
 
   // --- Grammar feedback in the chat bubble --------------------------------
   'chat.checking': 'Checking…',
