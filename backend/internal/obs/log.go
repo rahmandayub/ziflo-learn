@@ -76,10 +76,18 @@ func NewLoggerWithWriter(w io.Writer, debug bool) *Logger {
 }
 
 // sanitize enforces redaction and truncation on every attribute before it is
-// written, including attributes nested in groups.
+// written, including attributes nested in groups. Denied keys are dropped;
+// every other free-form string value is scrubbed for embedded credentials,
+// because error text and provider prose have no key to match but can still
+// carry `key=...` material.
 func sanitize(_ []string, a slog.Attr) slog.Attr {
 	if isDenied(a.Key) {
 		return slog.String(a.Key, redacted)
+	}
+	if a.Value.Kind() == slog.KindString {
+		if scrubbed := RedactSecrets(a.Value.String()); scrubbed != a.Value.String() {
+			return slog.String(a.Key, scrubbed)
+		}
 	}
 	return a
 }

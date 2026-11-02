@@ -133,3 +133,45 @@ func TestSendClientErrorToleratesNilError(t *testing.T) {
 		t.Fatal("timed out waiting for the error frame")
 	}
 }
+
+// A 429 is a slow-down, not a failure: the client gets a distinct code with
+// wait-and-continue copy instead of the fatal restart message.
+func TestRateLimitErrorIsNotFatal(t *testing.T) {
+	sess, received := newSessionWithClient(t)
+
+	sess.handleApiError(&gemini.ApiError{Code: 429, Status: "RESOURCE_EXHAUSTED", Msg: "quota"})
+
+	select {
+	case msg := <-received:
+		if msg.Type != "error" {
+			t.Fatalf("expected an error frame, got %q", msg.Type)
+		}
+		if msg.Code != "upstream_rate_limited" {
+			t.Errorf("429 must map to upstream_rate_limited, got %q", msg.Code)
+		}
+		if strings.Contains(msg.Message, "restart") {
+			t.Errorf("rate-limit copy must not demand a restart: %q", msg.Message)
+		}
+		if msg.Message == "" {
+			t.Error("user-safe copy is required")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the error frame")
+	}
+}
+
+// A non-429 provider error keeps the fatal contract.
+func TestNonRateLimitErrorStaysFatal(t *testing.T) {
+	sess, received := newSessionWithClient(t)
+
+	sess.handleApiError(&gemini.ApiError{Code: 500, Status: "INTERNAL", Msg: "boom"})
+
+	select {
+	case msg := <-received:
+		if msg.Code != "upstream_error" {
+			t.Errorf("non-429 must stay upstream_error, got %q", msg.Code)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the error frame")
+	}
+}

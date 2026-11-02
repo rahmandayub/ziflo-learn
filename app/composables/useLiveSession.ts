@@ -174,6 +174,7 @@ export const SURPRISE_TOPIC_LABEL = 'Surprise me'
 export const ERROR_MESSAGES: Record<string, string> = {
   upstream_unavailable: 'Kai could not reach the tutor service. Please retry.',
   upstream_error: 'The tutor service rejected the request. Please restart the call.',
+  upstream_rate_limited: 'Kai is busy right now. Please wait a moment and keep talking.',
   session_lost: 'Lost connection to Kai. Please restart the call.',
   reconnect_exhausted: 'Could not reconnect to Kai. Please restart the call.',
   config_missing_key: 'The tutor service is not configured. Please contact support.',
@@ -1757,6 +1758,12 @@ function createLiveSession() {
               break
 
             case 'error':
+              if (msg.code === 'upstream_rate_limited') {
+                // Slow down, not a failure: the tutor is throttled, the call
+                // stays up and the learner keeps talking. Never fatal.
+                showNotice(errorMessageFor(msg.code, msg.message))
+                break
+              }
               error('server.error', {
                 code: msg.code ?? 'unknown',
                 message_chars: typeof msg.message === 'string' ? msg.message.length : 0,

@@ -140,3 +140,46 @@ func TestWithSessionAttachesCorrelation(t *testing.T) {
 		t.Errorf("expected turn_id on the record, got %v", rec["turn_id"])
 	}
 }
+
+// Free-form values are scrubbed for embedded credentials: error text and
+// provider prose have no key to match but can still carry `key=...` material
+// (a transport error echoing the request URL prints the API key otherwise).
+func TestSinkScrubsCredentialsInFreeFormValues(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+
+	log.Error("session.error",
+		"code", "upstream_error",
+		"err", "dial wss://host/ws?key=AIzaSECRET&x=1: timeout",
+		"note", "token=tokSECRET expired",
+	)
+
+	out := buf.String()
+	for _, secret := range []string{"AIzaSECRET", "tokSECRET"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("credential leaked: %q in %s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "key=[REDACTED]") || !strings.Contains(out, "token=[REDACTED]") {
+		t.Errorf("redaction markers missing: %s", out)
+	}
+}
+
+// The pattern covers the credential spellings the codebase can emit.
+func TestRedactSecretsPatterns(t *testing.T) {
+	cases := map[string]string{
+		"key=ABC123":               "key=[REDACTED]",
+		"api_key=ABC123":           "api_key=[REDACTED]",
+		"token=ABC123":             "token=[REDACTED]",
+		"authorization=Bearer ABC": "authorization=[REDACTED] ABC",
+		"KEY=ABC123":               "KEY=[REDACTED]",
+		`url "?key=ABC123" failed`: `url "?key=[REDACTED]" failed`,
+		"no credentials here":      "no credentials here",
+		"monkey business":          "monkey business",
+	}
+	for in, want := range cases {
+		if got := RedactSecrets(in); got != want {
+			t.Errorf("RedactSecrets(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
