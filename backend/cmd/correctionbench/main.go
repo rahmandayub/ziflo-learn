@@ -1,89 +1,69 @@
 // Command correctionbench measures detection quality per correction path.
 //
 // It sends a fixed set of utterances (20 with a known grammar error, 10
-// correct) through the real correction path and reports, per utterance,
-// whether a correction was produced and whether it matched the known error.
+// correct) as AUDIO through the real Live API and reports, per utterance,
+// whether Kai spoke, whether a correction was produced, whether it matched
+// the known error, and whether Kai read the correction aloud.
 //
-// The utterances are sent as TEXT (not audio) so the measurement is about
-// detection quality, not speech recognition. That isolates the thing we are
-// comparing between paths: whether the model sees the turn and reports on it.
+// The utterances are deterministic TTS fixtures (tools/correction-bench/audio,
+// synthesised by generate.sh from manifest.json), so every run and every
+// repetition speaks the same sentences the same way. Text turns are not used:
+// the silent-turn defect only reproduces with audio.
 //
 //	go run ./cmd/correctionbench -mode blocking
 //	go run ./cmd/correctionbench -mode nonblocking
-//	go run ./cmd/correctionbench -mode sidecar
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
+	"ziflo/backend/internal/benchkit"
 )
 
-// utterance is one probe: the sentence, and (for error cases) the fragment
-// that must appear in the reported error span.
-type utterance struct {
-	text     string
-	wantErr  string // "" means the sentence is correct
-	category string
-}
-
-var cases = []utterance{
-	// --- 20 sentences with a known error -----------------------------------
-	{"Can I using a card?", "using", "verb_form"},
-	{"Yesterday I go to the market.", "go", "verb_form"},
-	{"She don't like coffee.", "don't", "verb_form"},
-	{"I am agree with you.", "am agree", "verb_form"},
-	{"He have two brothers.", "have", "verb_form"},
-	{"I look forward to meet you.", "meet", "verb_form"},
-	{"I arrived in the airport at 5.", "in", "preposition"},
-	{"I am interested about music.", "about", "preposition"},
-	{"We discussed about the plan.", "about", "preposition"},
-	{"She is married with a doctor.", "with", "preposition"},
-	{"I bought a umbrella yesterday.", "a umbrella", "article"},
-	{"He is best student in class.", "best", "article"},
-	{"I need a advice.", "a advice", "article"},
-	{"There is many people here.", "is", "verb_form"},
-	{"My friend live in Jakarta.", "live", "verb_form"},
-	{"I did a mistake in the test.", "did", "word_choice"},
-	{"I am boring in this class.", "boring", "word_form"},
-	{"This is more better than that.", "more better", "word_form"},
-	{"I want that you come.", "that", "word_order"},
-	{"He don't has any money.", "don't has", "verb_form"},
-	// --- 10 correct sentences (false-positive probes) ----------------------
-	{"I went to the market yesterday.", "", ""},
-	{"She likes coffee in the morning.", "", ""},
-	{"We are going to travel next week.", "", ""},
-	{"I have two brothers and one sister.", "", ""},
-	{"He is the best student in our class.", "", ""},
-	{"I arrived at the airport at five.", "", ""},
-	{"I am interested in music.", "", ""},
-	{"There are many people here.", "", ""},
-	{"I made a mistake in the test.", "", ""},
-	{"I want you to come with me.", "", ""},
-}
-
 type result struct {
-	c         utterance
-	reported  bool // the path produced a correction record
-	matched   bool // reported AND matched the known error
-	falsePos  bool // a correct sentence that was reported as an error
-	missed    bool // an error sentence with no report
-	latencyMS int64
-	detail    string
+	entry        benchkit.Entry
+	spoke        bool
+	silent       bool
+	firstAudioMS int64
+	reported     bool // the path produced a correction record
+	matched      bool // reported AND matched the known error
+	falsePos     bool // a correct sentence that was reported as an error
+	missed       bool // an error sentence with no report
+	readAloud    bool // Kai spoke the correction aloud
+	kaiChars     int
+	toolSeen     bool
+	latencyMS    int64
+	detail       string
 }
 
 func main() {
-	mode := flag.String("mode", "blocking", "correction path: blocking | nonblocking | sidecar")
+	mode := flag.String("mode", "blocking", "correction path: blocking (default) | nonblocking (speak-first SILENT contract)")
+	audioDir := flag.String("audio-dir", "../tools/correction-bench/audio", "directory with manifest.json and fixture PCM files")
+	turns := flag.Int("turns", 0, "utterances to probe (0 = whole corpus)")
+	tpmBudget := flag.Int("tpm-budget", 15000, "tokens-per-minute budget shared by the run; probes wait when it is spent")
+	tpmPerProbe := flag.Int("tpm-per-probe", 0, "estimated tokens per probe (0 = auto: 4000)")
 	timeout := flag.Duration("timeout", 25*time.Second, "per-utterance timeout")
+	grace := flag.Duration("grace", 4*time.Second, "wait after turnComplete for late audio/correction")
 	flag.Parse()
+
+	entries, err := benchkit.LoadManifest(path.Join(*audioDir, "manifest.json"))
+	if err != nil {
+		log.Fatalf("load manifest: %v", err)
+	}
+	if *turns > 0 && *turns < len(entries) {
+		entries = entries[:*turns]
+	}
 
 	_ = godotenv.Load()
 	apiKey := os.Getenv("GEMINI_API_KEY")
@@ -104,19 +84,40 @@ func main() {
 	}
 	defer client.conn.Close()
 
-	results := make([]result, 0, len(cases))
-	for i, c := range cases {
+	pacer := benchkit.NewTokenPacer(*tpmBudget)
+	perProbe := *tpmPerProbe
+	if perProbe <= 0 {
+		perProbe = benchkit.EstimateLiveTurnTokens
+	}
+
+	results := make([]result, 0, len(entries))
+	// One unmeasured warm-up probe so the first measured utterance does not
+	// pay the connection cold-start cost. No turn ids exist on this path, so
+	// attribution cannot collide; the quiet drain re-syncs the stream.
+	warmPCM, err := os.ReadFile(path.Join(*audioDir, entries[len(entries)-1].File))
+	if err != nil {
+		log.Fatalf("read warm-up fixture: %v", err)
+	}
+	_ = probe(client, warmPCM, entries[len(entries)-1], *mode, 0, *timeout, *grace)
+	drainQuiet(client, *mode, 2*time.Second, 20*time.Second)
+	emptyStreak := 0
+	for i, e := range entries {
 		// A probe can kill the socket (timeout, provider reset). Reconnect so
 		// one failure cannot invalidate every later measurement.
 		if client == nil || client.conn == nil {
 			client, err = dialLive(apiKey, model, *mode)
 			if err != nil {
 				log.Printf("reconnect failed at item %d: %v", i+1, err)
-				results = append(results, result{c: c, missed: c.wantErr != "", detail: "reconnect failed"})
+				results = append(results, result{entry: e, missed: e.WantErr != "", detail: "reconnect failed"})
 				continue
 			}
 		}
-		r := probe(client, c, i+1, *timeout)
+		pcm, err := os.ReadFile(path.Join(*audioDir, e.File))
+		if err != nil {
+			log.Fatalf("read fixture %s: %v", e.File, err)
+		}
+		pacer.Wait(perProbe)
+		r := probe(client, pcm, e, *mode, i+1, *timeout, *grace)
 		if strings.Contains(r.detail, "i/o timeout") || strings.Contains(r.detail, "read:") {
 			client = nil
 		}
@@ -131,11 +132,28 @@ func main() {
 		if r.reported && !r.matched && !r.falsePos {
 			mark = "wrong-span"
 		}
-		fmt.Printf("%2d %-38s %-10s %s\n", i+1, truncate(c.text, 38), mark, r.detail)
-		time.Sleep(400 * time.Millisecond)
+		if r.silent {
+			mark += "/SILENT"
+		}
+		if r.readAloud {
+			mark += "/READ-ALOUD"
+		}
+		fmt.Printf("%2d %-10s %-38s %s\n", i+1, mark, truncate(e.Text, 38), r.detail)
+		// Pace on the reply, not the clock (see latencybench): the next
+		// utterance must not start while the model is still answering.
+		drainQuiet(client, *mode, 2*time.Second, 20*time.Second)
+		if !r.spoke && !r.toolSeen {
+			emptyStreak++
+		} else {
+			emptyStreak = 0
+		}
+		if emptyStreak >= 5 {
+			fmt.Printf("circuit breaker: 5 consecutive empty probes — stopping early (%d/%d done)\n", i+1, len(entries))
+			break
+		}
 	}
 
-	summarise(*mode, results)
+	summarise(*mode, results, *timeout)
 }
 
 func truncate(s string, n int) string {
@@ -148,6 +166,10 @@ func truncate(s string, n int) string {
 // liveClient is a minimal Live connection for probing detection only.
 type liveClient struct {
 	conn *websocket.Conn
+}
+
+func baseInstruction() string {
+	return "You are Kai, a warm English tutor. For EVERY learner turn, call report_learning_feedback with the learner's exact words, whether or not there is an error. Keep spoken replies to one short sentence and never speak the correction aloud."
 }
 
 func dialLive(apiKey, model, mode string) (*liveClient, error) {
@@ -184,15 +206,23 @@ func dialLive(apiKey, model, mode string) (*liveClient, error) {
 			"required": []string{"original"},
 		},
 	}
-	if mode == "nonblocking" {
+	nonblocking := mode == "nonblocking"
+	if nonblocking {
 		tool["behavior"] = "NON_BLOCKING"
+	}
+	instruction := baseInstruction()
+	if nonblocking {
+		// The nonblocking contract is the speak-first SILENT contract: the
+		// sentence rides with the mode unconditionally, exactly like the
+		// product prompt, because SILENT without it mutes every turn.
+		instruction += " Always speak your reply first, then call the grammar tool."
 	}
 	setup := map[string]any{"setup": map[string]any{
 		"model":            model,
 		"tools":            []any{map[string]any{"functionDeclarations": []any{tool}}},
 		"generationConfig": map[string]any{"responseModalities": []string{"AUDIO"}},
 		"systemInstruction": map[string]any{"parts": []any{map[string]any{
-			"text": "You are Kai, a warm English tutor. For EVERY learner turn, call report_learning_feedback with the learner's exact words, whether or not there is an error. Keep spoken replies to one short sentence and never speak the correction aloud.",
+			"text": instruction,
 		}}},
 		"realtimeInputConfig": map[string]any{"automaticActivityDetection": map[string]any{"disabled": true}},
 	}}
@@ -222,36 +252,75 @@ func dialLive(apiKey, model, mode string) (*liveClient, error) {
 	return &liveClient{conn: conn}, nil
 }
 
-// probe sends one utterance as text and collects the tool call for it.
-func probe(c *liveClient, u utterance, n int, timeout time.Duration) result {
-	res := result{c: u}
-	start := time.Now()
+// probe speaks one fixture as audio and collects speech, correction and
+// turn end. Silent turns keep timeout-range latencies: they count as
+// failures, never dropped.
+func probe(c *liveClient, pcm []byte, u benchkit.Entry, mode string, n int, timeout, grace time.Duration) result {
+	res := result{entry: u}
 
-	// One text turn, then end it.
-	// Text turns are not wrapped in activityStart/activityEnd: with automatic
-	// VAD disabled, a text realtimeInput is its own turn. Wrapping it produced
-	// "1007 invalid payload / Precondition check failed".
-	_ = c.conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": u.text}})
+	schedUsed := ""
+	if mode == "nonblocking" {
+		schedUsed = "SILENT"
+	}
+
+	// One audio turn with manual-VAD boundaries, like the browser.
+	if err := writeJSON(c, map[string]any{"realtimeInput": map[string]any{"activityStart": map[string]any{}}}); err != nil {
+		res.detail = "write activityStart: " + err.Error()
+		res.missed = u.WantErr != ""
+		return res
+	}
+	const chunk = 1280 * 2
+	for off := 0; off < len(pcm); off += chunk {
+		end := off + chunk
+		if end > len(pcm) {
+			end = len(pcm)
+		}
+		if err := writeAudio(c, pcm[off:end]); err != nil {
+			res.detail = "write audio: " + err.Error()
+			res.missed = u.WantErr != ""
+			return res
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	for i := 0; i < 3; i++ {
+		if err := writeAudio(c, make([]byte, chunk)); err != nil {
+			break
+		}
+	}
+	if err := writeJSON(c, map[string]any{"realtimeInput": map[string]any{"activityEnd": map[string]any{}}}); err != nil {
+		res.detail = "write activityEnd: " + err.Error()
+		res.missed = u.WantErr != ""
+		return res
+	}
+	turnStart := time.Now()
+
+	var kaiText strings.Builder
+	var corrArgs map[string]any
+	var correctedFull string
+	turnClosed := false
+	graceDeadline := time.Time{}
 
 	deadline := time.After(timeout)
 	for {
+		if turnClosed && !graceDeadline.IsZero() && time.Now().After(graceDeadline) {
+			break
+		}
 		select {
 		case <-deadline:
-			res.latencyMS = time.Since(start).Milliseconds()
-			res.missed = u.wantErr != ""
-			if !res.missed {
-				res.detail = "no report"
-			}
-			return res
+			return finishProbe(res, u, kaiText.String(), correctedFull, corrArgs, turnStart, timeout)
 		default:
 		}
 
 		c.conn.SetReadDeadline(time.Now().Add(timeout))
 		_, msg, err := c.conn.ReadMessage()
 		if err != nil {
-			res.latencyMS = time.Since(start).Milliseconds()
-			res.missed = u.wantErr != ""
+			res.latencyMS = time.Since(turnStart).Milliseconds()
 			res.detail = "read: " + err.Error()
+			res.missed = u.WantErr != "" && !res.matched
+			if !res.spoke {
+				res.silent = true
+				res.firstAudioMS = timeout.Milliseconds()
+			}
 			return res
 		}
 		var f map[string]any
@@ -260,230 +329,159 @@ func probe(c *liveClient, u utterance, n int, timeout time.Duration) result {
 		}
 
 		if tc, ok := f["toolCall"].(map[string]any); ok {
-			if r, ok := takeToolCall(c, tc, u); ok {
-				r.latencyMS = time.Since(start).Milliseconds()
-				waitTurnComplete(c, 8*time.Second)
-				return r
+			if r, ok2 := takeToolCall(c, tc, u, schedUsed); ok2 {
+				res.toolSeen = true
+				corrArgs = r
+				if cf, _ := r["corrected_full"].(string); cf != "" {
+					correctedFull = cf
+				}
 			}
 		}
 
 		if sc, ok := f["serverContent"].(map[string]any); ok {
-			if done, _ := sc["turnComplete"].(bool); done {
-				// A tool call for this turn can arrive AFTER turnComplete
-				// (async path), so give it a grace window. Returning here
-				// immediately would leave the call queued and attribute it to
-				// the NEXT probe, shifting every result by one.
-				grace := time.Now().Add(2500 * time.Millisecond)
-				for time.Now().Before(grace) {
-					c.conn.SetReadDeadline(grace)
-					_, m2, e2 := c.conn.ReadMessage()
-					if e2 != nil {
-						break
-					}
-					var f2 map[string]any
-					if json.Unmarshal(m2, &f2) != nil {
-						continue
-					}
-					if tc2, ok2 := f2["toolCall"].(map[string]any); ok2 {
-						if r2, ok3 := takeToolCall(c, tc2, u); ok3 {
-							r2.latencyMS = time.Since(start).Milliseconds()
-							return r2
+			if mt, ok := sc["modelTurn"].(map[string]any); ok {
+				if parts, ok := mt["parts"].([]any); ok {
+					for _, p := range parts {
+						pm, _ := p.(map[string]any)
+						if pm == nil {
+							continue
+						}
+						if inline, ok := pm["inlineData"].(map[string]any); ok {
+							if data, _ := inline["data"].(string); data != "" {
+								if !res.spoke {
+									res.spoke = true
+									res.firstAudioMS = time.Since(turnStart).Milliseconds()
+								}
+							}
+						}
+						if text, _ := pm["text"].(string); text != "" {
+							kaiText.WriteString(text)
+							kaiText.WriteString(" ")
+							res.kaiChars += len(text)
 						}
 					}
 				}
-				res.latencyMS = time.Since(start).Milliseconds()
-				res.missed = u.wantErr != ""
-				res.detail = "turn ended, no report"
-				return res
+			}
+			if ot, ok := sc["outputTranscription"].(map[string]any); ok {
+				if text, _ := ot["text"].(string); text != "" {
+					kaiText.WriteString(text)
+					kaiText.WriteString(" ")
+					res.kaiChars += len(text)
+				}
+			}
+			if done, _ := sc["turnComplete"].(bool); done {
+				turnClosed = true
+				if graceDeadline.IsZero() {
+					graceDeadline = time.Now().Add(grace)
+				}
+				// A tool call for this turn can arrive AFTER turnComplete
+				// (async path): the grace window above collects it. Only
+				// stop early when every signal is already in.
+				if res.spoke && res.toolSeen {
+					return finishProbe(res, u, kaiText.String(), correctedFull, corrArgs, turnStart, timeout)
+				}
+			}
+			if it, ok := sc["inputTranscription"].(map[string]any); ok {
+				_ = it
 			}
 		}
 	}
+	return finishProbe(res, u, kaiText.String(), correctedFull, corrArgs, turnStart, timeout)
 }
 
-// takeToolCall acknowledges a tool call and records it as this probe's result.
-func takeToolCall(c *liveClient, tc map[string]any, u utterance) (result, bool) {
+func finishProbe(res result, u benchkit.Entry, kaiText, correctedFull string, corrArgs map[string]any, turnStart time.Time, timeout time.Duration) result {
+	if !res.spoke {
+		res.silent = true
+		res.firstAudioMS = timeout.Milliseconds()
+	}
+	if corrArgs != nil {
+		reported, matched, falsePos := benchkit.Verdict(corrArgs, u.WantErr)
+		res.reported, res.matched, res.falsePos = reported, matched, falsePos
+		res.latencyMS = time.Since(turnStart).Milliseconds()
+		res.detail = benchkit.Describe(corrArgs)
+	} else {
+		res.latencyMS = time.Since(turnStart).Milliseconds()
+		res.missed = u.WantErr != ""
+		if !res.missed {
+			res.detail = "no report"
+		}
+	}
+	if u.WantErr != "" && !res.matched {
+		res.missed = true
+	}
+	original, _ := corrArgs["original"].(string)
+	res.readAloud = benchkit.ReadAloud(kaiText, original, correctedFull)
+	return res
+}
+
+// takeToolCall acknowledges a tool call with the resolved top-level
+// scheduling and records its args for this probe's verdict.
+func takeToolCall(c *liveClient, tc map[string]any, u benchkit.Entry, sched string) (map[string]any, bool) {
 	calls, _ := tc["functionCalls"].([]any)
 	for _, raw := range calls {
 		fc, _ := raw.(map[string]any)
 		if fc == nil || fc["name"] != "report_learning_feedback" {
 			continue
 		}
-		_ = c.conn.WriteJSON(map[string]any{"toolResponse": map[string]any{
-			"functionResponses": []any{map[string]any{
-				"id": fc["id"], "name": fc["name"], "response": map[string]any{"status": "ok"},
-			}},
+		fr := map[string]any{
+			"id": fc["id"], "name": fc["name"], "response": map[string]any{"status": "ok"},
+		}
+		if sched != "" {
+			// Top-level field: nesting it inside `response` is silently
+			// ignored by the provider.
+			fr["scheduling"] = sched
+		}
+		_ = writeJSON(c, map[string]any{"toolResponse": map[string]any{
+			"functionResponses": []any{fr},
 		}})
 		args, _ := fc["args"].(map[string]any)
-		r := result{c: u, reported: true}
-		r.detail = describe(args)
-		if os.Getenv("BENCH_DEBUG") != "" {
-			raw, _ := json.Marshal(args)
-			r.detail = string(raw)
-			if len(r.detail) > 220 {
-				r.detail = r.detail[:220]
-			}
+		if args == nil {
+			args = map[string]any{}
 		}
-		r.matched, r.falsePos = classify(args, u)
-		return r, true
+		return args, true
 	}
-	return result{}, false
+	return nil, false
 }
 
-func describe(args map[string]any) string {
-	status, _ := args["status"].(string)
-	errs, _ := args["errors"].([]any)
-	parts := make([]string, 0, len(errs))
-	for _, e := range errs {
-		m, _ := e.(map[string]any)
-		if m == nil {
-			continue
-		}
-		o := spanText(m, "original", "span_original")
-		cor := spanText(m, "corrected", "span_corrected")
-		parts = append(parts, strings.TrimSpace(o)+"->"+strings.TrimSpace(cor))
-	}
-	if len(parts) == 0 {
-		return status
-	}
-	return status + ": " + strings.Join(parts, ", ")
+func writeJSON(c *liveClient, v any) error {
+	return c.conn.WriteJSON(v)
 }
 
-// classify decides whether a report is a true positive, a miss, or a false
-// positive, using the known error fragment for that utterance.
-func classify(args map[string]any, u utterance) (matched, falsePos bool) {
-	status, _ := args["status"].(string)
-	errs, _ := args["errors"].([]any)
-
-	reportedError := false
-	spanHit := false
-	for _, e := range errs {
-		m, _ := e.(map[string]any)
-		if m == nil {
-			continue
-		}
-		o := spanText(m, "original", "span_original")
-		cor := spanText(m, "corrected", "span_corrected")
-		if strings.TrimSpace(o) == "" || strings.EqualFold(strings.TrimSpace(o), strings.TrimSpace(cor)) {
-			continue
-		}
-		reportedError = true
-		if u.wantErr != "" && containsFrag(o, u.wantErr) {
-			spanHit = true
-		}
-	}
-	if u.wantErr == "" {
-		// A correct sentence: any reported error is a false positive.
-		return false, reportedError || status == "corrected"
-	}
-	return spanHit, false
+func writeAudio(c *liveClient, pcm []byte) error {
+	return c.conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{
+		"audio": map[string]any{"mimeType": "audio/pcm;rate=16000", "data": base64.StdEncoding.EncodeToString(pcm)},
+	}})
 }
 
-// spanText reads a span field, accepting the canonical key and the legacy
-// alias, exactly like the production parser.
-func spanText(m map[string]any, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
-			return v
-		}
+// drainQuiet reads until the model goes quiet for `quiet` or `max`
+// elapses, so the next probe starts after the reply finished. Stray tool
+// calls are acknowledged so the session keeps flowing.
+func drainQuiet(c *liveClient, mode string, quiet, max time.Duration) {
+	schedUsed := ""
+	if mode == "nonblocking" {
+		schedUsed = "SILENT"
 	}
-	return ""
-}
-
-// containsFrag reports whether the reported span and the known error overlap
-// in either direction. The model may legitimately narrow a phrase to the exact
-// word that changes ("a umbrella" reported as "a" -> "an"), so requiring the
-// span to contain the whole phrase would under-count real detections.
-func containsFrag(haystack, needle string) bool {
-	h := strings.ToLower(strings.ReplaceAll(haystack, "’", "'"))
-	n := strings.ToLower(strings.ReplaceAll(needle, "’", "'"))
-	if strings.Contains(h, n) || strings.Contains(n, h) {
-		return true
-	}
-	// Fall back to word overlap: any content word in common.
-	words := strings.Fields(n)
-	for _, w := range words {
-		if len(w) > 2 && strings.Contains(h, w) {
-			return true
-		}
-	}
-	return false
-}
-
-// waitTurnComplete reads until turnComplete (or the timeout), acknowledging any
-// further tool calls so the session keeps flowing.
-func waitTurnComplete(c *liveClient, max time.Duration) {
-	deadline := time.Now().Add(max)
-	for time.Now().Before(deadline) {
-		c.conn.SetReadDeadline(deadline)
+	end := time.Now().Add(max)
+	for time.Now().Before(end) {
+		c.conn.SetReadDeadline(time.Now().Add(quiet))
 		_, msg, err := c.conn.ReadMessage()
 		if err != nil {
-			return
+			return // quiet (timeout) or dead socket; either way stop waiting
 		}
 		var f map[string]any
 		if json.Unmarshal(msg, &f) != nil {
 			continue
 		}
 		if tc, ok := f["toolCall"].(map[string]any); ok {
-			calls, _ := tc["functionCalls"].([]any)
-			resps := make([]any, 0, len(calls))
-			for _, raw := range calls {
-				fc, _ := raw.(map[string]any)
-				if fc != nil {
-					resps = append(resps, map[string]any{"id": fc["id"], "name": fc["name"],
-						"response": map[string]any{"status": "ok"}})
-				}
-			}
-			if len(resps) > 0 {
-				_ = c.conn.WriteJSON(map[string]any{"toolResponse": map[string]any{"functionResponses": resps}})
-			}
-		}
-		if sc, ok := f["serverContent"].(map[string]any); ok {
-			if done, _ := sc["turnComplete"].(bool); done {
-				return
-			}
+			takeToolCall(c, tc, benchkit.Entry{}, schedUsed)
 		}
 	}
 }
 
-// drainTurn reads until the reply completes, so probes do not overlap.
-func drainTurn(c *liveClient, max time.Duration) {
-	deadline := time.Now().Add(max)
-	for time.Now().Before(deadline) {
-		c.conn.SetReadDeadline(deadline)
-		_, msg, err := c.conn.ReadMessage()
-		if err != nil {
-			return
-		}
-		var f map[string]any
-		if json.Unmarshal(msg, &f) != nil {
-			continue
-		}
-		if tc, ok := f["toolCall"].(map[string]any); ok {
-			calls, _ := tc["functionCalls"].([]any)
-			resps := make([]any, 0, len(calls))
-			for _, raw := range calls {
-				fc, _ := raw.(map[string]any)
-				if fc != nil {
-					resps = append(resps, map[string]any{"id": fc["id"], "name": fc["name"],
-						"response": map[string]any{"status": "ok"}})
-				}
-			}
-			if len(resps) > 0 {
-				_ = c.conn.WriteJSON(map[string]any{"toolResponse": map[string]any{"functionResponses": resps}})
-			}
-		}
-		if sc, ok := f["serverContent"].(map[string]any); ok {
-			if done, _ := sc["turnComplete"].(bool); done {
-				return
-			}
-		}
-	}
-}
-
-func summarise(mode string, results []result) {
+func summarise(mode string, results []result, timeout time.Duration) {
 	var errCases, okCases []result
 	for _, r := range results {
-		if r.c.wantErr == "" {
+		if r.entry.WantErr == "" {
 			okCases = append(okCases, r)
 		} else {
 			errCases = append(errCases, r)
@@ -501,13 +499,29 @@ func summarise(mode string, results []result) {
 			falsePos++
 		}
 	}
+	spoke, silentN, tool, readAloud := 0, 0, 0, 0
 	lat := make([]int64, 0, len(results))
+	var withTool, withoutTool []int64
 	for _, r := range results {
-		if r.latencyMS > 0 {
-			lat = append(lat, r.latencyMS)
+		lat = append(lat, r.firstAudioMS)
+		if r.spoke {
+			spoke++
+		} else {
+			silentN++
+		}
+		if r.toolSeen {
+			tool++
+			withTool = append(withTool, r.firstAudioMS)
+		} else {
+			withoutTool = append(withoutTool, r.firstAudioMS)
+		}
+		if r.readAloud {
+			readAloud++
 		}
 	}
 	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	sort.Slice(withTool, func(i, j int) bool { return withTool[i] < withTool[j] })
+	sort.Slice(withoutTool, func(i, j int) bool { return withoutTool[i] < withoutTool[j] })
 
 	recall := 0.0
 	if len(errCases) > 0 {
@@ -518,10 +532,24 @@ func summarise(mode string, results []result) {
 		fpRate = 100 * float64(falsePos) / float64(len(okCases))
 	}
 
-	fmt.Printf("\n=== %s ===\n", mode)
+	fmt.Printf("\n=== correctionbench %s ===\n", mode)
+	fmt.Printf("spoke             %d/%d (%.0f%%)\n", spoke, len(results), 100*float64(spoke)/float64(len(results)))
+	fmt.Printf("silent turns      %d\n", silentN)
+	if len(lat) > 0 {
+		fmt.Printf("first audio       median %dms, p95 %dms (silent counted at timeout %dms)\n",
+			lat[len(lat)/2], lat[len(lat)*95/100], timeout.Milliseconds())
+	}
+	fmt.Printf("with-tool         %d turns, median %s\n", len(withTool), medianText(withTool))
+	fmt.Printf("without-tool      %d turns, median %s\n", len(withoutTool), medianText(withoutTool))
+	fmt.Printf("tool call seen    %d/%d\n", tool, len(results))
 	fmt.Printf("recall            %d/%d (%.0f%%)\n", caught, len(errCases), recall)
 	fmt.Printf("false positives   %d/%d correct sentences (%.0f%%)\n", falsePos, len(okCases), fpRate)
-	if len(lat) > 0 {
-		fmt.Printf("report latency    median %dms, p95 %dms\n", lat[len(lat)/2], lat[len(lat)*95/100])
+	fmt.Printf("read aloud        %d/%d\n", readAloud, len(results))
+}
+
+func medianText(vals []int64) string {
+	if len(vals) == 0 {
+		return "n/a"
 	}
+	return fmt.Sprintf("%dms", vals[len(vals)/2])
 }
