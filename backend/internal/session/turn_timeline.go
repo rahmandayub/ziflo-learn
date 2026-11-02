@@ -35,6 +35,11 @@ type turnTimeline struct {
 	audioAfterTool   bool
 	audioChunks      int
 	chunksBeforeTool int
+	// hadInterrupted marks that the provider flagged an interruption during
+	// this turn; suspectInterrupted marks that the client's own gate never
+	// fired for it (suspected echo/noise, not a real barge-in).
+	hadInterrupted     bool
+	suspectInterrupted bool
 	// audioAfterComplete reports that the first audio byte arrived after
 	// turnComplete. The turn still spoke: it must not count as silent.
 	audioAfterComplete bool
@@ -125,6 +130,23 @@ func (s *Session) noteTurnAudio() {
 	s.tlMu.Unlock()
 	if emit {
 		s.emitTimeline(tl)
+	}
+}
+
+// noteTurnInterrupted records a provider `interrupted` for the open turn.
+// The suspect flag is sticky: it reports whether ANY interruption this turn
+// lacked a matching client gate, so a turn with both a real barge-in and an
+// echo-triggered one still shows up as suspect.
+func (s *Session) noteTurnInterrupted(suspect bool) {
+	s.tlMu.Lock()
+	defer s.tlMu.Unlock()
+	tl := s.timeline
+	if tl == nil || tl.emitted {
+		return
+	}
+	tl.hadInterrupted = true
+	if suspect {
+		tl.suspectInterrupted = true
 	}
 }
 
@@ -220,6 +242,8 @@ func (s *Session) emitTimeline(tl *turnTimeline) {
 		"audio_after_complete", tl.audioAfterComplete,
 		"audio_chunks", tl.audioChunks,
 		"chunks_before_tool", tl.chunksBeforeTool,
+		"had_interrupted", tl.hadInterrupted,
+		"suspect_interrupted", tl.suspectInterrupted,
 		"silent", silent,
 		"turn_complete", !tl.turnCompleteAt.IsZero(),
 		"end_to_tool_ms", msBetween(tl.endAt, tl.toolCallAt),

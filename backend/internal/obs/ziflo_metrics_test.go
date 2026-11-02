@@ -27,6 +27,7 @@ func TestZifloMetricsAreRegistered(t *testing.T) {
 		"ziflo_turn_completed_total",
 		"ziflo_turn_silent_total",
 		"ziflo_turn_suppressed_total",
+		"ziflo_interrupted_suspect_total",
 		"ziflo_gemini_reconnects_total",
 		"ziflo_gemini_errors_total",
 		"ziflo_audio_chunks_dropped_total",

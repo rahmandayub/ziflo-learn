@@ -6,17 +6,18 @@ package obs
 type ZifloMetrics struct {
 	registry *Registry
 
-	sessionsActive  Metric
-	sessionsOpened  Metric
-	sessionDuration Metric
-	turnLatency     Metric
-	turnStarted     Metric
-	turnCompleted   Metric
-	turnSilent      Metric
-	turnSuppressed  Metric
-	reconnects      Metric
-	geminiErrors    Metric
-	chunksDropped   Metric
+	sessionsActive   Metric
+	sessionsOpened   Metric
+	sessionDuration  Metric
+	turnLatency      Metric
+	turnStarted      Metric
+	turnCompleted    Metric
+	turnSilent       Metric
+	turnSuppressed   Metric
+	interruptSuspect Metric
+	reconnects       Metric
+	geminiErrors     Metric
+	chunksDropped    Metric
 }
 
 // Latency buckets: the product SLO is "first audio within 2.5s", so the
@@ -39,18 +40,19 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		r = NoopRegistry()
 	}
 	return &ZifloMetrics{
-		registry:        r,
-		sessionsActive:  r.NewGauge("ziflo_sessions_active", "Live browser sessions."),
-		sessionsOpened:  r.NewCounter("ziflo_sessions_opened_total", "Sessions opened since start."),
-		sessionDuration: r.NewHistogram("ziflo_session_duration_seconds", "Session lifetime.", sessionDurationBuckets),
-		turnLatency:     r.NewHistogram("ziflo_turn_latency_seconds", "activityEnd to first output audio.", turnLatencyBuckets),
-		turnStarted:     r.NewCounter("ziflo_turn_started_total", "User turns started."),
-		turnCompleted:   r.NewCounter("ziflo_turn_completed_total", "User turns that produced output."),
-		turnSilent:      r.NewCounter("ziflo_turn_silent_total", "User turns that completed without audio."),
-		turnSuppressed:  r.NewCounter("ziflo_turn_suppressed_total", "Responses dropped for aborted turns."),
-		reconnects:      r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
-		geminiErrors:    r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
-		chunksDropped:   r.NewCounter("ziflo_audio_chunks_dropped_total", "Mic chunks dropped, by reason."),
+		registry:         r,
+		sessionsActive:   r.NewGauge("ziflo_sessions_active", "Live browser sessions."),
+		sessionsOpened:   r.NewCounter("ziflo_sessions_opened_total", "Sessions opened since start."),
+		sessionDuration:  r.NewHistogram("ziflo_session_duration_seconds", "Session lifetime.", sessionDurationBuckets),
+		turnLatency:      r.NewHistogram("ziflo_turn_latency_seconds", "activityEnd to first output audio.", turnLatencyBuckets),
+		turnStarted:      r.NewCounter("ziflo_turn_started_total", "User turns started."),
+		turnCompleted:    r.NewCounter("ziflo_turn_completed_total", "User turns that produced output."),
+		turnSilent:       r.NewCounter("ziflo_turn_silent_total", "User turns that completed without audio."),
+		turnSuppressed:   r.NewCounter("ziflo_turn_suppressed_total", "Responses dropped for aborted turns."),
+		interruptSuspect: r.NewCounter("ziflo_interrupted_suspect_total", "Provider interruptions with no matching client speech gate (suspected echo)."),
+		reconnects:       r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
+		geminiErrors:     r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
+		chunksDropped:    r.NewCounter("ziflo_audio_chunks_dropped_total", "Mic chunks dropped, by reason."),
 	}
 }
 
@@ -121,6 +123,17 @@ func (m *ZifloMetrics) TurnSuppressed() {
 		return
 	}
 	m.turnSuppressed.Inc()
+}
+
+// InterruptSuspect counts a provider interruption that arrived with no
+// matching client speech gate: the signature of echo or noise tripping the
+// provider's VAD. The suspect-to-total interruption ratio is the tripwire
+// for the false-barge-in loop (apology restarts with no real user speech).
+func (m *ZifloMetrics) InterruptSuspect() {
+	if m == nil {
+		return
+	}
+	m.interruptSuspect.Inc()
 }
 
 // GeminiReconnect counts a reconnect attempt.

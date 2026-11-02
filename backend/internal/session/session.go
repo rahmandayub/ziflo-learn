@@ -81,6 +81,16 @@ type Session struct {
 	// Gemini read loop and the browser read loop touch it concurrently.
 	tlMu     sync.Mutex
 	timeline *turnTimeline
+	// Barge-in accounting (suspected false barge-in). The client sends
+	// `interrupt` when its own speech gate fires while Kai speaks; Gemini
+	// emits `interrupted` on anything its VAD flags, including echo the
+	// client gate rejected. clientBargeIn is set by the former and cleared
+	// at each AI-turn close, so an `interrupted` with no matching client
+	// gate counts as suspect. Counts only — never audio or text.
+	interruptMu           sync.Mutex
+	clientBargeIn         bool
+	interruptCount        int
+	interruptSuspectCount int
 	// Resumption state: last token from SessionResumptionUpdate.
 	// Used for transparent reconnect when Google resets the connection
 	// (~10 minutes) without restarting context from scratch.
@@ -763,6 +773,7 @@ func (s *Session) Start() {
 			// playback. Dropping it during an aborted turn would leave Kai's
 			// audio playing with no owner.
 			log.Println("[SESSION] Received interruption from Gemini")
+			s.noteGeminiInterrupted()
 			s.sendClientMessage(gemini.ServerMessage{
 				Type: "interrupted",
 			})
@@ -992,6 +1003,7 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 				src = " source=" + s2
 			}
 		}
+		s.noteClientInterrupt()
 		log.Printf("[SESSION] User barge-in%s after %d chunks — streaming mic while AI speaks, Gemini will emit interrupted", src, s.inChunkCount)
 	}
 }
@@ -1075,10 +1087,74 @@ func (s *Session) writeClientFrame(msg gemini.ServerMessage) error {
 	return s.clientConn.WriteJSON(msg)
 }
 
+// noteClientInterrupt records that the client's own speech gate fired while
+// Kai spoke. The next provider `interrupted` for this AI turn is therefore a
+// real barge-in, not echo the gate rejected.
+func (s *Session) noteClientInterrupt() {
+	s.interruptMu.Lock()
+	defer s.interruptMu.Unlock()
+	s.clientBargeIn = true
+}
+
+// clearBargeInFlag closes the barge-in window at each AI-turn close, so the
+// next turn's `interrupted` starts unflagged.
+func (s *Session) clearBargeInFlag() {
+	s.interruptMu.Lock()
+	defer s.interruptMu.Unlock()
+	s.clientBargeIn = false
+}
+
+// interruptTotal reports how many provider `interrupted` frames this session
+// has seen. Guarded for concurrent read loops.
+func (s *Session) interruptTotal() int {
+	s.interruptMu.Lock()
+	defer s.interruptMu.Unlock()
+	return s.interruptCount
+}
+
+// interruptSuspectTotal reports how many of them had no matching client gate.
+func (s *Session) interruptSuspectTotal() int {
+	s.interruptMu.Lock()
+	defer s.interruptMu.Unlock()
+	return s.interruptSuspectCount
+}
+
+// noteGeminiInterrupted records one provider `interrupted` frame and reports
+// whether it is a suspected false barge-in: echo or noise that passed the
+// provider's VAD while the client's own gate stayed quiet. Per-session
+// counters always advance; the Warn line fires only for suspects. Counts and
+// ids only — never audio, never text.
+func (s *Session) noteGeminiInterrupted() bool {
+	s.interruptMu.Lock()
+	s.interruptCount++
+	total := s.interruptCount
+	suspect := !s.clientBargeIn
+	if suspect {
+		s.interruptSuspectCount++
+	}
+	suspectTotal := s.interruptSuspectCount
+	turn := s.currentTurnID()
+	s.interruptMu.Unlock()
+
+	if suspect {
+		s.metrics.InterruptSuspect()
+		s.log.Warn("turn.interrupted_suspect",
+			"turn_id", turn,
+			"interrupted_total", total,
+			"suspect_total", suspectTotal,
+		)
+	}
+	s.noteTurnInterrupted(suspect)
+	return suspect
+}
+
 // handleTurnComplete forwards Gemini's turn completion to the browser, echoing
 // the turn id so the client can pair its turn with the server's answer (TRC-3).
 // Split out of the callback so the echo is testable without a live socket.
 func (s *Session) handleTurnComplete() {
+	// Each AI turn closes the barge-in window: an `interrupted` that arrives
+	// later belongs to the next turn and starts unflagged.
+	s.clearBargeInFlag()
 	// turnComplete closes the aborted turn: stop suppressing from here.
 	if s.shouldDiscardResponse() {
 		s.logSuppressedReply("turn_complete")
