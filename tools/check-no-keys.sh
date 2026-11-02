@@ -16,7 +16,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # Tracked files only, so local backend/.env (ignored) never fails CI.
-files=$(git ls-files)
+# The script itself is excluded: it names the patterns it scans for.
+files=$(git ls-files | grep -v '^tools/check-no-keys.sh$')
 fail=0
 
 check() {
