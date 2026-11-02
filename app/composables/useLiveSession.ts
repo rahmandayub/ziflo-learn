@@ -97,7 +97,13 @@ export type ChatMsg = {
   // The turn this bubble belongs to (client-minted, echoed by the server).
   // Corrections and late transcript pieces attach by this id, never by
   // position, so an out-of-order arrival cannot land on the wrong bubble.
+  // Kai bubbles carry it too: answer text that arrives after a finalize
+  // (turn_complete, interruption) still belongs to the same turn.
   turnId?: number
+  // True when this Kai bubble was cut off by an interruption. The cut is
+  // marked visibly with an ellipsis; a restart afterwards continues this
+  // same bubble instead of opening an unrelated new one.
+  interrupted?: boolean
   // True once the turn's transcript has stopped moving. Grammar feedback is
   // held until then, so a correction can never describe a cut-off fragment.
   transcriptFinal?: boolean
@@ -480,6 +486,12 @@ function createLiveSession() {
   const INTERRUPT_MULT = 1.5
   const INTERRUPT_STREAK_NEEDED = 2 // ~160ms of loud voice
 
+  // Last turn id whose turn_complete was handled. The provider can repeat
+  // turnComplete for the same turn; a repeat must not re-finalize (and must
+  // never duplicate bubbles). Turn ids are monotonic, so equality means
+  // duplicate delivery.
+  let lastTurnCompleteId: number | null = null
+
   // Max transcript chars kept for live subtitle (prevents unbounded growth).
   let lastSpeaker = ''
 
@@ -587,6 +599,18 @@ function createLiveSession() {
     for (let i = messages.value.length - 1; i >= 0; i--) {
       const m = messages.value[i]
       if (m && m.role === 'user' && m.turnId === turnId) return m
+    }
+    return undefined
+  }
+
+  // Most recent Kai bubble carrying this turn id. Answer text that arrives
+  // after a finalize (turn_complete, interruption) reopens it instead of
+  // splitting one answer across several unrelated bubbles. Only a new turn
+  // id opens a new bubble.
+  const findKaiMessage = (turnId: number): ChatMsg | undefined => {
+    for (let i = messages.value.length - 1; i >= 0; i--) {
+      const m = messages.value[i]
+      if (m && m.role === 'kai' && !m.hidden && m.turnId === turnId) return m
     }
     return undefined
   }
@@ -856,6 +880,30 @@ function createLiveSession() {
       return
     }
 
+    // A Kai answer belongs to the turn it was generated for. When more text
+    // for the same turn arrives after a finalize (a late generation wave
+    // past turn_complete, or a restart after an interruption), it appends
+    // to the existing bubble — reopening it — instead of opening a new,
+    // unrelated bubble. Without a turn id (older server) the positional
+    // rule below applies as before.
+    if (role === 'kai' && turnId !== undefined) {
+      const owner = findKaiMessage(turnId)
+      if (owner) {
+        const sep = owner.text && !owner.text.endsWith(' ') ? ' ' : ''
+        let combined = owner.text + sep + text
+        if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
+        if (!owner.streaming) {
+          // Reopening a finalized bubble: a later turn_complete for this
+          // turn is a real finalize, not a duplicate delivery.
+          lastTurnCompleteId = null
+        }
+        owner.text = combined
+        owner.streaming = true
+        syncTranscript()
+        return
+      }
+    }
+
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === role && (last.streaming || role === 'user')) {
       if (last.text === '') {
@@ -883,7 +931,7 @@ function createLiveSession() {
         role,
         text: init,
         streaming: true,
-        turnId: role === 'user' ? (turnId ?? turnSeq) : undefined,
+        turnId: turnId ?? (role === 'user' ? turnSeq : undefined),
         feedbackStatus: role === 'user' ? 'pending' : undefined,
       })
       if (role === 'user') armTranscriptSettle(turnId ?? turnSeq)
@@ -906,11 +954,14 @@ function createLiveSession() {
     syncTranscript()
   }
 
-  // `interrupted` finalizes the cut-off Kai bubble in place (appends …).
+  // `interrupted` finalizes the cut-off Kai bubble in place (appends …) and
+  // marks it interrupted. It never opens a bubble by itself: a restart
+  // afterwards continues this same bubble (see the kai turnId rule above).
   const finalizeInterruptedKai = () => {
     for (const m of messages.value) {
       if (m.role === 'kai' && m.streaming) {
         m.streaming = false
+        m.interrupted = true
         if (m.text && !m.text.endsWith('…') && !m.text.endsWith('...')) m.text += '…'
       }
     }
@@ -1561,9 +1612,10 @@ function createLiveSession() {
         // so the next session starts clean instead of suppressing activityStart.
         activityOpen = false
         resetActivityClock()
-        cancelEmptyVoiceSweeper()
-        clearAllTurnTimers()
-        resetInterruptState()
+    cancelEmptyVoiceSweeper()
+    clearAllTurnTimers()
+    resetInterruptState()
+    lastTurnCompleteId = null
       }
       const handleFatalError = (message: string) => {
         cleanupMedia()
@@ -1713,6 +1765,13 @@ function createLiveSession() {
 
             case 'turn_complete':
               debug('turn.complete')
+              // Duplicate delivery for the same turn: already finalized, so
+              // there is nothing to do and no bubble may be touched.
+              if (typeof msg.turn_id === 'number' && msg.turn_id === lastTurnCompleteId) {
+                debugLog('reply.turn_complete_duplicate', `turn_id=${msg.turn_id}`)
+                break
+              }
+              if (typeof msg.turn_id === 'number') lastTurnCompleteId = msg.turn_id
               // The server echoes the id it acted on. If it differs from ours,
               // the two sides disagree about which turn this reply belongs to —
               // surface it instead of silently trusting the local counter.
