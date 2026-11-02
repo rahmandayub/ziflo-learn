@@ -118,4 +118,7 @@ eval-baseline: ## Rebuild baseline-v1.json from the saved v1 run (commit it if i
 eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
 	$(PY) -m unittest discover -s $(EVAL_DIR) -p 'test_*.py' -v
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test
+check-keys: ## Fail if key-shaped material appears in tracked files
+	./tools/check-no-keys.sh
+
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys

@@ -183,3 +183,23 @@ func TestRedactSecretsPatterns(t *testing.T) {
 		}
 	}
 }
+
+// A bare Gemini key (no `key=` prefix) must never survive the sink. This is
+// the shape a panic value or provider echo carries when there is no key to
+// match. Uses a long fake key so the test cannot be mistaken for a real one.
+func TestSinkNeverEmitsKeyShapedValues(t *testing.T) {
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf, true)
+	fakeKey := "AIza" + strings.Repeat("F", 31)
+
+	log.Error("session.error", "code", "upstream_error", "err", "dial failed with "+fakeKey+" in prose")
+	log.Info("x", "note", "saw "+fakeKey+" bare")
+
+	out := buf.String()
+	if strings.Contains(out, fakeKey) {
+		t.Errorf("key-shaped value leaked into log output: %s", out)
+	}
+	if !strings.Contains(out, "[REDACTED_API_KEY]") {
+		t.Errorf("bare key must be replaced with [REDACTED_API_KEY], got: %s", out)
+	}
+}

@@ -45,9 +45,17 @@ const redacted = "[REDACTED]"
 // they have no key to match, so they pass through this scrubber instead.
 var secretPattern = regexp.MustCompile(`(?i)(key|token|api_key|authorization)=[^&\s"']+`)
 
+// bareKeyPattern matches a bare Gemini API key with no `key=` prefix
+// (AIz... 35 chars). Real keys are long; the floor avoids matching words
+// like "authorized". Test fixtures use short placeholders (AIzaSECRET),
+// which this deliberately does not match -- the repo grep script covers
+// those separately.
+var bareKeyPattern = regexp.MustCompile(`AIza[0-9A-Za-z_-]{20,}`)
+
 // RedactSecrets strips credentials from a free-form string.
 func RedactSecrets(s string) string {
-	return secretPattern.ReplaceAllString(s, "$1=[REDACTED]")
+	s = secretPattern.ReplaceAllString(s, "$1=[REDACTED]")
+	return bareKeyPattern.ReplaceAllString(s, "[REDACTED_API_KEY]")
 }
 
 // Logger is the backend's logging surface. It wraps slog so callers get a small
