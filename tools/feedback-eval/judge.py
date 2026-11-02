@@ -155,6 +155,8 @@ def main():
                     help="also write a human-review CSV with this many random suggestions")
     ap.add_argument("--human-csv", default="", help="path for the human-review sheet")
     ap.add_argument("--seed", type=int, default=7, help="sampling seed for the human sheet")
+    ap.add_argument("--pace", type=float, default=4.0,
+                    help="seconds between judge requests (default 4.0, a real cadence)")
     a = ap.parse_args()
 
     api_key = os.environ.get("GEMINI_API_KEY", "")
@@ -184,8 +186,16 @@ def main():
     print(f"{len(todo)} suggestions to judge ({len(cache)} cached)")
 
     judged = []
+    last_call = 0.0
     with open(cache_path, "a", encoding="utf-8") as cache_f:
         for i, (r, g, s) in enumerate(todo, 1):
+            # Pace requests. Without this the judge outruns the same
+            # tokens-per-minute ceiling the eval harness hit, and a 429 gets
+            # recorded as a judge failure instead of a pacing problem.
+            if last_call:
+                wait = a.pace - (time.time() - last_call)
+                if wait > 0:
+                    time.sleep(wait)
             prompt = JUDGE_PROMPT.format(
                 original=g["text"], scenario=g.get("scenario", ""), level=g.get("level", ""),
                 register=s["register"], text=s["text"],
@@ -193,6 +203,7 @@ def main():
                 why_better=s["why_better"] or "(none given)",
             )
             parsed, err = call_judge(api_key, a.model, prompt)
+            last_call = time.time()
             rec = {
                 "id": r["id"], "text": s["text"], "register": s["register"],
                 "scenario": g.get("scenario", ""), "level": g.get("level", ""),
@@ -200,6 +211,9 @@ def main():
                 "error": err,
                 **(parsed or {}),
             }
+            if parsed and err:
+                # Never cache a retryable failure as a verdict.
+                parsed = None
             if parsed:
                 rec["mean"] = round(sum(parsed[ax] for ax in AXES) / len(AXES), 2)
                 cache_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
