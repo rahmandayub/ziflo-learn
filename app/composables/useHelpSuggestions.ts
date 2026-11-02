@@ -10,8 +10,9 @@ export interface HelpSuggestion {
   translation_id?: string
 }
 
-// The hint budget is a product threshold: it lives with the other limits.
-export { MAX_MANUAL_HINTS } from '../utils/correctionLimits.ts'
+// The hint budget is a product threshold: it lives with the other limits in
+// correctionLimits.ts. No re-export here: import from correctionLimits
+// directly to avoid duplicated export names.
 
 export const LEVEL_TIMEOUTS = {
   Beginner: 7000,

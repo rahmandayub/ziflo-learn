@@ -88,6 +88,14 @@ type Client struct {
 	//                    no scheduling knob because nothing else measured safe.
 	//   anything else -> the original blocking contract.
 	correctionMode string
+
+	// Dedup for Kai transcripts: gemini-3.8-live emits the same sentence
+	// via both modelTurn.parts[].text and outputTranscription.text. The
+	// read loop runs on one goroutine, but guard with a mutex so tests
+	// driving callbacks concurrently stay safe.
+	kaiMu       sync.Mutex
+	lastKaiText string
+	lastKaiAt   time.Time
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -126,6 +134,26 @@ func (c *Client) ResolvedScheduling() string {
 // nonBlockingCorrections reports whether the asynchronous contract is active.
 func (c *Client) nonBlockingCorrections() bool {
 	return c.correctionMode == "nonblocking"
+}
+
+// shouldForwardKaiText drops exact-duplicate Kai transcripts arriving from
+// the two parallel channels (modelTurn.parts[].text + outputTranscription).
+// Incremental streaming sends distinct prefixes, so only an identical repeat
+// within a short window is suppressed. Counts only, never text.
+func (c *Client) shouldForwardKaiText(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	c.kaiMu.Lock()
+	defer c.kaiMu.Unlock()
+	now := time.Now()
+	if trimmed == c.lastKaiText && now.Sub(c.lastKaiAt) < 10*time.Second {
+		return false
+	}
+	c.lastKaiText = trimmed
+	c.lastKaiAt = now
+	return true
 }
 
 // SetToolResponseDelay makes the tool acknowledgement wait before it is sent,
@@ -982,8 +1010,14 @@ func (c *Client) readLoop() {
 						c.logDebug("gemini.text_part", "chars", len(part.Text))
 						// Forward model text parts as transcript fallback when
 						// outputAudioTranscription is unsupported by the model.
-						if c.callbacks.OnTranscription != nil {
-							c.callbacks.OnTranscription("kai", part.Text)
+						// 3.8-live emits the same sentence via both channels,
+						// so dedup identical repeats to avoid doubled bubbles.
+						if c.shouldForwardKaiText(part.Text) {
+							if c.callbacks.OnTranscription != nil {
+								c.callbacks.OnTranscription("kai", part.Text)
+							}
+						} else {
+							c.logDebug("gemini.duplicate_transcript_suppressed", "chars", len(part.Text))
 						}
 					}
 				}
@@ -991,8 +1025,12 @@ func (c *Client) readLoop() {
 
 			if resp.ServerContent.OutputTranscription != nil && resp.ServerContent.OutputTranscription.Text != "" {
 				c.logDebug("gemini.output_transcript", "chars", len(resp.ServerContent.OutputTranscription.Text))
-				if c.callbacks.OnTranscription != nil {
-					c.callbacks.OnTranscription("kai", resp.ServerContent.OutputTranscription.Text)
+				if c.shouldForwardKaiText(resp.ServerContent.OutputTranscription.Text) {
+					if c.callbacks.OnTranscription != nil {
+						c.callbacks.OnTranscription("kai", resp.ServerContent.OutputTranscription.Text)
+					}
+				} else {
+					c.logDebug("gemini.duplicate_transcript_suppressed", "chars", len(resp.ServerContent.OutputTranscription.Text))
 				}
 			}
 

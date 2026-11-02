@@ -36,9 +36,8 @@ export interface TurnCorrection {
   saved: boolean
 }
 
-// Thresholds live in correctionLimits.ts (single source); re-exported here so
-// callers that only need the model keep one import.
-export { TRANSCRIPT_SETTLE_MS, CORRECTION_WINDOW_MS } from './correctionLimits.ts'
+// Thresholds live in correctionLimits.ts (single source). Import from there
+// directly to avoid duplicated export names across modules.
 
 export type CorrectionDecision =
   | { action: 'apply'; analysis: TurnAnalysis; reason: 'exact' | 'extended' | 'reanchored' }

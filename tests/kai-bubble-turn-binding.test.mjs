@@ -31,7 +31,7 @@ class FakeWebSocket {
 globalThis.WebSocket = FakeWebSocket
 
 const { useLiveSession } = await import('../app/composables/useLiveSession.ts')
-const { TRANSCRIPT_SETTLE_MS } = await import('../app/utils/correctionStore.ts')
+const { TRANSCRIPT_SETTLE_MS } = await import('../app/utils/correctionLimits.ts')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 test.after(() => restoreBrowser())

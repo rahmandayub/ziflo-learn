@@ -14,8 +14,8 @@ import {
   correctionCountLabel,
   categoryOccurrence,
   repeatMarker,
-  CORRECTION_WINDOW_MS,
 } from '../app/utils/correctionStore.ts'
+import { CORRECTION_WINDOW_MS } from '../app/utils/correctionLimits.ts'
 import { parseAndValidateAnalysis } from '../app/utils/analysisValidator.ts'
 
 const corrected = (original, correctedFull, errors) => ({

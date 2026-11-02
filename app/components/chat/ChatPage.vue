@@ -138,16 +138,16 @@ const onSendText = (text: string) => {
   sendText(text)
 }
 
-const isTypingTarget = (t: EventTarget | null) => {
+const isTextEntryTarget = (t: EventTarget | null) => {
   if (!(t instanceof HTMLElement)) return false
-  const el = t
-  if (el.id === 'micBtn') return false
-  const tag = (el.tagName || '').toUpperCase()
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true) return true
-  // Space on buttons/selects/links activates the control — never hijack it for PTT.
-  if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'A' || el.getAttribute('role') === 'button') return true
+  const tag = (t.tagName || '').toUpperCase()
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (t as HTMLElement).isContentEditable === true) return true
   return false
 }
+
+// Kept for text-entry guard. Space is locked to open-mic: even with a Hint
+// button focused, Space opens the mic (Enter still activates the button).
+const isTypingTarget = isTextEntryTarget
 
 const isInteractiveFocused = () => {
   const el = document.activeElement
@@ -165,20 +165,25 @@ const isMicDenied = computed(() => {
 
 // Space keydown/up: PTT only, never while typing in the input
 // (Space-in-input is a no-op) so typing spaces never keys the mic.
-// Also never hijacks Space on focused buttons/selects/links.
+// Space is locked to open-mic: a focused Hint/button never steals it
+// (Enter still activates buttons for keyboard access).
 const onKeyDown = (e: KeyboardEvent) => {
   if (e.code !== 'Space') return
   if (micMode.value !== 'push_to_talk') return
-  if (isTypingTarget(e.target)) return
-  if (isInteractiveFocused()) return
+  if (isTextEntryTarget(e.target)) return
   if (e.repeat) return
   e.preventDefault()
+  e.stopPropagation()
   pressTalk()
 }
 
 const onKeyUp = (e: KeyboardEvent) => {
   if (e.code !== 'Space') return
-  if (!isTypingTarget(e.target)) e.preventDefault()
+  if (micMode.value !== 'push_to_talk') return
+  if (isTextEntryTarget(e.target)) return
+  // Prevent the focused button's Space-click so mic-on never advances Hint.
+  e.preventDefault()
+  e.stopPropagation()
   // Tap mode: keyup must not stop the capture (that would make Space behave
   // like hold mode again). The next press toggles it off.
   releaseTalk()
@@ -290,9 +295,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             </button>
           </div>
 
-          <!-- Scaffolded Help Suggestions Bar: compact, auto-hides while recording -->
+          <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens -->
           <HelpSuggestionsBar
-            v-if="status !== 'idle' && status !== 'error' && screenState !== 'recording'"
+            v-if="status !== 'idle' && status !== 'error'"
             :suggestions="currentSuggestions"
             :stage="currentStage"
             :is-visible="isHelpVisible"

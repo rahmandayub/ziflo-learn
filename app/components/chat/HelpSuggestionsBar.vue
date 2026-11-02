@@ -61,7 +61,7 @@ const formatSuggestionText = (text: string) => {
   <div class="w-full flex flex-col items-center pointer-events-auto px-4 select-none max-w-[700px] mx-auto">
     <!-- Active suggestion display to say to Kai -->
     <div
-      v-if="activeReadText && screenState !== 'recording'"
+      v-if="activeReadText"
       class="mb-2 max-w-[680px] mx-auto w-full bg-emerald-50 border border-emerald-200 text-ink rounded-2xl px-4 py-2.5 shadow-xs flex items-center justify-between gap-3 animate-fade-in"
       role="region"
       aria-label="Sentence to say to Kai"
@@ -113,10 +113,11 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact hint panel anchored above mic: mb-6 keeps >=24px from mic button -->
+    <!-- Compact hint panel anchored above mic: mb-6 keeps >=24px from mic button. Stays mounted while recording (dimmed, layout-stable) so mic-on never collapses it. -->
     <div
-      v-if="isVisible && suggestions.length > 0 && screenState !== 'recording'"
+      v-if="isVisible && suggestions.length > 0"
       class="w-full max-w-[680px] mx-auto mb-6 bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 shadow-md space-y-2.5 animate-fade-in max-h-[28vh] overflow-y-auto"
+      :class="screenState === 'recording' ? 'opacity-90' : ''"
       role="region"
       aria-label="Suggested responses"
       aria-live="polite"
@@ -239,7 +240,7 @@ const formatSuggestionText = (text: string) => {
          hints are left; when the budget is spent the affordance stays visible
          but inert, with the reason on the label. -->
     <div
-      v-else-if="!activeReadText && screenState !== 'recording'"
+      v-else-if="!activeReadText"
       class="flex items-center justify-center min-h-[30px]"
     >
       <button

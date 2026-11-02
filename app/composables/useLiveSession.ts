@@ -5,10 +5,12 @@ import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/
 import {
   decideCorrection,
   createTurnCorrection,
-  CORRECTION_WINDOW_MS,
-  TRANSCRIPT_SETTLE_MS,
   type TurnCorrection,
 } from '~/utils/correctionStore'
+import {
+  CORRECTION_WINDOW_MS,
+  TRANSCRIPT_SETTLE_MS,
+} from '~/utils/correctionLimits'
 import { defaultMicMode } from '~/utils/micModePreference'
 import {
   nextPhase,
@@ -663,6 +665,7 @@ function createLiveSession() {
     delete target.correction
     delete target.turnCorrection
     delete target.feedback
+    delete target.analysis
   }
 
   const resolveFeedback = (turnId: number, payload: any) => {
@@ -670,6 +673,21 @@ function createLiveSession() {
     const analysis = parseAndValidateAnalysis(payload, target?.text || '')
     if (!analysis) {
       warn('analysis.invalid_payload', { turn_id: turnId })
+      // Invalid / contradictory payload must not leave the bubble spinning.
+      // No usable correction exists, so resolve consistently to good
+      // (or not_applicable for meta help requests).
+      if (target && target.feedbackStatus === 'pending') {
+        if (isMetaUtterance(target.text)) {
+          target.feedbackStatus = 'not_applicable'
+          target.transcriptFinal = true
+          delete target.correction
+          delete target.turnCorrection
+          delete target.feedback
+          delete target.analysis
+        } else {
+          applyGoodToTurn(turnId)
+        }
+      }
       return
     }
     if (analysis.status === 'not_applicable') {
@@ -678,7 +696,9 @@ function createLiveSession() {
         msg.feedbackStatus = 'not_applicable'
         msg.transcriptFinal = true
         delete msg.correction
+        delete msg.turnCorrection
         delete msg.feedback
+        delete msg.analysis
       }
       return
     }
@@ -714,7 +734,10 @@ function createLiveSession() {
         input_len: inputLen,
       })
       // A correction we cannot place must not leave the bubble spinning.
-      if (decision.reason !== 'no-op') applyGoodToTurn(turnId)
+      // Every drop except an empty transcript resolves to good so the
+      // outcome is consistent: no card == Looks good, never a stuck spinner.
+      // Empty transcripts stay hidden; they must not earn a Looks good chip.
+      if (decision.reason !== 'empty-transcript') applyGoodToTurn(turnId)
       return
     }
     applyCorrectionToTurn(
@@ -762,10 +785,16 @@ function createLiveSession() {
     }
     // No correction arrived within the window: resolve to "Looks good" only
     // when the session is already listening again (Kai answered). Never leave
-    // a spinner behind.
+    // a spinner behind. Route through the single good-path so analysis and
+    // legacy fields are always cleared together.
     if (msg.feedbackStatus === 'pending') {
-      if (isMetaUtterance(msg.text)) msg.feedbackStatus = 'not_applicable'
-      else msg.feedbackStatus = 'good'
+      if (isMetaUtterance(msg.text)) {
+        msg.feedbackStatus = 'not_applicable'
+        delete msg.correction
+        delete msg.turnCorrection
+        delete msg.feedback
+        delete msg.analysis
+      } else applyGoodToTurn(turnId)
     }
   }
 
@@ -831,8 +860,16 @@ function createLiveSession() {
         if (m.role === 'user' && !m.streaming && !m.correction && m.feedbackStatus === 'pending') {
           if (isMetaUtterance(m.text)) {
             m.feedbackStatus = 'not_applicable'
+            delete m.turnCorrection
+            delete m.feedback
+            delete m.analysis
+          } else if (m.turnId !== undefined) {
+            applyGoodToTurn(m.turnId)
           } else {
             m.feedbackStatus = 'good'
+            delete m.turnCorrection
+            delete m.feedback
+            delete m.analysis
           }
         }
       }
@@ -889,6 +926,16 @@ function createLiveSession() {
     if (role === 'kai' && turnId !== undefined) {
       const owner = findKaiMessage(turnId)
       if (owner) {
+        const incoming = (text || '').trim()
+        const current = (owner.text || '').trim()
+        // Backend already dedups modelTurn.text vs outputTranscription, but
+        // an identical repeat can still arrive (retry / resumed session).
+        // Appending it verbatim doubles the sentence, so skip exact dupes.
+        if (incoming && (incoming === current || current.endsWith(incoming))) {
+          if (!owner.streaming) owner.streaming = true
+          syncTranscript()
+          return
+        }
         const sep = owner.text && !owner.text.endsWith(' ') ? ' ' : ''
         let combined = owner.text + sep + text
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
@@ -914,6 +961,14 @@ function createLiveSession() {
         // An empty user placeholder just got its transcript: no sweep needed.
         if (role === 'user') cancelEmptyVoiceSweeper()
       } else {
+        if (role === 'kai') {
+          const incomingKai = (text || '').trim()
+          const currentKai = (last.text || '').trim()
+          if (incomingKai && (incomingKai === currentKai || currentKai.endsWith(incomingKai))) {
+            syncTranscript()
+            return
+          }
+        }
         const sep = last.text && !last.text.endsWith(' ') ? ' ' : ''
         let combined = last.text + sep + text
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
@@ -1816,8 +1871,16 @@ function createLiveSession() {
                   if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
                     if (isMetaUtterance(m.text)) {
                       m.feedbackStatus = 'not_applicable'
+                      delete m.turnCorrection
+                      delete m.feedback
+                      delete m.analysis
+                    } else if (m.turnId !== undefined) {
+                      applyGoodToTurn(m.turnId)
                     } else {
                       m.feedbackStatus = 'good'
+                      delete m.turnCorrection
+                      delete m.feedback
+                      delete m.analysis
                     }
                   }
                 }
