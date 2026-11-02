@@ -32,6 +32,11 @@ const en: Messages = {
   // --- Grammar feedback in the chat bubble --------------------------------
   'chat.checking': 'Checking…',
   'chat.looksGood': 'Looks good',
+  // No verdict was produced for this turn (the feedback step did not run or
+  // produced nothing usable). Deliberately neutral: it must never read as a
+  // pass, because we do not know whether the sentence was correct.
+  'chat.feedbackUnavailable': 'Feedback unavailable',
+  'chat.feedbackUnavailableHint': 'Feedback could not be checked for this turn. Your sentence was not marked correct or wrong.',
   'chat.speakingSkeleton': '{persona} is speaking…',
   'chat.voiceNote': 'Voice note',
 

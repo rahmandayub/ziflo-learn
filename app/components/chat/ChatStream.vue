@@ -227,7 +227,7 @@ onMounted(() => {
                 </template>
 
                 <div
-                  v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction)"
+                  v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction) || msg.feedbackStatus === 'unavailable'"
                   class="self-end mt-1.5 pt-0.5 flex items-center min-h-[18px]"
                 >
                   <div
@@ -241,6 +241,21 @@ onMounted(() => {
                       <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                     </svg>
                     <span>{{ t('chat.checking') }}</span>
+                  </div>
+                  <!-- Neutral, not a pass. No verdict exists for this turn, so
+                       the chip must not imply the sentence was correct. -->
+                  <div
+                    v-else-if="msg.feedbackStatus === 'unavailable'"
+                    class="flex items-center gap-1 text-xs font-semibold text-ink-muted bg-surface-soft px-2 py-0.5 rounded-full border border-border/70"
+                    :title="t('chat.feedbackUnavailableHint')"
+                    :aria-label="t('chat.feedbackUnavailableHint')"
+                  >
+                    <svg class="w-3 h-3 text-ink-muted stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" stroke-linecap="round" />
+                      <path d="M12 8v5" stroke-linecap="round" />
+                      <path d="M12 16.5v.01" stroke-linecap="round" />
+                    </svg>
+                    <span>{{ t('chat.feedbackUnavailable') }}</span>
                   </div>
                   <div
                     v-else-if="msg.feedbackStatus === 'good' && !msg.correction"

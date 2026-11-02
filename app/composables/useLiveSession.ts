@@ -1,7 +1,14 @@
 import { ref, computed, watch } from 'vue'
 import { useAudioRecorder } from './useAudioRecorder'
 import { useAudioPlayer } from './useAudioPlayer'
-import { parseAndValidateAnalysis, isMetaUtterance, type TurnAnalysis } from '~/utils/analysisValidator'
+import {
+  parseAndValidateAnalysis,
+  isMetaUtterance,
+  parseEnhancement,
+  type TurnAnalysis,
+  type TurnEnhancement,
+  type EnhancementAlternative,
+} from '~/utils/analysisValidator'
 import {
   decideCorrection,
   createTurnCorrection,
@@ -38,7 +45,17 @@ export type MicMode = 'open_mic' | 'push_to_talk' | 'text'
 // Gesture for push_to_talk. Orthogonal to MicMode on purpose: the turn state
 // machine keys off isTalking edges, so tap mode reuses it verbatim.
 export type TalkTrigger = 'hold' | 'tap'
-export type FeedbackStatus = 'pending' | 'good' | 'corrected' | 'not_applicable'
+export type FeedbackStatus =
+  | 'pending'
+  | 'good'
+  | 'corrected'
+  | 'not_applicable'
+  // The feedback step produced no verdict: the tool never fired, the payload
+  // was empty, or it never arrived inside the window. This is deliberately
+  // NOT 'good' — showing "Looks good" here would tell the learner their
+  // sentence was correct when we simply do not know. The panel renders this
+  // as a neutral, silent marker.
+  | 'unavailable'
 
 export const TALK_TRIGGER_KEY = 'ziflo.talkTrigger'
 // Only an explicit voice-mode choice is persisted. 'text' never is.
@@ -128,7 +145,15 @@ export type ChatMsg = {
   feedbackDismissed?: boolean
   feedbackStatus?: FeedbackStatus
   assisted?: boolean
+  // Enhancement layer (feedback profile v2). Present even when the sentence is
+  // grammatically correct: it answers "would a native speaker say it this way?"
+  // rather than "is it wrong?". Absent on the v1 payload, so old servers render
+  // exactly as before.
+  enhancement?: TurnEnhancement
 }
+
+/** One register-specific rewrite of the learner's own sentence. */
+export type { EnhancementAlternative }
 
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
   {
@@ -668,14 +693,39 @@ function createLiveSession() {
     delete target.analysis
   }
 
+  // applyUnavailableToTurn resolves a turn for which no verdict exists.
+  //
+  // It is the honest counterpart to applyGoodToTurn: both clear the spinner,
+  // but only this one avoids asserting that the sentence was correct. Reached
+  // when the feedback step produced nothing — no tool call, an empty payload,
+  // or nothing inside the correction window — which the eval harness now
+  // counts as a reliability event rather than a detection miss.
+  const applyUnavailableToTurn = (turnId: number, reason: string) => {
+    const target = findTurnMessage(turnId)
+    if (!target) return
+    target.feedbackStatus = 'unavailable'
+    target.transcriptFinal = true
+    delete target.correction
+    delete target.turnCorrection
+    delete target.feedback
+    delete target.analysis
+    // Counts only, never text (LOG-19). This is the production signal for how
+    // often the pipeline drops a verdict.
+    info('feedback.unavailable', { turn_id: turnId, reason })
+  }
+
   const resolveFeedback = (turnId: number, payload: any) => {
     const target = findTurnMessage(turnId)
+    // Enhancement (v2) is parsed before the correction verdict: it must attach
+    // even when the sentence is correct, which is precisely the case the v1
+    // "good" path would otherwise erase.
+    const enhancement = parseEnhancement(payload)
+    if (target && enhancement) target.enhancement = enhancement
     const analysis = parseAndValidateAnalysis(payload, target?.text || '')
     if (!analysis) {
       warn('analysis.invalid_payload', { turn_id: turnId })
-      // Invalid / contradictory payload must not leave the bubble spinning.
-      // No usable correction exists, so resolve consistently to good
-      // (or not_applicable for meta help requests).
+      // Invalid / contradictory payload must not leave the bubble spinning,
+      // and must not claim the sentence was correct: we have no verdict.
       if (target && target.feedbackStatus === 'pending') {
         if (isMetaUtterance(target.text)) {
           target.feedbackStatus = 'not_applicable'
@@ -685,7 +735,7 @@ function createLiveSession() {
           delete target.feedback
           delete target.analysis
         } else {
-          applyGoodToTurn(turnId)
+          applyUnavailableToTurn(turnId, 'invalid_payload')
         }
       }
       return
@@ -733,11 +783,13 @@ function createLiveSession() {
         model_spans: analysis.errors.length,
         input_len: inputLen,
       })
-      // A correction we cannot place must not leave the bubble spinning.
-      // Every drop except an empty transcript resolves to good so the
-      // outcome is consistent: no card == Looks good, never a stuck spinner.
-      // Empty transcripts stay hidden; they must not earn a Looks good chip.
-      if (decision.reason !== 'empty-transcript') applyGoodToTurn(turnId)
+      // A correction we cannot place must not leave the bubble spinning, but
+      // it must not claim the sentence was correct either: the model reported
+      // an error and we failed to anchor it, so we genuinely do not know.
+      // Empty transcripts stay hidden; they must not earn any chip at all.
+      if (decision.reason !== 'empty-transcript') {
+        applyUnavailableToTurn(turnId, 'correction_dropped:' + decision.reason)
+      }
       return
     }
     applyCorrectionToTurn(
@@ -783,10 +835,10 @@ function createLiveSession() {
       if (findTurnMessage(turnId)?.feedbackStatus === 'pending') armTranscriptSettle(turnId)
       return
     }
-    // No correction arrived within the window: resolve to "Looks good" only
-    // when the session is already listening again (Kai answered). Never leave
-    // a spinner behind. Route through the single good-path so analysis and
-    // legacy fields are always cleared together.
+    // No feedback arrived inside the window. Never leave a spinner behind,
+    // but do not invent a verdict either: silence means we do not know, not
+    // that the sentence was correct. The old behaviour resolved to "Looks
+    // good", which is exactly the false reassurance the eval flagged.
     if (msg.feedbackStatus === 'pending') {
       if (isMetaUtterance(msg.text)) {
         msg.feedbackStatus = 'not_applicable'
@@ -794,7 +846,7 @@ function createLiveSession() {
         delete msg.turnCorrection
         delete msg.feedback
         delete msg.analysis
-      } else applyGoodToTurn(turnId)
+      } else applyUnavailableToTurn(turnId, 'no_feedback_in_window')
     }
   }
 
@@ -853,7 +905,9 @@ function createLiveSession() {
     if (!text) return
     const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
 
-    // When Kai responds, remove any untranscribed user voice note bubble
+    // When Kai responds, remove any untranscribed user voice note bubble.
+    // A reply is not a verdict: if no feedback arrived for the turn, resolve
+    // it as unavailable rather than inferring that the sentence was correct.
     if (role === 'kai') {
       dropEmptyVoicePlaceholders()
       for (const m of messages.value) {
@@ -864,9 +918,9 @@ function createLiveSession() {
             delete m.feedback
             delete m.analysis
           } else if (m.turnId !== undefined) {
-            applyGoodToTurn(m.turnId)
+            applyUnavailableToTurn(m.turnId, 'kai_replied_without_feedback')
           } else {
-            m.feedbackStatus = 'good'
+            m.feedbackStatus = 'unavailable'
             delete m.turnCorrection
             delete m.feedback
             delete m.analysis
@@ -1885,9 +1939,9 @@ function createLiveSession() {
                       delete m.feedback
                       delete m.analysis
                     } else if (m.turnId !== undefined) {
-                      applyGoodToTurn(m.turnId)
+                      applyUnavailableToTurn(m.turnId, 'turn_complete_without_feedback')
                     } else {
-                      m.feedbackStatus = 'good'
+                      m.feedbackStatus = 'unavailable'
                       delete m.turnCorrection
                       delete m.feedback
                       delete m.analysis

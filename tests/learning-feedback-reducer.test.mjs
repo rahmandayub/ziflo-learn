@@ -12,11 +12,14 @@ test('useLiveSession handles learning_feedback message type and not_applicable s
     'useLiveSession must handle learning_feedback message type'
   )
 
-  // Must support not_applicable in FeedbackStatus
+  // Must support not_applicable in FeedbackStatus. 'unavailable' is also
+  // required: a turn with no verdict must be representable without claiming
+  // the sentence was correct. The union is annotated, so allow comment text
+  // between members.
   assert.match(
     code,
-    /FeedbackStatus\s*=\s*['"]pending['"]\s*\|\s*['"]good['"]\s*\|\s*['"]corrected['"]\s*\|\s*['"]not_applicable['"]/,
-    'FeedbackStatus must include not_applicable'
+    /FeedbackStatus\s*=[\s\S]{0,300}?['"]pending['"][\s\S]{0,300}?['"]not_applicable['"][\s\S]{0,900}?['"]unavailable['"]/,
+    'FeedbackStatus must include not_applicable and unavailable'
   )
 
   // Must attach to the latest user message
