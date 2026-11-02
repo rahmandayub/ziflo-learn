@@ -71,6 +71,23 @@ const en: Messages = {
   'micMode.open_mic': 'Hands-free: just speak. The turn ends on its own after a pause.',
   'micMode.push_to_talk': 'Hold the mic (or Space) while you speak, release to send.',
   'micMode.text': 'Type your replies instead of speaking.',
+
+  // --- Error states (offline / server / not-found) ------------------------
+  // Headlines are plain-language outcomes, never raw codes. Bodies state
+  // what was preserved + the next step.
+  'error.offline.title': "You're offline",
+  'error.offline.body': 'Check your connection. Your conversation is saved and will reconnect automatically.',
+  'error.offline.banner': "You're offline — editing is paused",
+  'error.server.title': 'Something went wrong on our end',
+  'error.server.body': "We're working on it. Your chat is safe.",
+  'error.notfound.title': "This page doesn't exist",
+  'error.notfound.body': "It may have moved, or the link is broken. Let's get you back to Kai.",
+  'error.retry': 'Try Again',
+  'error.retrying': 'Retrying…',
+  'error.goHome': 'Go to Homepage',
+  'error.backToStart': 'Back to Start',
+  'error.details': 'Details',
+  'error.offline.retryHint': 'Retry now, or stay — we reconnect when you are back online.',
 }
 
 const catalogues: Record<string, Messages> = { en }

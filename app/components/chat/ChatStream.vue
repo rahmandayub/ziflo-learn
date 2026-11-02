@@ -133,6 +133,7 @@ onMounted(() => {
     >
       <div v-if="messages.length === 0" class="flex flex-col items-start" aria-label="Connecting">
         <div
+          v-if="status !== 'error'"
           class="bg-white px-5 py-4 rounded-[26px] max-w-[85%] sm:max-w-[75%] shadow-md border border-ink/10 flex items-center space-x-2"
           aria-label="Connecting"
         >

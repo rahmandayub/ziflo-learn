@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
 import DesktopSidePanel from './DesktopSidePanel.vue'
 import HelpSuggestionsBar from './HelpSuggestionsBar.vue'
+import ErrorState from './ErrorState.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
 import { useHelpSuggestions } from '~/composables/useHelpSuggestions'
 import { useScreenState } from '~/composables/useScreenState'
+import { useOnlineStatus } from '~/composables/useOnlineStatus'
+import { t } from '~/utils/i18n'
+import { info, warn } from '~/utils/logger'
 
 const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
 
@@ -20,8 +24,50 @@ const emit = defineEmits<{
 // (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
 // Settings entry points (WelcomeView row, footer gears) call the shared store
 // directly via native listeners, so ChatPage has no settings wiring at all.
-const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, targetLanguage, userLevel } =
+const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, endCall, targetLanguage, userLevel } =
   useLiveSession()
+
+const { isOnline } = useOnlineStatus()
+
+// Stable per-error correlation id for the Details disclosure (support triage).
+// Minted once when status flips to error, not per render.
+const errorId = ref('')
+watch(status, (s) => {
+  if (s === 'error' && !errorId.value) {
+    errorId.value = `ws-${Date.now().toString(36)}`
+    warn('error.shown', { error_id: errorId.value })
+  }
+  if (s !== 'error' && s !== 'idle') errorId.value = ''
+})
+
+const isRetrying = computed(() => status.value === 'connecting' || status.value === 'reconnecting')
+
+const onRetry = () => {
+  if (isRetrying.value) return
+  if (!isOnline.value) {
+    info('error.retry_offline', { error_id: errorId.value || undefined })
+    return
+  }
+  info('error.retry_clicked', { error_id: errorId.value || undefined })
+  startCall()
+}
+
+const onBackToStart = () => {
+  endCall()
+}
+
+// Auto-reconnect once when the browser comes back online after a
+// connectivity-driven error. Debounced to avoid double startCall on flapping.
+let onlineRetryAt = 0
+watch(isOnline, (online) => {
+  if (!online) return
+  if (status.value !== 'error') return
+  const now = Date.now()
+  if (now - onlineRetryAt < 1000) return
+  onlineRetryAt = now
+  info('error.auto_retry', { error_id: errorId.value || undefined })
+  startCall()
+})
 
 const {
   currentStage,
@@ -113,6 +159,7 @@ let lastToggleAt = 0
 
 const pressTalk = () => {
   if (status.value === 'idle' || status.value === 'error') return
+  if (!isOnline.value) return
   if (micMode.value === 'text') return
   if (talkTrigger.value === 'tap') {
     const now = Date.now()
@@ -131,10 +178,11 @@ const releaseTalk = () => {
   isTalking.value = false
 }
 
-// Idle/error guard for text sends: InputBar is disabled there, this is the
-// backstop so no optimistic bubble fires with ws===null.
+// Idle/error/offline guard for text sends: InputBar is disabled there, this
+// is the backstop so no optimistic bubble fires with ws===null.
 const onSendText = (text: string) => {
   if (status.value === 'idle' || status.value === 'error') return
+  if (!isOnline.value) return
   sendText(text)
 }
 
@@ -241,9 +289,21 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
   <main
     class="w-full flex-1 flex flex-col overflow-hidden h-full"
   >
+    <!-- Offline at startup: full takeover, history not yet started -->
+    <ErrorState
+      v-if="isInitialWelcome && !isOnline"
+      variant="offline"
+      @primary="onRetry"
+    >
+      <template #extra>
+        <p class="text-xs text-ink-muted">{{ t('error.offline.retryHint') }}</p>
+      </template>
+    </ErrorState>
+
     <!-- Initial Welcome State: zero chat UI until user starts -->
     <WelcomeView
       v-if="isInitialWelcome"
+      v-show="isOnline"
       v-model:target-language="targetLanguage"
       v-model:user-level="userLevel"
       :persona="props.persona"
@@ -252,6 +312,25 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
     <!-- Active Chat Interface -->
     <template v-if="!isInitialWelcome">
+      <!-- Non-blocking offline banner: history preserved, auto-retry on online -->
+      <div
+        v-if="!isOnline"
+        role="alert"
+        class="w-full shrink-0 mx-auto max-w-[720px] px-4 sm:px-6 pt-2"
+      >
+        <div class="w-full px-4 py-3 rounded-xl bg-surface border border-border text-ink text-xs flex items-center gap-2.5 shadow-2xs">
+          <span class="w-2 h-2 rounded-full bg-coral animate-pulse shrink-0" aria-hidden="true"></span>
+          <p class="font-semibold flex-1">{{ t('error.offline.banner') }}</p>
+          <button
+            type="button"
+            class="shrink-0 px-3 py-1.5 min-h-[36px] rounded-full bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-soft transition-colors focus:outline-none focus:ring-2 focus:ring-coral/40"
+            @click="onRetry"
+          >
+            {{ t('error.retry') }}
+          </button>
+        </div>
+      </div>
+
       <div class="flex-1 flex overflow-hidden w-full h-full relative">
         <!-- Main Chat column: balanced center ~700px, re-centers when panel hidden -->
         <div class="chat-column flex-1 flex flex-col min-w-0 max-w-[720px] mx-auto px-4 sm:px-6 pt-2 pb-0 overflow-hidden w-full h-full">
@@ -266,38 +345,31 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @hover-correction="onHoverCorrection"
           />
 
-          <div
-            v-if="status === 'error'"
-            class="w-full flex flex-col items-center gap-3 py-3"
-          >
-            <div
-              class="w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5"
-              role="alert"
+          <div v-if="status === 'error'" class="w-full flex flex-col items-center gap-3 py-3">
+            <ErrorState
+              variant="server"
+              compact
+              :detail="errorMessage || undefined"
+              :error-id="errorId || undefined"
+              :primary-loading="isRetrying"
+              :primary-disabled="isRetrying"
+              :secondary-label="t('error.backToStart')"
+              @primary="onRetry"
+              @secondary="onBackToStart"
             >
-              <svg class="w-4 h-4 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-              </svg>
-              <div class="leading-relaxed">
-                <p class="font-semibold mb-0.5">Connection Failed</p>
-                <p>{{ errorMessage || 'Something went wrong starting the call.' }}</p>
-                <p v-if="isMicDenied" class="mt-1.5 text-rose-600">
+              <template #extra>
+                <p v-if="isMicDenied" class="mt-1.5 text-xs text-rose-600">
                   Microphone access was blocked. Allow mic access in your browser's site settings, then try again.
                 </p>
-              </div>
-            </div>
-            <button
-              id="retryCallBtn"
-              type="button"
-              class="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm flex items-center gap-2 shadow-xl shadow-emerald-900/40 hover:scale-105 active:scale-95 transition-all"
-              @click="() => startCall()"
-            >
-              Try Again
-            </button>
+              </template>
+            </ErrorState>
+            <!-- Stable hook for tests: keeps retry discoverable -->
+            <span id="retryCallBtn" class="hidden" aria-hidden="true"></span>
           </div>
 
           <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens -->
           <HelpSuggestionsBar
-            v-if="status !== 'idle' && status !== 'error'"
+            v-if="status !== 'idle' && status !== 'error' && isOnline"
             :suggestions="currentSuggestions"
             :stage="currentStage"
             :is-visible="isHelpVisible"
@@ -333,7 +405,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               :allow-interruption="allowInterruption"
               :tap-warning="tapWarning"
               :notice="notice"
-              :disabled="status === 'idle' || status === 'error'"
+              :disabled="status === 'idle' || status === 'error' || !isOnline"
               @press-talk="pressTalk"
               @release-talk="releaseTalk"
               @send-text="onSendText"

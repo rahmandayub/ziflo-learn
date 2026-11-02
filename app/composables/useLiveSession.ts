@@ -1684,6 +1684,16 @@ function createLiveSession() {
       const handleFatalError = (message: string) => {
         cleanupMedia()
         isTalking.value = false
+        // No placeholder bubbles on error: drop empty voice captures, freeze
+        // any half-streamed bubble in place, and clear pending spinners so no
+        // "Voice note" pill, connecting skeleton content, or "Checking…"
+        // lingers under the error card. Real text is preserved.
+        dropEmptyVoicePlaceholders()
+        for (const m of messages.value) {
+          m.streaming = false
+          if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
+        }
+        syncTranscript()
         if (ws) {
           const sock = ws
           ws = null
@@ -1929,6 +1939,13 @@ function createLiveSession() {
         const wasActive = prev === 'connecting' || prev === 'reconnecting' || prev === 'listening'
         if (wasActive || sockWasOurs) {
           // Unexpected drop (not user hangup via endCall which nulls ws first).
+          // Same rule as fatal errors: no placeholder bubbles under the card.
+          dropEmptyVoicePlaceholders()
+          for (const m of messages.value) {
+            m.streaming = false
+            if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
+          }
+          syncTranscript()
           status.value = 'error'
           statusMessage.value = ''
           if (!errorMessage.value) {
@@ -1958,6 +1975,12 @@ function createLiveSession() {
         ws = null
       }
       isTalking.value = false
+      dropEmptyVoicePlaceholders()
+      for (const m of messages.value) {
+        m.streaming = false
+        if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
+      }
+      syncTranscript()
       status.value = 'error'
       statusMessage.value = ''
       errorMessage.value = msg
