@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // EnhancementTrigger decides whether the enhancement pass runs for a turn.
@@ -103,6 +105,11 @@ type EnhancementRequest struct {
 	Text     string
 	Scenario string
 	Level    string
+	// CorrectionStatus is layer 1's verdict for this turn. It is used by the
+	// validator, not the prompt: whether a low naturalness score is a separate
+	// obligation depends on whether the correction already rewrote the
+	// sentence.
+	CorrectionStatus string
 }
 
 // EnhancementResult is the parsed layer-2 output plus timing for telemetry.
@@ -112,6 +119,109 @@ type EnhancementResult struct {
 	// Err is non-nil when the pass failed. Callers degrade silently: the
 	// correction is already on screen and must not be disturbed.
 	Err error
+	// Retried is true when the first payload violated a rule and a repair was
+	// attempted. ValidatorFailure is true when the repair did not fix it and
+	// the enhancement was dropped. Both are telemetry, never user-visible.
+	Retried          bool
+	ValidatorFailure bool
+	ValidatorRule    EnhancementRule
+}
+
+// AnalyzeEnhancement runs the layer-2 pass against its own short-lived Live
+// session. It is called from a goroutine, never from the audio path.
+//
+// The timeout is deliberately generous relative to the measured 1.3s median:
+// this call is off the critical path, so waiting is cheaper than retrying, and
+// a timeout degrades to "no enhancement" rather than to a wrong correction.
+//
+// `correctionStatus` feeds the validator: whether a low naturalness score is a
+// separate obligation depends on whether layer 1 already rewrote the sentence.
+func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest) EnhancementResult {
+	start := time.Now()
+	if c.profileFor() != FeedbackProfileV2 {
+		return EnhancementResult{Err: ErrEnhancementDisabled}
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		return EnhancementResult{Err: errors.New("empty text")}
+	}
+	// Defense in depth: the dispatch policy already skips help requests, but
+	// the analyzer must not produce a style critique for "What?" even if a
+	// caller reaches it directly. Measured before adding this: "What?" in a
+	// customer-service scenario came back with two register alternatives.
+	if req.CorrectionStatus == "not_applicable" {
+		return EnhancementResult{Err: errors.New("not applicable turn")}
+	}
+	conn, err := c.dialLive(ctx)
+	if err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	defer conn.Close()
+
+	setup := BidiSetupMessage{Setup: SetupConfig{
+		Model:             c.model,
+		Tools:             buildEnhancementTools(),
+		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level)}}},
+		GenerationConfig:  &GenerationConfig{ResponseModalities: []string{"AUDIO"}},
+	}}
+	if err := conn.WriteJSON(setup); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	if err := awaitSetup(ctx, conn); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	if err := conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": req.Text}}); err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	lat := time.Since(start).Milliseconds()
+	if err != nil {
+		return EnhancementResult{LatencyMS: lat, Err: err}
+	}
+	enh := ParseEnhancementArgs(args)
+
+	// Validate, then repair once if a rule was broken.
+	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus); v != nil {
+		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule}
+		repaired, repairErr := c.repairEnhancement(ctx, conn, v)
+		res.LatencyMS = time.Since(start).Milliseconds()
+		if repairErr != nil || repaired == nil {
+			// The repair failed: degrade to no enhancement. The correction is
+			// already on screen; a broken enhancement is worse than none.
+			res.ValidatorFailure = true
+			return res
+		}
+		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus); v2 != nil {
+			res.ValidatorFailure = true
+			res.ValidatorRule = v2.Rule
+			return res
+		}
+		res.Enhancement = repaired
+		return res
+	}
+
+	if enh == nil {
+		return EnhancementResult{LatencyMS: lat, Err: errors.New("empty enhancement payload")}
+	}
+	return EnhancementResult{Enhancement: enh, LatencyMS: lat}
+}
+
+// repairEnhancement sends ONE targeted repair turn on the same session.
+//
+// Reusing the session is what makes the retry affordable: a fresh session
+// would pay the ~700 ms setup handshake again, which is most of the cost of
+// the whole pass. The model already has the sentence and its own previous
+// answer in context, so the repair only has to correct the named rule.
+func (c *Client) repairEnhancement(ctx context.Context, conn *websocket.Conn, v *EnhancementViolation) (*Enhancement, error) {
+	if err := conn.WriteJSON(map[string]any{
+		"realtimeInput": map[string]any{"text": RepairInstruction(v)},
+	}); err != nil {
+		return nil, fmtErr("repair write", err)
+	}
+	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	if err != nil {
+		return nil, fmtErr("repair", err)
+	}
+	return ParseEnhancementArgs(args), nil
 }
 
 // BuildEnhancementPrompt is the whole system instruction for the layer-2 call.
@@ -202,53 +312,6 @@ func buildEnhancementTools() []Tool {
 // ErrEnhancementDisabled is returned when the profile or trigger turns layer 2
 // off. Callers treat it as "nothing to do", never as a failure.
 var ErrEnhancementDisabled = errors.New("enhancement disabled")
-
-// AnalyzeEnhancement runs the layer-2 pass against its own short-lived Live
-// session. It is called from a goroutine, never from the audio path.
-//
-// The timeout is deliberately generous relative to the measured 1.3s median:
-// this call is off the critical path, so waiting is cheaper than retrying, and
-// a timeout degrades to "no enhancement" rather than to a wrong correction.
-func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest) EnhancementResult {
-	start := time.Now()
-	if c.profileFor() != FeedbackProfileV2 {
-		return EnhancementResult{Err: ErrEnhancementDisabled}
-	}
-	if strings.TrimSpace(req.Text) == "" {
-		return EnhancementResult{Err: errors.New("empty text")}
-	}
-	conn, err := c.dialLive(ctx)
-	if err != nil {
-		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
-	}
-	defer conn.Close()
-
-	setup := BidiSetupMessage{Setup: SetupConfig{
-		Model:             c.model,
-		Tools:             buildEnhancementTools(),
-		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level)}}},
-		GenerationConfig:  &GenerationConfig{ResponseModalities: []string{"AUDIO"}},
-	}}
-	if err := conn.WriteJSON(setup); err != nil {
-		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
-	}
-	if err := awaitSetup(ctx, conn); err != nil {
-		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
-	}
-	if err := conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": req.Text}}); err != nil {
-		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
-	}
-	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
-	lat := time.Since(start).Milliseconds()
-	if err != nil {
-		return EnhancementResult{LatencyMS: lat, Err: err}
-	}
-	enh := ParseEnhancementArgs(args)
-	if enh == nil {
-		return EnhancementResult{LatencyMS: lat, Err: errors.New("empty enhancement payload")}
-	}
-	return EnhancementResult{Enhancement: enh, LatencyMS: lat}
-}
 
 // ParseEnhancementArgs converts the raw tool args into the typed payload.
 // Unknown or malformed pieces are dropped rather than propagated, because a

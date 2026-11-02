@@ -1158,9 +1158,10 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 		return
 	}
 	req := gemini.EnhancementRequest{
-		Text:     strings.TrimSpace(data.Original),
-		Scenario: s.topic,
-		Level:    s.userLevel,
+		Text:             strings.TrimSpace(data.Original),
+		Scenario:         s.topic,
+		Level:            s.userLevel,
+		CorrectionStatus: data.Status,
 	}
 	s.safeGo("session.enhancement", func() {
 		// Bounded: this pass is optional, so a slow provider must not leave a
@@ -1168,11 +1169,31 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 		ctx, cancel := context.WithTimeout(context.Background(), enhancementTimeout)
 		defer cancel()
 		res := client.AnalyzeEnhancement(ctx, req)
+		// Validator telemetry is recorded whether or not the pass succeeded:
+		// a repair rate that climbs is the early signal that the prompt and
+		// the validator have drifted apart.
+		if s.metrics != nil {
+			if res.Retried {
+				s.metrics.EnhancementRetried()
+			}
+			if res.ValidatorFailure {
+				s.metrics.EnhancementValidatorFailure(string(res.ValidatorRule))
+			}
+		}
 		if res.Err != nil {
 			// Degrade silently: the correction is already on screen and must
 			// not be disturbed by a failed style pass.
 			if s.log != nil {
 				s.log.Debug("feedback.enhancement_failed", "turn_id", turnID, "err", res.Err.Error())
+			}
+			return
+		}
+		if res.ValidatorFailure {
+			// The repair did not fix the payload. Send nothing rather than a
+			// half-valid card: the correction is already readable.
+			if s.log != nil {
+				s.log.Debug("feedback.enhancement_dropped",
+					"turn_id", turnID, "rule", string(res.ValidatorRule))
 			}
 			return
 		}

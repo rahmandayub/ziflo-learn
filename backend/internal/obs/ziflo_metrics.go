@@ -18,6 +18,13 @@ type ZifloMetrics struct {
 	reconnects       Metric
 	geminiErrors     Metric
 	chunksDropped    Metric
+	// Feedback pipeline (v2). These are the tripwires for the rollout
+	// checklist: a rising retry rate means the prompt and the validator have
+	// drifted apart, and a rising validator-failure rate means the
+	// enhancement is being dropped more often than it is being shown.
+	enhRetried     Metric
+	enhValidator   Metric
+	enhUnavailable Metric
 }
 
 // Latency buckets: the product SLO is "first audio within 2.5s", so the
@@ -53,6 +60,9 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		reconnects:       r.NewCounter("ziflo_gemini_reconnects_total", "Gemini reconnects attempted."),
 		geminiErrors:     r.NewCounter("ziflo_gemini_errors_total", "Provider errors by code."),
 		chunksDropped:    r.NewCounter("ziflo_audio_chunks_dropped_total", "Mic chunks dropped, by reason."),
+		enhRetried:       r.NewCounter("ziflo_enhancement_retried_total", "Enhancement payloads that failed validation and were repaired once."),
+		enhValidator:     r.NewCounter("ziflo_enhancement_validator_failure_total", "Enhancement payloads dropped after a failed repair, by rule."),
+		enhUnavailable:   r.NewCounter("ziflo_feedback_unavailable_total", "Turns that ended with no feedback verdict, by reason."),
 	}
 }
 
@@ -162,4 +172,62 @@ func (m *ZifloMetrics) AudioChunkDropped(reason string) {
 		reason = "other"
 	}
 	m.chunksDropped.Inc("reason", reason)
+}
+
+// enhancementRules is the closed set of validator rule names. Anything else
+// folds into "other" so a new rule cannot explode cardinality before it is
+// added here.
+var enhancementRules = map[string]struct{}{
+	"mismatch_needs_alternative": {},
+	"stiff_needs_alternative":    {},
+	"alternative_incomplete":     {},
+	"too_many_alternatives":      {},
+	"alternative_is_original":    {},
+	"alternatives_repeat":        {},
+	"other":                      {},
+}
+
+// EnhancementRetried counts a payload that failed validation and was repaired
+// once. Retry rate is a rollout metric: if it climbs, the prompt and the
+// validator have drifted.
+func (m *ZifloMetrics) EnhancementRetried() {
+	if m == nil {
+		return
+	}
+	m.enhRetried.Inc()
+}
+
+// EnhancementValidatorFailure counts a payload dropped after a failed repair.
+func (m *ZifloMetrics) EnhancementValidatorFailure(rule string) {
+	if m == nil {
+		return
+	}
+	if _, ok := enhancementRules[rule]; !ok {
+		rule = "other"
+	}
+	m.enhValidator.Inc("rule", rule)
+}
+
+// feedbackUnavailableReasons is the closed set of no-verdict causes. Kept in
+// step with the reasons the client reducer logs.
+var feedbackUnavailableReasons = map[string]struct{}{
+	"invalid_payload":                {},
+	"no_feedback_in_window":          {},
+	"correction_dropped":             {},
+	"kai_replied_without_feedback":   {},
+	"turn_complete_without_feedback": {},
+	"other":                          {},
+}
+
+// FeedbackUnavailable counts a turn that ended with no verdict. This is the
+// production counterpart of the eval's tool-fire metric: it is the rate at
+// which the learner was told nothing, which must never be read as "correct".
+func (m *ZifloMetrics) FeedbackUnavailable(reason string) {
+	if m == nil {
+		return
+	}
+	if _, ok := feedbackUnavailableReasons[reason]; !ok {
+		reason = "other"
+	}
+	m.enhUnavailable.Inc("reason", reason)
 }

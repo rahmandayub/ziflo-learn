@@ -200,3 +200,21 @@ func TestBuildEnhancementPromptNamesBothAxes(t *testing.T) {
 		t.Error("prompt does not fence off the correction pass")
 	}
 }
+
+func TestAnalyzeEnhancementRefusesHelpRequests(t *testing.T) {
+	// Measured before this guard: "What?" in a customer-service scenario came
+	// back with two register alternatives. The dispatch policy already skips
+	// these turns; the analyzer refuses them too, so a direct caller cannot
+	// produce a style critique of a request for help.
+	c := &Client{model: "models/gemini-3.8-live"}
+	c.SetFeedbackProfile(FeedbackProfileV2)
+	res := c.AnalyzeEnhancement(context.Background(), EnhancementRequest{
+		Text: "What?", CorrectionStatus: "not_applicable",
+	})
+	if res.Err == nil {
+		t.Fatal("a help request must not be analysed for style")
+	}
+	if res.Enhancement != nil {
+		t.Error("a help request must not produce alternatives")
+	}
+}
