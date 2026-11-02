@@ -33,3 +33,15 @@ backend/*.exe
 /backend/bin/
 /backend/latencybench
 /backend/correctionbench
+
+# Benchmark fixtures (generated) and result artifacts
+tools/correction-bench/audio/*.pcm
+tools/correction-bench/audio/*.wav
+tools/**/results/
+*.bench.json
+*.timeline.json
+
+# Editor and OS scratch files
+*.swp
+*~
+.vscode/

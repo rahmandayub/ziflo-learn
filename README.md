@@ -1,75 +1,46 @@
-# Nuxt Minimal Starter
+# Ziflo
 
-Look at the [Nuxt documentation](https://nuxt.com/docs/getting-started/introduction) to learn more.
+Ziflo is an English-speaking-practice app built around a live voice conversation with Kai, an AI tutor. The frontend is Nuxt/Vue, the backend is Go, and they talk over a single WebSocket that proxies one bidirectional Gemini Live session.
 
-## Setup
+## Single model
 
-Make sure to install dependencies:
+Ziflo uses exactly one model: `gemini-3.8-live` over one bidirectional Live streaming session. There is no second model, no REST text-model call, and no secondary grammar service. Grammar correction happens only through the `report_learning_feedback` tool call inside the Live session.
 
-```bash
-# npm
-npm install
+## Correction path
 
-# pnpm
-pnpm install
+- Default is `blocking`: the grammar tool call blocks Kai's reply (original behaviour).
+- Opt in with `ZIFLO_CORRECTION_MODE=nonblocking`: the same tool declared `NON_BLOCKING` with `SILENT` scheduling, plus a speak-first system instruction so Kai speaks before the correction is produced. Default stays `blocking` unless explicitly opted in.
 
-# yarn
-yarn install
+A "sidecar" second-model experiment was prototyped and rejected by product constraint (single model only); see `docs/superpowers/specs/2026-11-02-correction-path-comparison.md`.
 
-# bun
-bun install
-```
-
-## Development Server
-
-Start the development server on `http://localhost:3000`:
+## Run
 
 ```bash
-# npm
+# Backend (needs GEMINI_API_KEY in backend/.env; see backend/.env.example)
+cd backend && go run ./cmd/server
+
+# Frontend
 npm run dev
-
-# pnpm
-pnpm dev
-
-# yarn
-yarn dev
-
-# bun
-bun run dev
 ```
 
-## Production
-
-Build the application for production:
+## Tests
 
 ```bash
-# npm
-npm run build
-
-# pnpm
-pnpm build
-
-# yarn
-yarn build
-
-# bun
-bun run build
+cd backend && go test ./...
+node --test tests/
 ```
 
-Locally preview production build:
+`nuxt build` (via `npm run build`) is the production frontend build.
+
+## Benchmark fixtures
+
+Audio benchmark fixtures are generated, not committed:
 
 ```bash
-# npm
-npm run preview
-
-# pnpm
-pnpm preview
-
-# yarn
-yarn preview
-
-# bun
-bun run preview
+tools/correction-bench/generate.sh
+cd backend
+go run ./cmd/correctionbench -mode blocking
+go run ./cmd/correctionbench -mode nonblocking
 ```
 
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+See `tools/correction-bench/README.md` and `tools/latency-bench/README.md`.
