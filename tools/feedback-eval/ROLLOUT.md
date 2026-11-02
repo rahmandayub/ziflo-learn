@@ -21,12 +21,22 @@ The kill switch disables both for every session, immediately.
 | Env | Meaning | Default |
 |---|---|---|
 | `ZIFLO_FEEDBACK_PROFILE` | `v2` forces the profile for all sessions | unset (v1) |
-| `ZIFLO_FEEDBACK_ROLLOUT` | `0-100`, percentage of sessions hashed onto v2 | `0` |
-| `ZIFLO_FEEDBACK_KILL` | truthy disables v2 regardless of the two above | `0` |
+| `ZIFLO_FEEDBACK_ROLLOUT` | **DEPRECATED (Phase 4).** `0-100`, percentage of sessions hashed onto v2. Superseded by the per-user "Style suggestions" toggle; kept so existing deploys do not change behavior | `0` |
+| `ZIFLO_FEEDBACK_KILL` | truthy disables v2 regardless of the two above (global kill switch, still live) | `0` |
 | `ZIFLO_ENHANCEMENT_TRIGGER` | `mismatch` / `always` / `off` | `mismatch` |
+| `ZIFLO_TPM_CEILING` | per-key tokens-per-minute ceiling (shared-key stage: platform key; BYOK: per-user tier) | `67000` |
+| `ZIFLO_TPM_SAFETY_PCT` | headroom under the ceiling | `15` |
+| `ZIFLO_V2_BUDGET_PCT` | max share of the effective budget for enhancements (shared-pool guard) | `20` |
+| `ZIFLO_ENHANCEMENT_POOL` | `1` enables per-user enhancement connection reuse (Phase 5, revert if p50 < 300ms) | `0` |
 
-Assignment is per **session**, hashed from the session id, so a learner never
-sees the contract change mid-conversation and a retry lands in the same arm.
+v2 enablement is per-user via **Settings → Style suggestions** (default OFF,
+`?style=1`, persisted in `localStorage`). The old percentage flag is frozen:
+assignment was per session id; do not extend it. The global kill switch stays
+live for both paths.
+
+Per-user note (shown in Settings): "Uses about 1,000 extra tokens per turn."
+BYOK recommended default: **not decided** (documented here, decision deferred
+until stable). Shared-key stage default stays OFF and internal-only.
 
 ## Go / no-go thresholds
 
@@ -75,13 +85,29 @@ Still needed before rollout (not in this change):
 - [ ] Verify the kill switch on a staging deploy: flip it, start a session,
       confirm no enhancement frame and no second socket.
 
-## Rollout sequence
+## Rollout sequence (per-user toggle, not percentage)
 
-1. **Internal only.** `ZIFLO_FEEDBACK_PROFILE=v2` on the dev/staging deploy.
-   Watch metrics 1-6 for a week.
-2. **5%.** `ZIFLO_FEEDBACK_ROLLOUT=5`. All nine metrics.
-3. **25%**, then **50%**. No step is skipped; each holds for a week.
-4. **100%**, then remove the default-to-v1 path in a separate change.
+1. **Internal only.** `ZIFLO_FEEDBACK_PROFILE=v2` + Style toggle ON on the
+   dev/staging deploy. Watch metrics 1-6 for a week.
+2. **Opt-in beta.** Style toggle visible, default OFF. All nine metrics.
+3. **BYOK.** Per-user keys: per-key budgets apply automatically (same code as
+   the shared pool). Confirm invalid-key flows, per-key limits, and the
+   ~1,000-token/turn cost disclosure before widening.
+4. **Default review.** Revisit the toggle default only after BYOK data exists.
+   The BYOK recommended default is **not decided**.
+
+Shared-pool assumptions removed: there is no shared 67k pool under BYOK —
+each user key has its own ceiling, tiers may be lower than 67k, and some
+tiers lack the model (auto-fallback to v1 with a user-visible reason).
+
+BYOK pre-flight checklist (additive, not replacing the above):
+
+- [ ] Invalid-key flow: `upstream_invalid_key` renders actionable copy, no retry.
+- [ ] Per-key limits: burst + 429 + mixed v1/v2 load verified, degradation
+      order holds (enhancement → v1 → skip), no retry storm.
+- [ ] Cost disclosure: Settings shows "Uses about 1,000 extra tokens per turn."
+- [ ] Key-tier fallback: low-tier/inaccessible-model keys auto-select v1 and
+      the user is told why.
 
 ## Rollback
 
