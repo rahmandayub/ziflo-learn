@@ -148,6 +148,27 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(m["suggestions"]["needed"], 1)
         self.assertEqual(m["suggestions"]["coverage_pct"], 100.0)
 
+    def test_alternative_coverage_and_false_trigger(self):
+        gold = {
+            "E1": {"id": "E1", "gold": {"has_error": False, "errors": []}, "register": ["Could you..."]},
+            "E2": {"id": "E2", "gold": {"has_error": False, "errors": []}, "register": ["Please..."]},
+            "C1": {"id": "C1", "gold": {"has_error": False, "errors": []}, "register": []},
+            "C2": {"id": "C2", "gold": {"has_error": False, "errors": []}, "register": []},
+        }
+        rows = [
+            result("E1", alternatives=[{"text": "Could you please..."}]),
+            result("E2", alternatives=[]),
+            result("C1", alternatives=[{"text": "Unnecessary alt"}]), # false trigger
+            result("C2", alternatives=[]),
+        ]
+        m = metrics.analyse(rows, gold)
+        self.assertEqual(m["enhancement"]["alternative_expected"], 2)
+        self.assertEqual(m["enhancement"]["alternative_covered"], 1)
+        self.assertEqual(m["enhancement"]["alternative_coverage_pct"], 50.0)
+        self.assertEqual(m["enhancement"]["alternative_not_expected"], 2)
+        self.assertEqual(m["enhancement"]["alternative_false_trigger"], 1)
+        self.assertEqual(m["enhancement"]["alternative_false_trigger_pct"], 50.0)
+
 
 class BaselineFileTests(unittest.TestCase):
     def test_committed_baseline_parses_and_has_required_keys(self):

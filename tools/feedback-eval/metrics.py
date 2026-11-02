@@ -109,6 +109,10 @@ def analyse(rows, gold_by_id):
         "suggest_covered": 0,
         "alt_turns": 0,
         "alt_total": 0,
+        "alt_expected": 0,
+        "alt_expected_covered": 0,
+        "alt_no_expected": 0,
+        "alt_false_trigger": 0,
         "reg_mismatch": 0,
         "reg_mismatch_no_alt": 0,
         "reg_mismatch_ok": 0,
@@ -218,6 +222,18 @@ def analyse(rows, gold_by_id):
             m["alt_turns"] += 1
             m["alt_total"] += len(alts)
 
+        # Alternative expectations: coverage when gold expects an alternative,
+        # and false-trigger when gold says no alternative is needed (e.g. friends casual).
+        expected_alts = bool(g.get("register"))
+        if expected_alts:
+            m["alt_expected"] += 1
+            if alts:
+                m["alt_expected_covered"] += 1
+        elif not gold.get("has_error"):
+            m["alt_no_expected"] += 1
+            if alts:
+                m["alt_false_trigger"] += 1
+
         # Register mismatch enforcement. Only meaningful when the payload has a
         # register field at all, i.e. on v2. On v1 both counters stay zero,
         # which is the honest reading, not a pass.
@@ -282,6 +298,12 @@ def analyse(rows, gold_by_id):
             "register_mismatch": m["reg_mismatch"],
             "register_mismatch_ok": m["reg_mismatch_ok"],
             "register_mismatch_without_alternative": m["reg_mismatch_no_alt"],
+            "alternative_expected": m["alt_expected"],
+            "alternative_covered": m["alt_expected_covered"],
+            "alternative_coverage_pct": _pct(m["alt_expected_covered"], m["alt_expected"]),
+            "alternative_not_expected": m["alt_no_expected"],
+            "alternative_false_trigger": m["alt_false_trigger"],
+            "alternative_false_trigger_pct": _pct(m["alt_false_trigger"], m["alt_no_expected"]),
             "coverage_pct": _pct(m["reg_mismatch_ok"], m["reg_mismatch"]),
         },
         "reliability": {
@@ -358,7 +380,9 @@ def render_text(m):
         f"  flagged                  {m['false_positives']['items']} = {m['false_positives']['rate_pct']:.1f}%",
         "",
         "SUGGESTIONS / ENHANCEMENT",
-        f"  suggestion coverage      {m['suggestions']['covered']}/{m['suggestions']['needed']} = {m['suggestions']['coverage_pct']:.1f}%",
+        f"  scaffolding coverage     {m['suggestions']['covered']}/{m['suggestions']['needed']} = {m['suggestions']['coverage_pct']:.1f}%",
+        f"  alternative coverage     {m['enhancement']['alternative_covered']}/{m['enhancement']['alternative_expected']} = {m['enhancement']['alternative_coverage_pct']:.1f}%",
+        f"  alt false-trigger        {m['enhancement']['alternative_false_trigger']}/{m['enhancement']['alternative_not_expected']} = {m['enhancement']['alternative_false_trigger_pct']:.1f}%",
         f"  turns w/ alternatives    {m['enhancement']['turns_with_alternatives']} ({m['enhancement']['alternatives_total']} total)",
         f"  register mismatches      {m['enhancement']['register_mismatch']} "
         f"({m['enhancement']['register_mismatch_without_alternative']} without alternative)",
