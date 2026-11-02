@@ -289,8 +289,9 @@ type ModelTurn struct {
 }
 
 // Internal Client <-> Nuxt protocol messages
+// Audio travels as binary WebSocket frames, never as JSON.
 type ClientMessage struct {
-	Type string                 `json:"type"` // "setup", "audio_chunk", "ping"
+	Type string                 `json:"type"` // "text_chunk", "turn_start", "turn_complete", "turn_cancel", "interrupt"
 	Data map[string]interface{} `json:"data,omitempty"`
 	// TurnID is minted by the client and echoed by the server so both sides
 	// log the same number for one turn. Optional: older clients omit it and
@@ -343,7 +344,7 @@ type TurnSuggestions struct {
 }
 
 type ServerMessage struct {
-	Type    string `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "pong", "learning_feedback"
+	Type    string `json:"type"` // "status", "audio", "interrupted", "turn_complete", "error", "transcript", "learning_feedback"
 	Status  string `json:"status,omitempty"`
 	Message string `json:"message,omitempty"`
 	// Code is a stable machine-readable reason on error frames. The browser

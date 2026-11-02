@@ -149,18 +149,9 @@ Sent immediately after the WebSocket opens.
 }
 ```
 
-#### 4.1.2. Real-time Audio Chunk (Binary / Base64)
+#### 4.1.2. Real-time Audio Chunk (Binary only)
 
-Mic audio is sent as a binary WebSocket message (*binary frame*) containing raw Int16 PCM bytes. A JSON alternative is available when binary is not possible:
-
-```json
-{
-  "type": "audio_chunk",
-  "data": "<base64_pcm_bytes>"
-}
-```
-
-> Note: sending raw *binary frames* directly is recommended to avoid Base64 overhead.
+Mic audio is sent as a binary WebSocket message (*binary frame*) containing raw Int16 PCM bytes. There is no JSON audio alternative: audio travels as binary frames only.
 
 #### 4.1.3. Turn Signals (`turn_start` / `turn_complete` / `turn_cancel`)
 
