@@ -200,3 +200,103 @@ func mean(vals []int64) float64 {
 	}
 	return float64(sum) / float64(len(vals))
 }
+
+func buildSlimmedToolsV2(c *Client) []Tool {
+	tools := c.buildToolsV2()
+	if len(tools) > 0 && len(tools[0].FunctionDeclarations) > 0 {
+		decl := &tools[0].FunctionDeclarations[0]
+		if errProp, ok := decl.Parameters.Properties["errors"]; ok && errProp.Items != nil {
+			props := map[string]SchemaProperty{
+				"original":  errProp.Items.Properties["original"],
+				"corrected": errProp.Items.Properties["corrected"],
+				"category":  errProp.Items.Properties["category"],
+			}
+			errProp.Items.Properties = props
+			errProp.Items.Required = []string{"original", "corrected", "category"}
+			decl.Parameters.Properties["errors"] = errProp
+		}
+	}
+	return tools
+}
+
+func TestSchemaSlimmingPairedLatency(t *testing.T) {
+	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {
+		t.Skip("skipping live schema slimming measurement without ZIFLO_LIVE_EVAL=1")
+	}
+	_ = godotenv.Load("../../.env")
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		t.Fatal("GEMINI_API_KEY not set")
+	}
+
+	items, err := loadCorpus("../../../tools/feedback-eval/corpus.jsonl")
+	if err != nil {
+		t.Fatalf("load corpus: %v", err)
+	}
+	// Run on 25 items to test the hypothesis: does dropping fields (confidence,
+	// likely_stt_error, severity, why_wrong, rule) reduce Layer 1 latency?
+	limit := 25
+	if len(items) > limit {
+		items = items[:limit]
+	}
+
+	cV1 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
+	cV2 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
+	cV2.SetFeedbackProfile(FeedbackProfileV2)
+
+	limiter := newRateLimiter(rateLimitFromEnv())
+
+	var latV1, latV2Current, latV2Slimmed []int64
+
+	t.Logf("Running schema slimming paired latency test (n=%d) on %s...", len(items), CanonicalModel)
+
+	for i, it := range items {
+		// 1. Run V1
+		limiter.wait()
+		setupV1 := cV1.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		resV1 := runOneTurn(apiKey, CanonicalModel, setupV1, it)
+		limiter.record(resV1.TotalTokens)
+
+		// 2. Run V2 Current (full schema: severity, why_wrong, rule, confidence, likely_stt_error)
+		limiter.wait()
+		setupV2 := cV2.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		resV2 := runOneTurn(apiKey, CanonicalModel, setupV2, it)
+		limiter.record(resV2.TotalTokens)
+
+		// 3. Run V2 Slimmed (dropped: severity, why_wrong, rule, confidence, likely_stt_error)
+		limiter.wait()
+		setupV2Slim := cV2.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		setupV2Slim.Setup.Tools = buildSlimmedToolsV2(cV2)
+		resV2Slim := runOneTurn(apiKey, CanonicalModel, setupV2Slim, it)
+		limiter.record(resV2Slim.TotalTokens)
+
+		if resV1.ToolCalled {
+			latV1 = append(latV1, resV1.LatencyMS)
+		}
+		if resV2.ToolCalled {
+			latV2Current = append(latV2Current, resV2.LatencyMS)
+		}
+		if resV2Slim.ToolCalled {
+			latV2Slimmed = append(latV2Slimmed, resV2Slim.LatencyMS)
+		}
+
+		t.Logf("[%2d/%d] ID=%-4s | v1=%4dms | v2_current=%4dms | v2_slimmed=%4dms",
+			i+1, len(items), it.ID, resV1.LatencyMS, resV2.LatencyMS, resV2Slim.LatencyMS)
+	}
+
+	p50V1 := nearestRankPercentile(latV1, 50)
+	p95V1 := nearestRankPercentile(latV1, 95)
+	p50V2 := nearestRankPercentile(latV2Current, 50)
+	p95V2 := nearestRankPercentile(latV2Current, 95)
+	p50Slim := nearestRankPercentile(latV2Slimmed, 50)
+	p95Slim := nearestRankPercentile(latV2Slimmed, 95)
+
+	t.Logf("\n=================== SCHEMA SLIMMING LATENCY RESULTS (n=%d) ===================", len(latV1))
+	t.Logf("v1 (monolith):        p50 = %4d ms | p95 = %4d ms (n=%d)", p50V1, p95V1, len(latV1))
+	t.Logf("v2 current (L1 full): p50 = %4d ms | p95 = %4d ms (n=%d)", p50V2, p95V2, len(latV2Current))
+	t.Logf("v2 slimmed (L1 slim): p50 = %4d ms | p95 = %4d ms (n=%d)", p50Slim, p95Slim, len(latV2Slimmed))
+	t.Logf("Delta v2_current vs v1: p95 = %+5.1f%%", float64(p95V2-p95V1)/float64(p95V1)*100.0)
+	t.Logf("Delta v2_slimmed vs v1: p95 = %+5.1f%%", float64(p95Slim-p95V1)/float64(p95V1)*100.0)
+	t.Logf("Delta v2_slimmed vs v2_current: p95 = %+5.1f%%, p50 = %+5.1f%%",
+		float64(p95Slim-p95V2)/float64(p95V2)*100.0, float64(p50Slim-p50V2)/float64(p50V2)*100.0)
+}
