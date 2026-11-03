@@ -25,6 +25,7 @@ type ZifloMetrics struct {
 	enhRetried     Metric
 	enhValidator   Metric
 	enhUnavailable Metric
+	registerFallback Metric
 	// rateLimitedAdmitted counts provider 429s that arrived while the
 	// per-key bucket still had room (the limiter believed admission was
 	// safe). A rising rate means the ceiling/safety estimates are wrong and
@@ -69,6 +70,7 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		enhRetried:          r.NewCounter("ziflo_enhancement_retried_total", "Enhancement payloads that failed validation and were repaired once."),
 		enhValidator:        r.NewCounter("ziflo_enhancement_validator_failure_total", "Enhancement payloads dropped after a failed repair, by rule."),
 		enhUnavailable:      r.NewCounter("ziflo_feedback_unavailable_total", "Turns that ended with no feedback verdict, by reason."),
+		registerFallback:    r.NewCounter("ziflo_register_fallback_used_total", "Turns where scenario/formality resolved to the permissive fallback (unknown topic)."),
 		rateLimitedAdmitted: r.NewCounter("ziflo_rate_limited_despite_admission_total", "Provider 429s that arrived while the per-key budget still had room."),
 	}
 }
@@ -247,4 +249,16 @@ func (m *ZifloMetrics) RateLimitedDespiteAdmission() {
 		return
 	}
 	m.rateLimitedAdmitted.Inc()
+}
+
+// RegisterFallbackUsed counts a turn where scenario/formality resolved to
+// the permissive fallback. Proposed (not yet wired to app scenario picker):
+// pass explicit scenario, partner role and formality from the app's
+// scenario/persona selection instead of free-text topic. Until then this
+// counter measures what fraction of real usage hits the fallback.
+func (m *ZifloMetrics) RegisterFallbackUsed() {
+	if m == nil {
+		return
+	}
+	m.registerFallback.Inc()
 }

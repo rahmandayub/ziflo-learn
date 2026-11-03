@@ -125,13 +125,11 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 			if json.Unmarshal(raw, &f) != nil {
 				continue
 			}
+			// totalTokenCount only; candidatesTokenCount is 0 for tool calls.
 			if um, ok := f["usageMetadata"].(map[string]any); ok {
 				promptTok = int(numOf(um["promptTokenCount"]))
 				candTok = int(numOf(um["candidatesTokenCount"]))
 				totalTok = int(numOf(um["totalTokenCount"]))
-				if totalTok == 0 {
-					totalTok = promptTok + candTok
-				}
 			}
 			if sc, ok := f["serverContent"].(map[string]any); ok {
 				if done, _ := sc["turnComplete"].(bool); done {

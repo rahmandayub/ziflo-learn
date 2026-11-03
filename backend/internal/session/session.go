@@ -1279,6 +1279,20 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 		Level:            s.userLevel,
 		CorrectionStatus: data.Status,
 	}
+	// Observability for free-text topics: count fallback usage so real
+	// production fraction can be measured. Production today sends
+	// Scenario=s.topic (free-text welcome-view topic, empty in surprise
+	// mode) and no Formality/Partner. Proposed (not implemented): pass
+	// explicit scenario, partner role and formality from the app's
+	// scenario/persona selection.
+	if gemini.IsFallbackScenario(s.topic, "") {
+		if s.metrics != nil {
+			s.metrics.RegisterFallbackUsed()
+		}
+		if s.log != nil {
+			s.log.Debug("feedback.registerFallbackUsed", "turn_id", turnID, "topic_len", len(s.topic))
+		}
+	}
 	hash := s.keyHash
 	limiter := s.limiterFor()
 	// Phase 5 pool, lazy per user session and flag-gated. Unchanged default:

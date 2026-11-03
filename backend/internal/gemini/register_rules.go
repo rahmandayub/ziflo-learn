@@ -39,21 +39,43 @@ func CanonicalRegister(reg string) string {
 //    distance; blunt directives ("Sit down", "I want you to send me the report") and
 //    casual slang are unacceptable.
 //    Acceptable: formal, polite.
+func containsWord(haystack, word string) bool {
+	// Word-boundary match: "bossa nova" must not match "boss",
+	// "friendly" must not match "friend", "informal" must not match "formal".
+	// Tokenise on non-letters; phrase callers check multi-word phrases first.
+	words := strings.FieldsFunc(haystack, func(r rune) bool {
+		return r < 'a' || r > 'z'
+	})
+	for _, w := range words {
+		if w == word {
+			return true
+		}
+	}
+	return false
+}
+
 func AcceptableRegisters(scenario, formality string) map[string]bool {
 	sc := strings.ToLower(strings.TrimSpace(scenario))
 	fm := strings.ToLower(strings.TrimSpace(formality))
 
-	// Direct scenario match first
+	// Direct scenario match first. Phrases before single words so
+	// "friendly customer service" hits customer-service, not friend.
+	// All single-word checks use word boundaries to avoid substring
+	// collisions on free-text topics (bossa nova, informal, friendly).
 	switch {
-	case strings.Contains(sc, "friend") || strings.Contains(sc, "casual chat"):
-		return map[string]bool{"casual": true, "neutral": true, "polite": true, "blunt": true}
-	case strings.Contains(sc, "restaurant") || strings.Contains(sc, "cafe") || strings.Contains(sc, "ordering"):
-		return map[string]bool{"polite": true, "neutral": true, "casual": true}
-	case strings.Contains(sc, "customer service") || strings.Contains(sc, "stranger") || strings.Contains(sc, "directions"):
+	case strings.Contains(sc, "customer service"):
 		return map[string]bool{"polite": true, "neutral": true}
-	case strings.Contains(sc, "meeting") || strings.Contains(sc, "team") || strings.Contains(sc, "colleague"):
+	case strings.Contains(sc, "casual chat"):
+		return map[string]bool{"casual": true, "neutral": true, "polite": true, "blunt": true}
+	case containsWord(sc, "friend"):
+		return map[string]bool{"casual": true, "neutral": true, "polite": true, "blunt": true}
+	case containsWord(sc, "restaurant") || containsWord(sc, "cafe") || containsWord(sc, "ordering"):
+		return map[string]bool{"polite": true, "neutral": true, "casual": true}
+	case containsWord(sc, "stranger") || containsWord(sc, "directions"):
+		return map[string]bool{"polite": true, "neutral": true}
+	case containsWord(sc, "meeting") || containsWord(sc, "team") || containsWord(sc, "colleague"):
 		return map[string]bool{"neutral": true, "casual": true, "polite": true}
-	case strings.Contains(sc, "boss") || strings.Contains(sc, "interview") || strings.Contains(sc, "formal"):
+	case containsWord(sc, "boss") || containsWord(sc, "interview") || containsWord(sc, "formal"):
 		return map[string]bool{"formal": true, "polite": true}
 	}
 
@@ -71,6 +93,42 @@ func AcceptableRegisters(scenario, formality string) map[string]bool {
 		// Unknown scenario and unknown formality: permissive fallback.
 		// Arbitrary user topics must never suffer forced rewrites or spurious repairs.
 		return map[string]bool{"casual": true, "neutral": true, "polite": true, "formal": true, "blunt": true}
+	}
+}
+
+// IsFallbackScenario reports whether scenario+formality resolve to the
+// permissive fallback (no bucket matched). Production topics are free-text;
+// this lets sessions count how often real usage hits the fallback.
+func IsFallbackScenario(scenario, formality string) bool {
+	sc := strings.ToLower(strings.TrimSpace(scenario))
+	fm := strings.ToLower(strings.TrimSpace(formality))
+	// Mirror AcceptableRegisters bucket checks without building the map.
+	if strings.Contains(sc, "customer service") {
+		return false
+	}
+	if strings.Contains(sc, "casual chat") {
+		return false
+	}
+	if containsWord(sc, "friend") {
+		return false
+	}
+	if containsWord(sc, "restaurant") || containsWord(sc, "cafe") || containsWord(sc, "ordering") {
+		return false
+	}
+	if containsWord(sc, "stranger") || containsWord(sc, "directions") {
+		return false
+	}
+	if containsWord(sc, "meeting") || containsWord(sc, "team") || containsWord(sc, "colleague") {
+		return false
+	}
+	if containsWord(sc, "boss") || containsWord(sc, "interview") || containsWord(sc, "formal") {
+		return false
+	}
+	switch fm {
+	case "casual", "formal", "polite", "neutral":
+		return false
+	default:
+		return true
 	}
 }
 

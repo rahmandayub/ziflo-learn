@@ -16,11 +16,14 @@ package gemini
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -30,6 +33,27 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
 )
+
+func gitHeadShort() string {
+	out, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "unknown"
+	}
+	s := strings.TrimSpace(string(out))
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
+}
+
+func fileSHA12(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "missing"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:12]
+}
 
 type evalItem struct {
 	ID        string `json:"id"`
@@ -287,7 +311,7 @@ func TestLiveFeedbackEval(t *testing.T) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatalf("mkdir out: %v", err)
 	}
-	writeReport(t, outDir, results, c.profileFor())
+	writeReport(t, outDir, results, c.profileFor(), corpusPath)
 }
 
 // ---------------------------------------------------------------------------
@@ -522,14 +546,14 @@ func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalR
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		// Token accounting, recorded for every response that carries it.
+		// Token accounting: totalTokenCount is the ONLY billing figure.
+		// candidatesTokenCount is 0 when tool calls are produced (the model
+		// returns function calls, not text candidates), so prompt+candidates
+		// undercounts by the derived candidate cost. Never synthesize.
 		if um, ok := f["usageMetadata"].(map[string]any); ok {
 			res.PromptTokens = int(numOf(um["promptTokenCount"]))
 			res.CandidateTokens = int(numOf(um["candidatesTokenCount"]))
 			res.TotalTokens = int(numOf(um["totalTokenCount"]))
-			if res.TotalTokens == 0 {
-				res.TotalTokens = res.PromptTokens + res.CandidateTokens
-			}
 		}
 		if e, ok := f["error"]; ok {
 			// Distinguish quota backpressure from a real pipeline error. A 429
@@ -944,13 +968,14 @@ func computeMetrics(rs []evalResult) metrics {
 			m.NaturalnessSeen++
 			m.NaturalnessSum += r.NaturalnessScore
 		}
-		// Only meaningful on v2: a register field exists to disagree with.
-		if r.Args != nil {
-			if _, hasReg := r.Args["register"]; hasReg && !r.RegisterMatch {
-				m.RegMismatchSeen++
-				if len(r.Alternatives) > 0 {
-					m.RegMismatchHit++
-				}
+		// Register mismatch: only meaningful when enhancement executed.
+		// L1 (report_learning_feedback) has no register field in v2, so
+		// checking r.Args["register"] always yields 0. Raw RegisterMatch was
+		// derived via IsRegisterAcceptable (acceptable sets, not equality).
+		if r.HasNaturalness && !r.RegisterMatch {
+			m.RegMismatchSeen++
+			if len(r.Alternatives) > 0 {
+				m.RegMismatchHit++
 			}
 		}
 	}
@@ -967,7 +992,7 @@ func computeMetrics(rs []evalResult) metrics {
 	return m
 }
 
-func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string) {
+func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string, corpusPaths ...string) {
 	m := computeMetrics(rs)
 
 	// Raw results (synthetic utterances only).
@@ -1032,7 +1057,17 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 	if profileID == FeedbackProfileV2 {
 		profile = "v2 (two-layer)"
 	}
-	b.WriteString(fmt.Sprintf("Run: %s · profile: %s · model: %s · items: %d\n\n", time.Now().Format(time.RFC3339), profile, CanonicalModel, m.Total))
+	// Provenance: every run records the code commit and label-file hashes at
+	// start so a later report can cite the exact source. Older runs lack this
+	// (their summaries have no commit line) and must be labelled accordingly.
+	head := gitHeadShort()
+	corpusProvenance := ""
+	for _, cp := range corpusPaths {
+		if cp != "" {
+			corpusProvenance += fmt.Sprintf(" · corpus %s sha=%s", filepath.Base(cp), fileSHA12(cp))
+		}
+	}
+	b.WriteString(fmt.Sprintf("Run: %s · profile: %s · model: %s · items: %d · commit: %s%s\n\n", time.Now().Format(time.RFC3339), profile, CanonicalModel, m.Total, head, corpusProvenance))
 
 	// Reliability leads, because it changes how every number below is read.
 	b.WriteString("## Pipeline reliability (read first)\n\n| Metric | Value |\n|---|---|\n")

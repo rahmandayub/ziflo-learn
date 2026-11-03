@@ -107,7 +107,10 @@ eval-metrics: ## Print canonical metrics for the saved v1 and v2 runs
 eval-compare: ## Compare the saved v2 run against the committed v1 baseline
 	cd $(EVAL_DIR) && $(PY) compare.py --baseline --after runs/v2-final/results.jsonl --corpus corpus.jsonl
 
-eval-report: ## Regenerate report.html from saved runs (gitignored output)
+eval-report: ## Emit reproducible master-table numbers from raw run files only (no hand-typed figures)
+	cd $(EVAL_DIR) && $(PY) eval_report.py --all
+	@echo ""
+	@echo "Legacy HTML report (gitignored):"
 	cd $(EVAL_DIR) && $(PY) make_report.py
 	@echo "Open $(EVAL_DIR)/report.html"
 

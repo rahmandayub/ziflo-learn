@@ -49,6 +49,11 @@ const (
 	// This is the default: it is the cheapest policy that still covers the
 	// case the enhancement layer exists for.
 	EnhancementMismatch EnhancementTrigger = "mismatch"
+	// EnhancementRegisterEligible runs for correct turns and for
+	// not_applicable full utterances (excluding fillers/backchannels).
+	// not_applicable fragments ("mornings", "yes please", "What?") never
+	// dispatch even under this policy.
+	EnhancementRegisterEligible EnhancementTrigger = "register-eligible"
 	// EnhancementOff disables layer 2 entirely while keeping the v2 flag on.
 	EnhancementOff EnhancementTrigger = "off"
 )
@@ -63,6 +68,8 @@ func ParseEnhancementTrigger(s string) EnhancementTrigger {
 		return EnhancementAlways
 	case EnhancementCorrectedOrCorrect:
 		return EnhancementCorrectedOrCorrect
+	case EnhancementRegisterEligible:
+		return EnhancementRegisterEligible
 	case EnhancementOff:
 		return EnhancementOff
 	case EnhancementMismatch:
@@ -70,6 +77,34 @@ func ParseEnhancementTrigger(s string) EnhancementTrigger {
 	default:
 		return DefaultEnhancementTrigger
 	}
+}
+
+// IsFullUtterance reports whether text is a full utterance worth a style
+// critique, excluding fillers and backchannels. Heuristic: at least 2 words
+// and 10 chars, except blocklisted backchannels ("mornings", "yeah me too",
+// "not really", "yes please", "what?"). "That's wrong." (2 words) counts as
+// full; "yeah me too" (3 words) does not. Used only by register-eligible.
+func IsFullUtterance(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	lowered := strings.ToLower(trimmed)
+	// Blocklisted backchannels/fillers (exact, case-insensitive, punctuation-insensitive).
+	blocked := map[string]bool{
+		"mornings": true, "morning": true, "yeah me too": true, "me too": true,
+		"not really": true, "yes please": true, "what?": true, "what": true,
+		"not applicable": true, "kickoff": true,
+	}
+	norm := strings.Trim(lowered, ".!?,:; ")
+	if blocked[norm] {
+		return false
+	}
+	if len(trimmed) < 10 {
+		return false
+	}
+	words := strings.Fields(trimmed)
+	if len(words) < 2 {
+		return false
+	}
+	return true
 }
 
 // ShouldEnhance reports whether the enhancement pass should run for this turn.
@@ -84,11 +119,18 @@ func ParseEnhancementTrigger(s string) EnhancementTrigger {
 //     message. A clean turn otherwise gets nothing at all, which is exactly
 //     the gap this layer exists to fill.
 func ShouldEnhance(trigger EnhancementTrigger, correctionStatus string) bool {
-	// not_applicable is a help request ("I'm stuck", "can you repeat?"). The
-	// learner needs scaffolding, not a style critique, and this holds for
-	// every trigger including "always": there is no configuration in which
-	// critiquing a request for help is the right call.
+	return ShouldEnhanceWithText(trigger, correctionStatus, "")
+}
+
+// ShouldEnhanceWithText extends ShouldEnhance with the utterance text for
+// register-eligible, which admits not_applicable full utterances. All other
+// triggers ignore text and preserve the shipped behavior: not_applicable
+// never dispatches, even under always.
+func ShouldEnhanceWithText(trigger EnhancementTrigger, correctionStatus, text string) bool {
 	if correctionStatus == "not_applicable" {
+		if trigger == EnhancementRegisterEligible {
+			return IsFullUtterance(text)
+		}
 		return false
 	}
 	switch trigger {
@@ -98,6 +140,10 @@ func ShouldEnhance(trigger EnhancementTrigger, correctionStatus string) bool {
 		return true
 	case EnhancementCorrectedOrCorrect:
 		return correctionStatus == "correct" || correctionStatus == "corrected"
+	case EnhancementRegisterEligible:
+		// correct dispatches; corrected does not (same rationale as mismatch:
+		// corrected turns already have the learner's attention).
+		return correctionStatus == "correct"
 	default:
 		// mismatch (the default): only turns the correction layer left clean.
 		// A corrected turn already has the learner's attention, and stacking a
