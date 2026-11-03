@@ -284,3 +284,15 @@ func (l *PerKeyLimiter) WouldAdmitEnhancement(hash string) bool {
 
 // DefaultPerKeyLimiter is the process-wide instance used by sessions.
 var DefaultPerKeyLimiter = NewPerKeyLimiter(RateLimitConfig{})
+
+// UsedTokens returns the total tokens recorded in the active rolling window for hash.
+func (l *PerKeyLimiter) UsedTokens(hash string) int {
+	if hash == "" {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.trimLocked(hash, now)
+	return usedOf(l.buckets[hash], now, false)
+}

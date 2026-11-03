@@ -63,6 +63,12 @@ func (s *Session) beginTurnTimeline(turn int) {
 	old := s.timeline
 	s.timeline = &turnTimeline{turnID: turn, endAt: time.Now()}
 	s.tlMu.Unlock()
+
+	s.userTranscriptMu.Lock()
+	s.turnUserTranscript = ""
+	s.turnRetried = false
+	s.userTranscriptMu.Unlock()
+
 	if old != nil && !old.emitted {
 		s.emitTimeline(old)
 	}

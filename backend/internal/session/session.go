@@ -121,6 +121,12 @@ type Session struct {
 	resumeMu     sync.RWMutex
 	resumeHandle string
 
+	// User transcript and retry tracking for v2 spoke_no_tool retry.
+	userTranscriptMu    sync.Mutex
+	turnUserTranscript  string
+	turnRetried         bool
+	feedbackRetryRunner func(ctx context.Context, turnID int, text string) gemini.TurnResult
+
 	geminiMu       sync.Mutex
 	firstSetupDone bool
 	reconnectGen   int
@@ -1159,6 +1165,15 @@ func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
 // Text itself is never logged: only the timing delta and the length.
 func (s *Session) handleTranscription(speaker, text string) {
 	s.logInputTranscriptionDelta(speaker, text)
+	if speaker == "user" {
+		s.userTranscriptMu.Lock()
+		if s.turnUserTranscript != "" {
+			s.turnUserTranscript += " " + text
+		} else {
+			s.turnUserTranscript = text
+		}
+		s.userTranscriptMu.Unlock()
+	}
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:    "transcript",
 		Message: text,
@@ -1436,10 +1451,85 @@ func (s *Session) handleTurnComplete() {
 	// emits now; a mute turn parks until audio lands or the next turn
 	// begins, because audio may arrive after turnComplete.
 	s.settleTurnTimeline()
+	s.maybeRetrySpokeNoTool()
 	s.sendClientMessage(gemini.ServerMessage{
 		Type:   "turn_complete",
 		TurnID: s.currentTurnID(),
 	})
+}
+
+// maybeRetrySpokeNoTool executes a single retry for a turn where the model
+// spoke audio but omitted the report_learning_feedback tool call, gated behind
+// the v2 feedback profile. Tokens from the retry are counted in the per-key bucket.
+func (s *Session) maybeRetrySpokeNoTool() {
+	if s.feedbackProfile != gemini.FeedbackProfileV2 {
+		return
+	}
+	s.userTranscriptMu.Lock()
+	if s.turnRetried {
+		s.userTranscriptMu.Unlock()
+		return
+	}
+	transcript := strings.TrimSpace(s.turnUserTranscript)
+	s.userTranscriptMu.Unlock()
+
+	s.tlMu.Lock()
+	tl := s.timeline
+	if tl == nil || !tl.hadAudio || tl.hadToolCall {
+		s.tlMu.Unlock()
+		return
+	}
+	s.tlMu.Unlock()
+
+	if transcript == "" {
+		return
+	}
+
+	turnID := s.currentTurnID()
+	s.userTranscriptMu.Lock()
+	s.turnRetried = true
+	s.userTranscriptMu.Unlock()
+
+	initialResult := gemini.TurnResult{
+		ToolCalled:  false,
+		StopReason:  "spoke_no_tool",
+		TotalTokens: 0,
+	}
+
+	firstCall := true
+	runner := func() gemini.TurnResult {
+		if firstCall {
+			firstCall = false
+			return initialResult
+		}
+		if s.feedbackRetryRunner != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			return s.feedbackRetryRunner(ctx, turnID, transcript)
+		}
+		return s.runLiveFeedbackRetry(turnID, transcript)
+	}
+
+	res := gemini.ExecuteTurnWithV2Retry(s.feedbackProfile, runner, func(tokens int) {
+		if tokens > 0 && s.keyHash != "" {
+			s.limiterFor().Record(s.keyHash, tokens, false)
+		}
+	})
+
+	if res.ToolCalled && res.Args != nil {
+		data := gemini.ParseLearningFeedbackArgs(res.Args)
+		s.dispatchLearningFeedback(data)
+	}
+}
+
+func (s *Session) runLiveFeedbackRetry(turnID int, transcript string) gemini.TurnResult {
+	client := s.getGeminiClient()
+	if client == nil {
+		return gemini.TurnResult{StopReason: "error"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return client.AnalyzeCorrection(ctx, transcript, s.targetLang, s.userLevel, s.topic, s.personaName)
 }
 
 // sendStatus emits a lifecycle frame carrying the session id. The first status
