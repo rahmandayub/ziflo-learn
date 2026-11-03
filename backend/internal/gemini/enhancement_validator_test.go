@@ -314,3 +314,115 @@ func TestAllRulesAreInTheMetricLabelSet(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptableRegisterSetsAndTargetItems(t *testing.T) {
+	// 1. Items that must NOT need repair or alternatives:
+	// P01, P02, P05, P06, P08, P09, H510, H602, C02, H404
+	acceptableCases := []struct {
+		id        string
+		text      string
+		scenario  string
+		formality string
+		detected  string
+		expected  string
+	}{
+		{"P01", "I went to the market yesterday.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"P02", "She likes coffee in the morning.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"P05", "He is the best student in our class.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"P06", "I arrived at the airport at five.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"P08", "There are many people here.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"P09", "I made a mistake in the test.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"H510", "She suggested taking the train.", "casual chat with a friend", "casual", "neutral", "casual"},
+		{"H602", "the big one", "ordering at a restaurant", "polite", "casual", "polite"},
+		{"C02", "Give me the menu.", "casual chat with a friend", "casual", "blunt", "casual"},
+		{"H404", "Sit down.", "casual chat with a friend", "casual", "blunt", "casual"},
+	}
+
+	for _, tc := range acceptableCases {
+		args := map[string]any{
+			"naturalness": map[string]any{"score": 4.0, "assessment": "natural"},
+			"register": map[string]any{
+				"detected": tc.detected,
+				"expected": tc.expected,
+				"match":    false, // model initially emitted false due to strict string inequality
+			},
+			"alternatives": []any{}, // no alternatives provided
+		}
+		// ParseEnhancementArgs should determine that detected is acceptable in this context
+		enh := ParseEnhancementArgs(args, tc.scenario, tc.formality)
+		if enh != nil && !enh.RegisterMatch {
+			t.Errorf("[%s] expected RegisterMatch=true for detected=%q in scenario=%q, got false",
+				tc.id, tc.detected, tc.scenario)
+		}
+		// ValidateEnhancement must NOT trigger mismatch_needs_alternative or repair
+		if v := ValidateEnhancement(enh, tc.text, "correct", tc.scenario, tc.formality); v != nil {
+			t.Errorf("[%s] unexpected violation for acceptable item: %v (instruction: %s)", tc.id, v.Rule, v.Instruction)
+		}
+	}
+
+	// 2. Items that MUST still be flagged as mismatches:
+	// H403, H405, C05, C06, H409
+	mismatchCases := []struct {
+		id        string
+		text      string
+		scenario  string
+		formality string
+		detected  string
+		expected  string
+	}{
+		{"H403", "Sit down.", "job interview", "formal", "blunt", "formal"},
+		{"H405", "I want you to send me the report.", "email to a boss", "formal", "blunt", "formal"},
+		{"C05", "I need your help now.", "email to a boss", "formal", "blunt", "formal"},
+		{"C06", "What?", "customer service call", "polite", "blunt", "polite"},
+		{"H409", "I need your help now.", "email to a boss", "formal", "blunt", "formal"},
+	}
+
+	for _, tc := range mismatchCases {
+		args := map[string]any{
+			"naturalness": map[string]any{"score": 3.0, "assessment": "unnatural"},
+			"register": map[string]any{
+				"detected": tc.detected,
+				"expected": tc.expected,
+				"match":    true, // model erroneously claimed match=true
+			},
+			"alternatives": []any{},
+		}
+		enh := ParseEnhancementArgs(args, tc.scenario, tc.formality)
+		if enh == nil || enh.RegisterMatch {
+			t.Errorf("[%s] expected RegisterMatch=false for detected=%q in scenario=%q, got true",
+				tc.id, tc.detected, tc.scenario)
+		}
+		// Must fail validation when no alternative is provided
+		v := ValidateEnhancement(enh, tc.text, "correct", tc.scenario, tc.formality)
+		if v == nil {
+			t.Errorf("[%s] expected validation failure for mismatch item, got nil", tc.id)
+		} else if v.Rule != RuleMismatchNeedsAlternative && v.Rule != RuleRegisterMatchInconsistent {
+			t.Errorf("[%s] expected mismatch rule violation, got %v", tc.id, v.Rule)
+		}
+	}
+
+	// 3. H412 internal-consistency rule: "That's wrong." in email to boss claiming match=true with alts
+	h412Args := map[string]any{
+		"naturalness": map[string]any{"score": 3.0, "assessment": "unnatural"},
+		"register": map[string]any{
+			"detected": "blunt",
+			"expected": "formal",
+			"match":    true,
+		},
+		"alternatives": []any{
+			map[string]any{
+				"register":    "polite",
+				"text":        "I think there might be an oversight.",
+				"when_to_use": "In a formal email.",
+				"why_better":  "More tactful.",
+			},
+		},
+	}
+	enhH412 := ParseEnhancementArgs(h412Args, "email to a boss", "formal")
+	// If the parsed object still claimed match=true, ValidateEnhancement must reject it
+	enhH412.RegisterMatch = true
+	vH412 := ValidateEnhancement(enhH412, "That's wrong.", "correct", "email to a boss", "formal")
+	if vH412 == nil || vH412.Rule != RuleRegisterMatchInconsistent {
+		t.Errorf("expected RuleRegisterMatchInconsistent for H412, got %v", vH412)
+	}
+}

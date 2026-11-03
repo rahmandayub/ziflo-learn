@@ -75,9 +75,17 @@ func (v EnhancementViolation) String() string {
 // is not a separate obligation).
 //
 // Returns nil when the payload is acceptable.
-func ValidateEnhancement(e *Enhancement, original, correctionStatus string) *EnhancementViolation {
+func ValidateEnhancement(e *Enhancement, original, correctionStatus string, scenarioAndFormality ...string) *EnhancementViolation {
 	if e == nil {
 		return nil
+	}
+
+	var scenario, formality string
+	if len(scenarioAndFormality) > 0 {
+		scenario = scenarioAndFormality[0]
+	}
+	if len(scenarioAndFormality) > 1 {
+		formality = scenarioAndFormality[1]
 	}
 
 	// Volume first: if the list is too long, nothing else about it matters.
@@ -122,9 +130,22 @@ func ValidateEnhancement(e *Enhancement, original, correctionStatus string) *Enh
 		seenRegister[reg] = true
 	}
 
-	det := strings.ToLower(strings.TrimSpace(e.DetectedRegister))
-	exp := strings.ToLower(strings.TrimSpace(e.ExpectedRegister))
-	if det != "" && exp != "" && det != exp && e.RegisterMatch {
+	det := CanonicalRegister(e.DetectedRegister)
+	exp := CanonicalRegister(e.ExpectedRegister)
+
+	// Internal consistency / H412 rule:
+	// If a scenario or formality context is present:
+	// A detected register that is NOT acceptable in this context must not claim match=true.
+	if scenario != "" || formality != "" {
+		if det != "" && !IsRegisterAcceptable(det, scenario, formality) && e.RegisterMatch {
+			return &EnhancementViolation{
+				Rule: RuleRegisterMatchInconsistent,
+				Instruction: fmt.Sprintf(
+					"Detected register %q is not acceptable for %q. Set register.match=false "+
+						"and offer an alternative.", det, scenario),
+			}
+		}
+	} else if det != "" && exp != "" && det != exp && e.RegisterMatch {
 		return &EnhancementViolation{
 			Rule: RuleRegisterMatchInconsistent,
 			Instruction: fmt.Sprintf(

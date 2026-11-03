@@ -55,17 +55,17 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	if err != nil {
 		return EnhancementResult{LatencyMS: lat, Err: err}
 	}
-	enh := ParseEnhancementArgs(args)
+	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
-	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus); v != nil {
+	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
 		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule}
-		repaired, repairErr := c.repairEnhancement(ctx, conn, v)
+		repaired, repairErr := c.repairEnhancement(ctx, conn, v, req.Scenario, req.Formality)
 		res.LatencyMS = time.Since(start).Milliseconds()
 		if repairErr != nil || repaired == nil {
 			res.ValidatorFailure = true
 			return res
 		}
-		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus); v2 != nil {
+		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v2 != nil {
 			res.ValidatorFailure = true
 			res.ValidatorRule = v2.Rule
 			return res

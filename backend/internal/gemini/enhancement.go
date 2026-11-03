@@ -102,9 +102,10 @@ func ShouldEnhance(trigger EnhancementTrigger, correctionStatus string) bool {
 // EnhancementRequest is everything the analyzer needs. It is deliberately
 // small: the learner's sentence and the situation, nothing else.
 type EnhancementRequest struct {
-	Text     string
-	Scenario string
-	Level    string
+	Text      string
+	Scenario  string
+	Formality string
+	Level     string
 	// CorrectionStatus is layer 1's verdict for this turn. It is used by the
 	// validator, not the prompt: whether a low naturalness score is a separate
 	// obligation depends on whether the correction already rewrote the
@@ -183,12 +184,12 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	if err != nil {
 		return EnhancementResult{LatencyMS: lat, Err: err}
 	}
-	enh := ParseEnhancementArgs(args)
+	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
 	// Validate, then repair once if a rule was broken.
-	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus); v != nil {
+	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
 		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule}
-		repaired, repairErr := c.repairEnhancement(ctx, conn, v)
+		repaired, repairErr := c.repairEnhancement(ctx, conn, v, req.Scenario, req.Formality)
 		res.LatencyMS = time.Since(start).Milliseconds()
 		if repairErr != nil || repaired == nil {
 			// The repair failed: degrade to no enhancement. The correction is
@@ -196,7 +197,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 			res.ValidatorFailure = true
 			return res
 		}
-		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus); v2 != nil {
+		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v2 != nil {
 			res.ValidatorFailure = true
 			res.ValidatorRule = v2.Rule
 			return res
@@ -217,7 +218,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 // would pay the ~700 ms setup handshake again, which is most of the cost of
 // the whole pass. The model already has the sentence and its own previous
 // answer in context, so the repair only has to correct the named rule.
-func (c *Client) repairEnhancement(ctx context.Context, conn *websocket.Conn, v *EnhancementViolation) (*Enhancement, error) {
+func (c *Client) repairEnhancement(ctx context.Context, conn *websocket.Conn, v *EnhancementViolation, scenarioAndFormality ...string) (*Enhancement, error) {
 	if err := conn.WriteJSON(map[string]any{
 		"realtimeInput": map[string]any{"text": RepairInstruction(v)},
 	}); err != nil {
@@ -227,7 +228,7 @@ func (c *Client) repairEnhancement(ctx context.Context, conn *websocket.Conn, v 
 	if err != nil {
 		return nil, fmtErr("repair", err)
 	}
-	return ParseEnhancementArgs(args), nil
+	return ParseEnhancementArgs(args, scenarioAndFormality...), nil
 }
 
 // BuildEnhancementPrompt is the whole system instruction for the layer-2 call.
@@ -322,7 +323,9 @@ var ErrEnhancementDisabled = errors.New("enhancement disabled")
 // ParseEnhancementArgs converts the raw tool args into the typed payload.
 // Unknown or malformed pieces are dropped rather than propagated, because a
 // partial enhancement is still useful and must never break the panel.
-func ParseEnhancementArgs(args map[string]any) *Enhancement {
+// Optional scenario and formality parameters allow deterministic derivation of
+// register match against the acceptable-register set for the conversation state.
+func ParseEnhancementArgs(args map[string]any, scenarioAndFormality ...string) *Enhancement {
 	if len(args) == 0 {
 		return nil
 	}
@@ -332,15 +335,29 @@ func ParseEnhancementArgs(args map[string]any) *Enhancement {
 		e.NaturalnessLabel, _ = nat["assessment"].(string)
 		e.NaturalnessIssue, _ = nat["issue"].(string)
 	}
+	var scenario, formality string
+	if len(scenarioAndFormality) > 0 {
+		scenario = scenarioAndFormality[0]
+	}
+	if len(scenarioAndFormality) > 1 {
+		formality = scenarioAndFormality[1]
+	}
+
 	if reg, ok := args["register"].(map[string]any); ok {
 		e.DetectedRegister, _ = reg["detected"].(string)
 		e.ExpectedRegister, _ = reg["expected"].(string)
 		e.RegisterMatch, _ = reg["match"].(bool)
-		// Deterministic derivation: if both detected and expected are present,
-		// match is strictly true if and only if they match (case-insensitive).
-		det := strings.ToLower(strings.TrimSpace(e.DetectedRegister))
-		exp := strings.ToLower(strings.TrimSpace(e.ExpectedRegister))
-		if det != "" && exp != "" {
+
+		det := CanonicalRegister(e.DetectedRegister)
+		exp := CanonicalRegister(e.ExpectedRegister)
+
+		// Deterministic derivation: check membership in the acceptable-register set
+		// for this conversation context.
+		if scenario != "" || formality != "" {
+			if det != "" {
+				e.RegisterMatch = IsRegisterAcceptable(det, scenario, formality)
+			}
+		} else if det != "" && exp != "" {
 			e.RegisterMatch = (det == exp)
 		}
 	}
