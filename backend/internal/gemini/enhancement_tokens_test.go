@@ -167,8 +167,8 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 			i+1, sample.id, sample.prompt, sample.candidate, sample.total, sample.modelInfo)
 	}
 
-	// Part 2: Measure 15 live repair calls
-	t.Logf("\n=== PART 2: MEASURING 15 LIVE REPAIR CALLS ON OPEN LIVE SESSIONS ===")
+	// Part 2: Measure 20 live repair calls
+	t.Logf("\n=== PART 2: MEASURING 20 LIVE REPAIR CALLS ON OPEN LIVE SESSIONS ===")
 	type repairSample struct {
 		id            string
 		prompt        int
@@ -179,7 +179,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 	}
 	var repairSamples []repairSample
 
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 20; i++ {
 		it := candidates[i]
 		limiter.wait()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -285,7 +285,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 			repairedTotal: t2Total,
 		}
 		repairSamples = append(repairSamples, rs)
-		t.Logf("[Repair %2d/15] ID=%-4s Turn2Prompt=%4d (delta=+%3d) Cand=%3d Turn2Total=%4d (T1 Total=%4d)",
+		t.Logf("[Repair %2d/20] ID=%-4s Turn2Prompt=%4d (delta=+%3d) Cand=%3d Turn2Total=%4d (T1 Total=%4d)",
 			i+1, rs.id, rs.prompt, rs.deltaPrompt, rs.candidate, rs.total, t1Total)
 	}
 
@@ -320,7 +320,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 	meanRC := float64(sumRC) / float64(nR)
 	meanRT := float64(sumRT) / float64(nR)
 
-	t.Logf("\n=================== 15 REPAIR SAMPLES (gemini-3.8-live Live WS) ===================")
+	t.Logf("\n=================== 20 REPAIR SAMPLES (gemini-3.8-live Live WS) ===================")
 	t.Logf("Index | Item ID | Turn 2 Prompt | Turn 2 Cand | Turn 2 Total | Delta Prompt vs T1")
 	t.Logf("------|---------|---------------|-------------|--------------|--------------------")
 	for idx, r := range repairSamples {
