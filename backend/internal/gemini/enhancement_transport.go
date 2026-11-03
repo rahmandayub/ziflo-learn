@@ -20,10 +20,11 @@ import (
 
 // liveEndpoint is the BidiGenerateContent WebSocket endpoint for this model.
 func (c *Client) liveEndpoint() string {
-	return fmt.Sprintf(
-		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
-		url.QueryEscape(c.apiKey),
-	)
+	ep := fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(c.apiKey))
+	if err := ValidateEndpoint(ep); err != nil {
+		panic(err)
+	}
+	return ep
 }
 
 // DialEnhancementConn opens a standalone enhancement connection for the

@@ -39,6 +39,7 @@ import (
 	"github.com/joho/godotenv"
 	"ziflo/backend/internal/benchkit"
 	"ziflo/backend/internal/config"
+	"ziflo/backend/internal/gemini"
 	"ziflo/backend/internal/session"
 )
 
@@ -121,12 +122,9 @@ func main() {
 	if apiKey == "" {
 		log.Fatal("GEMINI_API_KEY is not set")
 	}
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+	model, err := gemini.ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		log.Fatalf("latencybench: %v", err)
 	}
 
 	grace := *graceFlag

@@ -12,14 +12,14 @@ import (
 func TestFeedbackProfileDefaultsToV1(t *testing.T) {
 	// No profile set, or an unrecognised one, must resolve to v1.
 	for _, v := range []string{"", "v1", "V1", "2", "v3", "garbage"} {
-		c := &Client{model: "models/x"}
+		c := &Client{model: CanonicalModel}
 		c.SetFeedbackProfile(v)
 		if got := c.profileFor(); got != "" {
 			t.Errorf("profile %q must resolve to v1 (empty), got %q", v, got)
 		}
 	}
 
-	c := &Client{model: "models/x"}
+	c := &Client{model: CanonicalModel}
 	c.SetFeedbackProfile(" V2 ")
 	if got := c.profileFor(); got != FeedbackProfileV2 {
 		t.Errorf("case/space-insensitive v2 must resolve to v2, got %q", got)
@@ -27,7 +27,7 @@ func TestFeedbackProfileDefaultsToV1(t *testing.T) {
 }
 
 func TestV1SetupHasNoEnhancementFields(t *testing.T) {
-	c := &Client{model: "models/x"}
+	c := &Client{model: CanonicalModel}
 	setup := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 	params := setup.Setup.Tools[0].FunctionDeclarations[0].Parameters
 	for _, forbidden := range []string{"alternatives", "naturalness", "register", "priority_item", "praise"} {
@@ -48,7 +48,7 @@ func TestV1SetupHasNoEnhancementFields(t *testing.T) {
 }
 
 func TestV2SetupCorrectionOnlyAndKeepsV1Fields(t *testing.T) {
-	c := &Client{model: "models/x"}
+	c := &Client{model: CanonicalModel}
 	c.SetFeedbackProfile("v2")
 	setup := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 	params := setup.Setup.Tools[0].FunctionDeclarations[0].Parameters
@@ -93,7 +93,7 @@ func TestV2SetupCorrectionOnlyAndKeepsV1Fields(t *testing.T) {
 }
 
 func TestV2KeepsNonBlockingContract(t *testing.T) {
-	c := &Client{model: "models/x", correctionMode: "nonblocking"}
+	c := &Client{model: CanonicalModel, correctionMode: "nonblocking"}
 	c.SetFeedbackProfile("v2")
 	setup := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 	decl := setup.Setup.Tools[0].FunctionDeclarations[0]

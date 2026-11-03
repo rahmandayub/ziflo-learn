@@ -14,7 +14,7 @@ import (
 // can assert on records (LOG-17, DEC-4).
 func TestClientEmitsThroughInjectedLogger(t *testing.T) {
 	var buf bytes.Buffer
-	c := NewClient("key", "models/x", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	c.SetLogger(obs.NewLoggerWithWriter(&buf, false))
 
 	c.logInfo("gemini.setup_complete", "resumed", false)
@@ -35,7 +35,7 @@ func TestClientEmitsThroughInjectedLogger(t *testing.T) {
 // A client built without an explicit sink must still be usable and must not
 // panic on emit (tests construct clients directly).
 func TestClientWithoutLoggerDoesNotPanic(t *testing.T) {
-	c := NewClient("key", "models/x", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -49,7 +49,7 @@ func TestClientWithoutLoggerDoesNotPanic(t *testing.T) {
 // The provider error record must carry the stable fields, not the prose.
 func TestProviderErrorLogRedactsProse(t *testing.T) {
 	var buf bytes.Buffer
-	c := NewClient("key", "models/x", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	c.SetLogger(obs.NewLoggerWithWriter(&buf, false))
 
 	c.logError("gemini.api_error", "code", 429, "status", "RESOURCE_EXHAUSTED", "message", "quota exceeded for project ziflo")
@@ -67,7 +67,7 @@ func TestProviderErrorLogRedactsProse(t *testing.T) {
 // through the injected sink or the stdlib fallback path.
 func TestClientLogsScrubEmbeddedKeys(t *testing.T) {
 	var buf bytes.Buffer
-	c := NewClient("key", "models/x", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	c.SetLogger(obs.NewLoggerWithWriter(&buf, true))
 
 	c.logError("gemini.connect_failed", "err", "dial wss://host/ws?key=AIzaSECRET&x=1: i/o timeout")

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+	"ziflo/backend/internal/gemini"
 )
 
 type Config struct {
@@ -88,14 +89,9 @@ func LoadConfig() *Config {
 		port = "8080"
 	}
 
-	geminiModel := os.Getenv("GEMINI_MODEL")
-	if geminiModel == "" {
-		geminiModel = "gemini-3.8-live"
-	}
-
-	// Normalize model prefix if user provided "gemini-3.8-live"
-	if !strings.HasPrefix(geminiModel, "models/") {
-		geminiModel = "models/" + geminiModel
+	geminiModel, err := gemini.ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		log.Fatalf("invalid GEMINI_MODEL: %v", err)
 	}
 
 	voiceName := os.Getenv("VOICE_NAME")

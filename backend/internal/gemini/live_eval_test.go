@@ -64,6 +64,7 @@ type evalResult struct {
 	Detected      bool
 	FalsePos      bool
 	Categories    []string
+	Model         string `json:"model"`
 
 	// Enhancement layer (v2). Absent on v1, which is itself the measurement.
 	Alternatives     []map[string]any
@@ -112,12 +113,9 @@ func TestLiveFeedbackEval(t *testing.T) {
 	if apiKey == "" {
 		t.Fatal("GEMINI_API_KEY is not set")
 	}
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+	model, err := ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		t.Fatalf("live eval model guard: %v", err)
 	}
 
 	corpusPath := os.Getenv("ZIFLO_EVAL_CORPUS")
@@ -434,11 +432,19 @@ func min(a, b int) int {
 // runOneTurn opens a session with the production setup payload, sends one text
 // turn, and collects the tool call plus the spoken reply.
 func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalResult {
-	res := evalResult{Item: it}
-	endpoint := fmt.Sprintf(
-		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
-		url.QueryEscape(apiKey),
-	)
+	canonicalModel, err := ValidateModel(model)
+	if err != nil {
+		panic(fmt.Sprintf("runOneTurn invalid model: %v", err))
+	}
+	model = canonicalModel
+	if setup.Setup.Model != CanonicalModel {
+		panic(fmt.Sprintf("setup model violation: got %q, want %q", setup.Setup.Model, CanonicalModel))
+	}
+	res := evalResult{Item: it, Model: CanonicalModel}
+	endpoint := fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(apiKey))
+	if err := ValidateEndpoint(endpoint); err != nil {
+		panic(fmt.Sprintf("runOneTurn endpoint violation: %v", err))
+	}
 	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {
 		res.Raw = "dial: " + err.Error()
@@ -973,13 +979,19 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 	goldErrorItems := m.ErrorItems + m.NoToolCallErrorItems
 	overallRecall := pct(m.Detected, goldErrorItems)
 
+	for _, r := range rs {
+		if r.Model != CanonicalModel {
+			t.Fatalf("HARD CONSTRAINT VIOLATION: run contains result with model %q, expected %q", r.Model, CanonicalModel)
+		}
+	}
+
 	var b strings.Builder
 	b.WriteString("# Feedback evaluation — production path\n\n")
 	profile := "v1 (default)"
 	if profileID == FeedbackProfileV2 {
 		profile = "v2 (two-layer)"
 	}
-	b.WriteString(fmt.Sprintf("Run: %s · profile: %s · items: %d\n\n", time.Now().Format(time.RFC3339), profile, m.Total))
+	b.WriteString(fmt.Sprintf("Run: %s · profile: %s · model: %s · items: %d\n\n", time.Now().Format(time.RFC3339), profile, CanonicalModel, m.Total))
 
 	// Reliability leads, because it changes how every number below is read.
 	b.WriteString("## Pipeline reliability (read first)\n\n| Metric | Value |\n|---|---|\n")
@@ -1082,12 +1094,9 @@ func TestReproduceH405(t *testing.T) {
 	if apiKey == "" {
 		t.Fatal("GEMINI_API_KEY is not set")
 	}
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+	model, err := ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		t.Fatalf("live eval model guard: %v", err)
 	}
 
 	profile := os.Getenv("ZIFLO_FEEDBACK_PROFILE")
@@ -1149,12 +1158,9 @@ func TestContextPairConsistency(t *testing.T) {
 	if apiKey == "" {
 		t.Fatal("GEMINI_API_KEY is not set")
 	}
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+	model, err := ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		t.Fatalf("live eval model guard: %v", err)
 	}
 
 	c := &Client{apiKey: apiKey, model: model, voiceName: "Aoede"}

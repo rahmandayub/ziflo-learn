@@ -99,56 +99,18 @@ def suggestions_of(row):
 
 
 def call_judge(api_key, model, prompt, retries=2):
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0,
-            "responseMimeType": "application/json",
-            "responseSchema": {
-                "type": "OBJECT",
-                "properties": {
-                    **{a: {"type": "INTEGER"} for a in AXES},
-                    "note": {"type": "STRING"},
-                },
-                "required": AXES + ["note"],
-            },
-        },
-    }
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        f"?key={urllib.parse.quote(api_key)}"
-    )
-    data = json.dumps(body).encode()
-    last = None
-    for attempt in range(retries + 1):
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                payload = json.loads(resp.read())
-            text = payload["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(text)
-            for a in AXES:
-                v = int(parsed.get(a, 0))
-                parsed[a] = max(1, min(5, v))
-            return parsed, None
-        except urllib.error.HTTPError as e:
-            last = f"HTTP {e.code}: {e.read()[:200].decode('utf-8', 'replace')}"
-            if e.code == 429:
-                time.sleep(5 * (attempt + 1))
-                continue
-            break
-        except Exception as e:  # noqa: BLE001 - surface any parse/transport error
-            last = str(e)
-            time.sleep(1)
-    return None, last
+    # HARD CONSTRAINT: The LLM judge is disabled under the single-model constraint.
+    # No REST generateContent endpoints and no non-gemini-3.8-live models are permitted.
+    # Evaluation relies strictly on the human-review CSV (human-review-v2.csv).
+    return None, "LLM judge is disabled under the single-model constraint (only gemini-3.8-live via Live WebSocket is permitted)"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", required=True, help="results.jsonl from an eval run")
     ap.add_argument("--corpus", required=True, help="corpus.jsonl for scenario/level")
-    ap.add_argument("--out", required=True, help="judged output (.jsonl)")
-    ap.add_argument("--model", default=os.environ.get("ZIFLO_JUDGE_MODEL", "gemini-3.5-flash"))
+    ap.add_argument("--out", default="", help="judged output (.jsonl) - disabled under single-model constraint")
+    ap.add_argument("--model", default="gemini-3.8-live", help="Only gemini-3.8-live allowed")
     ap.add_argument("--limit", type=int, default=0, help="judge at most N suggestions")
     ap.add_argument("--cache", default="", help="cache file; defaults to <out>.cache.jsonl")
     ap.add_argument("--human-sample", type=int, default=0,
@@ -158,6 +120,9 @@ def main():
     ap.add_argument("--pace", type=float, default=4.0,
                     help="seconds between judge requests (default 4.0, a real cadence)")
     a = ap.parse_args()
+
+    if a.model not in ("gemini-3.8-live", "models/gemini-3.8-live"):
+        sys.exit(f"Constraint violation: only gemini-3.8-live is permitted (got {a.model})")
 
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:

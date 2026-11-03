@@ -151,6 +151,12 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	if req.CorrectionStatus == "not_applicable" {
 		return EnhancementResult{Err: errors.New("not applicable turn")}
 	}
+	canonicalModel, err := ValidateModel(c.model)
+	if err != nil {
+		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
+	}
+	c.model = canonicalModel
+
 	conn, err := c.dialLive(ctx)
 	if err != nil {
 		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}

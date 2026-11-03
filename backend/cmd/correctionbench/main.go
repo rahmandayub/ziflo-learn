@@ -29,6 +29,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
 	"ziflo/backend/internal/benchkit"
+	"ziflo/backend/internal/gemini"
 )
 
 type result struct {
@@ -70,12 +71,9 @@ func main() {
 	if apiKey == "" {
 		log.Fatal("GEMINI_API_KEY is not set")
 	}
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+	model, err := gemini.ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		log.Fatalf("correctionbench: %v", err)
 	}
 
 	client, err := dialLive(apiKey, model, *mode)
@@ -173,10 +171,16 @@ func baseInstruction() string {
 }
 
 func dialLive(apiKey, model, mode string) (*liveClient, error) {
-	endpoint := fmt.Sprintf(
-		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
-		apiKey,
-	)
+	canonicalModel, err := gemini.ValidateModel(model)
+	if err != nil {
+		return nil, fmt.Errorf("dialLive: %w", err)
+	}
+	model = canonicalModel
+
+	endpoint := fmt.Sprintf(gemini.LiveWSEndpoint, apiKey)
+	if err := gemini.ValidateEndpoint(endpoint); err != nil {
+		return nil, fmt.Errorf("dialLive: %w", err)
+	}
 	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {
 		return nil, err

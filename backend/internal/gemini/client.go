@@ -102,15 +102,16 @@ type Client struct {
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
-	if model == "" {
-		model = "models/gemini-3.8-live"
+	canonicalModel, err := ValidateModel(model)
+	if err != nil {
+		log.Fatalf("gemini client initialization: %v", err)
 	}
 	if voiceName == "" {
 		voiceName = "Aoede"
 	}
 	return &Client{
 		apiKey:    apiKey,
-		model:     model,
+		model:     canonicalModel,
 		voiceName: voiceName,
 		callbacks: callbacks,
 	}
@@ -229,10 +230,15 @@ func (c *Client) logError(event string, args ...any) {
 }
 
 func (c *Client) Connect() error {
-	endpoint := fmt.Sprintf(
-		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
-		url.QueryEscape(c.apiKey),
-	)
+	endpoint := fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(c.apiKey))
+	if err := ValidateEndpoint(endpoint); err != nil {
+		return fmt.Errorf("gemini connect: %w", err)
+	}
+	canonicalModel, err := ValidateModel(c.model)
+	if err != nil {
+		return fmt.Errorf("gemini connect: %w", err)
+	}
+	c.model = canonicalModel
 
 	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {

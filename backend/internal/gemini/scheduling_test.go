@@ -11,7 +11,7 @@ import (
 // WHEN_IDLE variant wedged the session (one tool call, then silence) and the
 // instruction-less SILENT variant muted every turn; neither is reachable.
 func TestResolvedSchedulingIsAlwaysSilent(t *testing.T) {
-	c := NewClient("key", "m", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	c.SetCorrectionMode("nonblocking")
 	if got := c.ResolvedScheduling(); got != SchedulingSilent {
 		t.Errorf("nonblocking scheduling must be SILENT, got %q", got)
@@ -20,7 +20,7 @@ func TestResolvedSchedulingIsAlwaysSilent(t *testing.T) {
 
 func TestResolvedSchedulingBlockingIsEmpty(t *testing.T) {
 	for _, mode := range []string{"", "blocking", "nonsense"} {
-		c := NewClient("key", "m", "Aoede", ClientCallbacks{})
+		c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 		c.SetCorrectionMode(mode)
 		if got := c.ResolvedScheduling(); got != "" {
 			t.Errorf("mode %q must resolve no scheduling, got %q", mode, got)
@@ -98,7 +98,7 @@ func assertPromptNotContains(t *testing.T, msg BidiSetupMessage, unwanted string
 // The wire still pins SILENT at the top level of FunctionResponse: nesting it
 // inside `response` is silently ignored by the provider.
 func TestNonblockingResponseSchedulingStaysTopLevel(t *testing.T) {
-	c := NewClient("key", "m", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	c.SetCorrectionMode("nonblocking")
 	raw, err := json.Marshal(FunctionResponse{
 		ID:         "1",

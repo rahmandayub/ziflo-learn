@@ -94,7 +94,7 @@ func TestEmptySchedulingIsOmitted(t *testing.T) {
 // The mode is a session-level contract: an unknown mode must fall back to
 // blocking rather than silently enabling the experimental path.
 func TestNonBlockingHelpersOnlyForNonBlockingMode(t *testing.T) {
-	c := NewClient("key", "m", "Aoede", ClientCallbacks{})
+	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
 	for _, mode := range []string{"", "blocking", "sidecar", "nonsense"} {
 		c.SetCorrectionMode(mode)
 		if c.nonBlockingCorrections() {

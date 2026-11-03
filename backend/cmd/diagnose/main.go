@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
+	"ziflo/backend/internal/gemini"
 )
 
 func main() {
@@ -22,21 +23,17 @@ func main() {
 	_ = godotenv.Load()
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-3.8-live"
-	}
-	formattedModel := model
-	if len(model) < 7 || model[:7] != "models/" {
-		formattedModel = "models/" + model
+	formattedModel, err := gemini.ValidateModel(os.Getenv("GEMINI_MODEL"))
+	if err != nil {
+		log.Fatalf("diagnose: %v", err)
 	}
 
 	log.Printf("Connecting to Gemini Live API with model: %s", formattedModel)
 
-	endpoint := fmt.Sprintf(
-		"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=%s",
-		url.QueryEscape(apiKey),
-	)
+	endpoint := fmt.Sprintf(gemini.LiveWSEndpoint, url.QueryEscape(apiKey))
+	if err := gemini.ValidateEndpoint(endpoint); err != nil {
+		log.Fatalf("diagnose: %v", err)
+	}
 
 	conn, resp, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {

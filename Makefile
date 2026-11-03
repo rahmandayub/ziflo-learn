@@ -121,4 +121,7 @@ eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
 check-keys: ## Fail if key-shaped material appears in tracked files
 	./tools/check-no-keys.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys
+check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
+	./tools/check-no-models.sh
+
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys check-models
