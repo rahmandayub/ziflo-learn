@@ -76,6 +76,7 @@ type SessionResumptionConfig struct {
 type GenerationConfig struct {
 	ResponseModalities []string      `json:"responseModalities,omitempty"`
 	SpeechConfig       *SpeechConfig `json:"speechConfig,omitempty"`
+	Temperature        *float64      `json:"temperature,omitempty"`
 }
 
 type RealtimeInputConfig struct {

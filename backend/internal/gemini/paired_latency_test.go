@@ -1,0 +1,202 @@
+package gemini
+
+import (
+	"math"
+	"os"
+	"sort"
+	"testing"
+
+	"github.com/joho/godotenv"
+)
+
+func nearestRankPercentile(samples []int64, pct float64) int64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	sorted := make([]int64, len(samples))
+	copy(sorted, samples)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	idx := int(math.Ceil(pct/100.0*float64(len(sorted)))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(sorted) {
+		idx = len(sorted) - 1
+	}
+	return sorted[idx]
+}
+
+func TestPairedInterleavedLatency(t *testing.T) {
+	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {
+		t.Skip("skipping live paired latency measurement without ZIFLO_LIVE_EVAL=1")
+	}
+	_ = godotenv.Load("../../.env")
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		t.Fatal("GEMINI_API_KEY not set")
+	}
+
+	items, err := loadCorpus("../../../tools/feedback-eval/corpus.jsonl")
+	if err != nil {
+		t.Fatalf("load corpus: %v", err)
+	}
+	if len(items) > 60 {
+		items = items[:60]
+	}
+
+	cV1 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
+	cV2 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
+	cV2.SetFeedbackProfile(FeedbackProfileV2)
+
+	limiter := newRateLimiter(rateLimitFromEnv())
+
+	var v1Latencies, v2Latencies, v2NoScaffoldLatencies []int64
+
+	type sampleInfo struct {
+		id       string
+		textLen  int
+		errCount int
+		latV1    int64
+		latV2    int64
+		latV2NoS int64
+	}
+	var details []sampleInfo
+
+	t.Logf("Running paired interleaved latency measurement (n=%d items) on %s over Live WebSocket...", len(items), CanonicalModel)
+
+	for i, it := range items {
+		// 1. Run V1
+		limiter.wait()
+		setupV1 := cV1.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		resV1 := runOneTurn(apiKey, CanonicalModel, setupV1, it)
+		limiter.record(resV1.TotalTokens)
+
+		// 2. Run V2 (Correction-only with scaffolding)
+		limiter.wait()
+		setupV2 := cV2.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		resV2 := runOneTurn(apiKey, CanonicalModel, setupV2, it)
+		limiter.record(resV2.TotalTokens)
+
+		// 3. Run V2 without scaffolding (attribution test on first 25 items)
+		var latNoS int64
+		if i < 25 {
+			limiter.wait()
+			// Build V2 setup but strip suggestions schema and prompt rule
+			setupNoS := cV2.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+			// Strip suggestions property from tool declaration
+			if len(setupNoS.Setup.Tools) > 0 && len(setupNoS.Setup.Tools[0].FunctionDeclarations) > 0 {
+				delete(setupNoS.Setup.Tools[0].FunctionDeclarations[0].Parameters.Properties, "suggestions")
+			}
+			resNoS := runOneTurn(apiKey, CanonicalModel, setupNoS, it)
+			limiter.record(resNoS.TotalTokens)
+			if resNoS.ToolCalled {
+				latNoS = resNoS.LatencyMS
+				v2NoScaffoldLatencies = append(v2NoScaffoldLatencies, latNoS)
+			}
+		}
+
+		if resV1.ToolCalled {
+			v1Latencies = append(v1Latencies, resV1.LatencyMS)
+		}
+		if resV2.ToolCalled {
+			v2Latencies = append(v2Latencies, resV2.LatencyMS)
+		}
+
+		info := sampleInfo{
+			id:       it.ID,
+			textLen:  len(it.Text),
+			errCount: resV2.ErrorCount,
+			latV1:    resV1.LatencyMS,
+			latV2:    resV2.LatencyMS,
+			latV2NoS: latNoS,
+		}
+		details = append(details, info)
+
+		t.Logf("[%2d/%d] ID=%s text_len=%d errs=%d | v1=%dms v2=%dms v2_no_scaffold=%dms",
+			i+1, len(items), it.ID, len(it.Text), resV2.ErrorCount, resV1.LatencyMS, resV2.LatencyMS, latNoS)
+	}
+
+	p50V1 := nearestRankPercentile(v1Latencies, 50)
+	p95V1 := nearestRankPercentile(v1Latencies, 95)
+	p50V2 := nearestRankPercentile(v2Latencies, 50)
+	p95V2 := nearestRankPercentile(v2Latencies, 95)
+
+	gateRatio := float64(p95V2-p95V1) / float64(p95V1) * 100.0
+
+	t.Logf("\n=================== PAIRED LATENCY RESULTS (n=%d) ===================", len(v1Latencies))
+	t.Logf("Transport: WebSocket Live API (BidiGenerateContent) | Model: %s", CanonicalModel)
+	t.Logf("v1:                 p50 = %4d ms | p95 = %4d ms (n=%d)", p50V1, p95V1, len(v1Latencies))
+	t.Logf("v2-correction-only: p50 = %4d ms | p95 = %4d ms (n=%d)", p50V2, p95V2, len(v2Latencies))
+	t.Logf("p95 difference:     %+5.1f%% (Gate: <= +10%%)", gateRatio)
+	if gateRatio <= 10.0 {
+		t.Logf("GATE PASS: p95 difference (%.1f%%) <= 10%%", gateRatio)
+	} else {
+		t.Logf("GATE FAIL: p95 difference (%.1f%%) > 10%%", gateRatio)
+	}
+
+	if len(v2NoScaffoldLatencies) >= 20 {
+		p50NoS := nearestRankPercentile(v2NoScaffoldLatencies, 50)
+		p95NoS := nearestRankPercentile(v2NoScaffoldLatencies, 95)
+		t.Logf("v2-no-scaffolding:  p50 = %4d ms | p95 = %4d ms (n=%d)", p50NoS, p95NoS, len(v2NoScaffoldLatencies))
+	}
+
+	// Attribution: Latency vs Number of Errors
+	var latZeroErr, latOneErr, latMultiErr []int64
+	for _, d := range details {
+		if d.latV2 > 0 {
+			switch d.errCount {
+			case 0:
+				latZeroErr = append(latZeroErr, d.latV2)
+			case 1:
+				latOneErr = append(latOneErr, d.latV2)
+			default:
+				latMultiErr = append(latMultiErr, d.latV2)
+			}
+		}
+	}
+	t.Logf("\n--- ATTRIBUTION: Latency vs Error Count (v2) ---")
+	if len(latZeroErr) >= 5 {
+		t.Logf("0 errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latZeroErr), nearestRankPercentile(latZeroErr, 50), mean(latZeroErr))
+	}
+	if len(latOneErr) >= 5 {
+		t.Logf("1 error  (n=%d): p50 = %d ms, mean = %.0f ms", len(latOneErr), nearestRankPercentile(latOneErr, 50), mean(latOneErr))
+	}
+	if len(latMultiErr) >= 5 {
+		t.Logf("2+ errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latMultiErr), nearestRankPercentile(latMultiErr, 50), mean(latMultiErr))
+	}
+
+	// Attribution: Latency vs Sentence Length
+	var shortLen, medLen, longLen []int64
+	for _, d := range details {
+		if d.latV2 > 0 {
+			if d.textLen < 30 {
+				shortLen = append(shortLen, d.latV2)
+			} else if d.textLen < 50 {
+				medLen = append(medLen, d.latV2)
+			} else {
+				longLen = append(longLen, d.latV2)
+			}
+		}
+	}
+	t.Logf("\n--- ATTRIBUTION: Latency vs Sentence Length (v2) ---")
+	if len(shortLen) >= 5 {
+		t.Logf("<30 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(shortLen), nearestRankPercentile(shortLen, 50), mean(shortLen))
+	}
+	if len(medLen) >= 5 {
+		t.Logf("30-50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(medLen), nearestRankPercentile(medLen, 50), mean(medLen))
+	}
+	if len(longLen) >= 5 {
+		t.Logf(">50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(longLen), nearestRankPercentile(longLen, 50), mean(longLen))
+	}
+}
+
+func mean(vals []int64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	sum := int64(0)
+	for _, v := range vals {
+		sum += v
+	}
+	return float64(sum) / float64(len(vals))
+}
