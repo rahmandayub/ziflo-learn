@@ -81,7 +81,9 @@ type evalResult struct {
 	StopReason   string `json:"stop_reason"`   // tool_call | spoke_no_tool | silent_no_tool | timeout | rate_limited | error
 	FinishReason string `json:"finish_reason,omitempty"`
 	PayloadEmpty bool   `json:"payload_empty"` // tool call arrived but carried no args
-	RetryCount   int    `json:"retry_count"`
+	NoToolRetry      int    `json:"no_tool_retry"`
+	ValidatorRepair  int    `json:"validator_repair"`
+	RetryCount       int    `json:"retry_count"`
 	// Tokens are the provider's own accounting for the turn. The benchmark
 	// sends turns ~5x faster than a human conversation, so this is what tells
 	// us whether a failure was quota backpressure or a real pipeline defect.
@@ -191,12 +193,14 @@ func TestLiveFeedbackEval(t *testing.T) {
 			retryRes := runOneTurn(apiKey, model, perItem, it)
 			limiter.record(retryRes.TotalTokens)
 			admissionLimiter.Record(keyHash, retryRes.TotalTokens, false)
+			retryRes.NoToolRetry = 1
 			retryRes.RetryCount = 1
 			if retryRes.ToolCalled {
 				t.Logf("     --> retry succeeded with tool_call (tokens: %d)", retryRes.TotalTokens)
 				res = retryRes
 			} else {
 				t.Logf("     --> retry also failed with stop_reason=%s", retryRes.StopReason)
+				res.NoToolRetry = 1
 				res.RetryCount = 1
 				res.StopReason = retryRes.StopReason
 			}
@@ -215,6 +219,7 @@ func TestLiveFeedbackEval(t *testing.T) {
 					req := EnhancementRequest{
 						Text:             strings.TrimSpace(it.Text),
 						Scenario:         it.Scenario,
+						Formality:        it.Formality,
 						Level:            it.Level,
 						CorrectionStatus: status,
 					}
@@ -235,7 +240,8 @@ func TestLiveFeedbackEval(t *testing.T) {
 					}
 					res.EnhancementLatencyMS = enhRes.LatencyMS
 					if enhRes.Retried {
-						res.RetryCount = 1
+						res.ValidatorRepair = 1
+						res.RetryCount++
 					}
 					res.ValidatorFailure = enhRes.ValidatorFailure
 					res.ValidatorRule = string(enhRes.ValidatorRule)
@@ -800,6 +806,10 @@ type metrics struct {
 	PayloadEmpty         int
 	TurnsWithRetry       int
 	Retries              int
+	NoToolRetries            int
+	ValidatorRepairs         int
+	TurnsWithNoToolRetry     int
+	TurnsWithValidatorRepair int
 	ValidatorFailures    int
 	MissingFields        int
 	TokensSum            int
@@ -853,6 +863,14 @@ func computeMetrics(rs []evalResult) metrics {
 		if r.PayloadEmpty {
 			m.PayloadEmpty++
 			continue
+		}
+		if r.NoToolRetry > 0 {
+			m.TurnsWithNoToolRetry++
+			m.NoToolRetries += r.NoToolRetry
+		}
+		if r.ValidatorRepair > 0 {
+			m.TurnsWithValidatorRepair++
+			m.ValidatorRepairs += r.ValidatorRepair
 		}
 		if r.RetryCount > 0 {
 			m.TurnsWithRetry++
@@ -1026,7 +1044,9 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string)
 	b.WriteString(fmt.Sprintf("| …timeout | %d |\n", m.Timeouts))
 	b.WriteString(fmt.Sprintf("| …provider error | %d |\n", m.Errors))
 	b.WriteString(fmt.Sprintf("| Tool fired but empty payload | %d |\n", m.PayloadEmpty))
-	b.WriteString(fmt.Sprintf("| Retried turns | %d (%d retries) |\n", m.TurnsWithRetry, m.Retries))
+	b.WriteString(fmt.Sprintf("| No-tool retries | %d across %d turns |\n", m.NoToolRetries, m.TurnsWithNoToolRetry))
+	b.WriteString(fmt.Sprintf("| Validator repairs | %d across %d turns |\n", m.ValidatorRepairs, m.TurnsWithValidatorRepair))
+	b.WriteString(fmt.Sprintf("| Retried turns (combined) | %d (%d retries) |\n", m.TurnsWithRetry, m.Retries))
 	b.WriteString(fmt.Sprintf("| Validator failures | %d |\n", m.ValidatorFailures))
 	b.WriteString(fmt.Sprintf("| Missing required fields | %d |\n", m.MissingFields))
 	if m.TokenSamples > 0 {
