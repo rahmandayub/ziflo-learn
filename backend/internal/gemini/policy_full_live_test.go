@@ -24,19 +24,17 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 func TestFullPolicyComparisonLive(t *testing.T) {
 	if os.Getenv("ZIFLO_LIVE_EVAL") == "" {
 		t.Skip("skipping live policy comparison without ZIFLO_LIVE_EVAL=1")
 	}
+	_ = godotenv.Load("../../.env")
+	_ = godotenv.Load()
 	apiKey := os.Getenv("GEMINI_API_KEY")
-	if apiKey == "" {
-		// dotenv fallback (backend/.env)
-		if b, err := os.ReadFile("../../.env"); err == nil {
-			_ = b
-		}
-	}
 	if apiKey == "" {
 		t.Skip("no GEMINI_API_KEY")
 	}
