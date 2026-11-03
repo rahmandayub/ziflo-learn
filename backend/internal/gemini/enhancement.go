@@ -42,6 +42,8 @@ type EnhancementTrigger string
 const (
 	// EnhancementAlways runs on every turn. Most expensive, most complete.
 	EnhancementAlways EnhancementTrigger = "always"
+	// EnhancementCorrectedOrCorrect runs when the sentence is correct or corrected.
+	EnhancementCorrectedOrCorrect EnhancementTrigger = "corrected-or-correct"
 	// EnhancementMismatch runs when the sentence is correct (so the learner
 	// gets nothing otherwise) or when a register mismatch is plausible.
 	// This is the default: it is the cheapest policy that still covers the
@@ -59,6 +61,8 @@ func ParseEnhancementTrigger(s string) EnhancementTrigger {
 	switch EnhancementTrigger(strings.ToLower(strings.TrimSpace(s))) {
 	case EnhancementAlways:
 		return EnhancementAlways
+	case EnhancementCorrectedOrCorrect:
+		return EnhancementCorrectedOrCorrect
 	case EnhancementOff:
 		return EnhancementOff
 	case EnhancementMismatch:
@@ -73,6 +77,7 @@ func ParseEnhancementTrigger(s string) EnhancementTrigger {
 // The rule is deliberately narrow and explainable:
 //   - off: never.
 //   - always: always.
+//   - corrected-or-correct: when sentence is correct or corrected.
 //   - mismatch (default): only when the correction layer found no error. A
 //     corrected turn already has the learner's attention; a second card about
 //     style is cognitive overload, and the correction is the higher-value
@@ -91,6 +96,8 @@ func ShouldEnhance(trigger EnhancementTrigger, correctionStatus string) bool {
 		return false
 	case EnhancementAlways:
 		return true
+	case EnhancementCorrectedOrCorrect:
+		return correctionStatus == "correct" || correctionStatus == "corrected"
 	default:
 		// mismatch (the default): only turns the correction layer left clean.
 		// A corrected turn already has the learner's attention, and stacking a

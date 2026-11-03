@@ -144,9 +144,10 @@ func LoadConfig() *Config {
 
 // Enhancement triggers. See Config.EnhancementTrigger.
 const (
-	EnhancementTriggerMismatch = "mismatch"
-	EnhancementTriggerAlways   = "always"
-	EnhancementTriggerOff      = "off"
+	EnhancementTriggerMismatch           = "mismatch"
+	EnhancementTriggerCorrectedOrCorrect = "corrected-or-correct"
+	EnhancementTriggerAlways             = "always"
+	EnhancementTriggerOff                = "off"
 )
 
 // enhancementTriggerEnv reads ZIFLO_ENHANCEMENT_TRIGGER. Unknown values fall
@@ -156,6 +157,8 @@ func enhancementTriggerEnv() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_ENHANCEMENT_TRIGGER"))) {
 	case EnhancementTriggerAlways:
 		return EnhancementTriggerAlways
+	case EnhancementTriggerCorrectedOrCorrect:
+		return EnhancementTriggerCorrectedOrCorrect
 	case EnhancementTriggerOff:
 		return EnhancementTriggerOff
 	default:

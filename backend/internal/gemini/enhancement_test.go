@@ -47,16 +47,34 @@ func TestShouldEnhanceAlwaysAndOff(t *testing.T) {
 	}
 }
 
+func TestShouldEnhanceCorrectedOrCorrect(t *testing.T) {
+	cases := []struct {
+		status string
+		want   bool
+	}{
+		{"correct", true},
+		{"corrected", true},
+		{"not_applicable", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := ShouldEnhance(EnhancementCorrectedOrCorrect, c.status); got != c.want {
+			t.Errorf("status=%q: ShouldEnhance = %v, want %v", c.status, got, c.want)
+		}
+	}
+}
+
 func TestParseEnhancementTriggerFallsBackSafely(t *testing.T) {
 	// An unknown value must never silently become "always": that would double
 	// the per-turn cost from a typo.
 	cases := map[string]EnhancementTrigger{
-		"":          DefaultEnhancementTrigger,
-		"  ALWAYS  ": EnhancementAlways,
-		"off":       EnhancementOff,
-		"mismatch":  EnhancementMismatch,
-		"bogus":     DefaultEnhancementTrigger,
-		"yes":       DefaultEnhancementTrigger,
+		"":                     DefaultEnhancementTrigger,
+		"  ALWAYS  ":            EnhancementAlways,
+		"corrected-or-correct": EnhancementCorrectedOrCorrect,
+		"off":                  EnhancementOff,
+		"mismatch":             EnhancementMismatch,
+		"bogus":                DefaultEnhancementTrigger,
+		"yes":                  DefaultEnhancementTrigger,
 	}
 	for in, want := range cases {
 		if got := ParseEnhancementTrigger(in); got != want {
