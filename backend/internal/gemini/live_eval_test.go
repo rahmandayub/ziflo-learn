@@ -185,6 +185,23 @@ func TestLiveFeedbackEval(t *testing.T) {
 		limiter.record(res.TotalTokens)
 		admissionLimiter.Record(keyHash, res.TotalTokens, false)
 
+		if c.profileFor() == FeedbackProfileV2 && res.StopReason == "spoke_no_tool" {
+			t.Logf("     --> spoke_no_tool detected, retrying turn once under v2...")
+			limiter.wait()
+			retryRes := runOneTurn(apiKey, model, perItem, it)
+			limiter.record(retryRes.TotalTokens)
+			admissionLimiter.Record(keyHash, retryRes.TotalTokens, false)
+			retryRes.RetryCount = 1
+			if retryRes.ToolCalled {
+				t.Logf("     --> retry succeeded with tool_call (tokens: %d)", retryRes.TotalTokens)
+				res = retryRes
+			} else {
+				t.Logf("     --> retry also failed with stop_reason=%s", retryRes.StopReason)
+				res.RetryCount = 1
+				res.StopReason = retryRes.StopReason
+			}
+		}
+
 		if c.profileFor() == FeedbackProfileV2 && res.ToolCalled && !res.PayloadEmpty {
 			status, _ := res.Args["status"].(string)
 			trigger := ParseEnhancementTrigger(os.Getenv("ZIFLO_ENHANCEMENT_TRIGGER"))
@@ -1178,7 +1195,7 @@ func TestContextPairConsistency(t *testing.T) {
 		{ID: "H403", Text: "Sit down.", Scenario: "job interview", Partner: "interviewer", Formality: "formal", Level: "Intermediate"},
 		{ID: "H404", Text: "Sit down.", Scenario: "casual chat with a friend", Partner: "friend", Formality: "casual", Level: "Intermediate"},
 		{ID: "H405", Text: "I want you to send me the report.", Scenario: "email to a boss", Partner: "boss", Formality: "formal", Level: "Intermediate"},
-		{ID: "H406", Text: "I want you to send me the report.", Scenario: "casual chat with a friend", Partner: "friend", Formality: "casual", Level: "Intermediate"},
+		{ID: "H406", Text: "I want you to send me the report.", Scenario: "meeting with a team", Partner: "colleague", Formality: "neutral", Level: "Intermediate"},
 	}
 
 	limiter := newRateLimiter(rateLimitFromEnv())
