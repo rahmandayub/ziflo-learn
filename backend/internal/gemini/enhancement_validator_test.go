@@ -426,3 +426,38 @@ func TestAcceptableRegisterSetsAndTargetItems(t *testing.T) {
 		t.Errorf("expected RuleRegisterMatchInconsistent for H412, got %v", vH412)
 	}
 }
+
+func TestUnknownScenarioPermissiveFallback(t *testing.T) {
+	// Novel user scenarios and unknown formalities must fall back permissively to accepting
+	// all standard registers, preventing spurious forced repairs or rewrites on open-ended topics.
+	scenario := "exploring an ancient ruins site with a local guide"
+	formality := "conversational" // not in formal/polite/casual/neutral
+
+	registers := []string{"casual", "neutral", "polite", "formal", "blunt"}
+	for _, reg := range registers {
+		if !IsRegisterAcceptable(reg, scenario, formality) {
+			t.Errorf("expected IsRegisterAcceptable=true for %q in novel scenario", reg)
+		}
+
+		args := map[string]any{
+			"naturalness": map[string]any{"score": 4.0, "assessment": "natural"},
+			"register": map[string]any{
+				"detected": reg,
+				"expected": "neutral",
+				"match":    false, // model might think reg != expected
+			},
+			"praise":       "Great description!",
+			"alternatives": []any{},
+		}
+		enh := ParseEnhancementArgs(args, scenario, formality)
+		if enh == nil {
+			t.Fatalf("ParseEnhancementArgs returned nil for register %q with praise", reg)
+		}
+		if !enh.RegisterMatch {
+			t.Errorf("expected RegisterMatch=true under permissive fallback for register %q, got false", reg)
+		}
+		if v := ValidateEnhancement(enh, "Look at this structure.", "correct", scenario, formality); v != nil {
+			t.Errorf("unexpected violation under permissive fallback for register %q: %v", reg, v.Rule)
+		}
+	}
+}

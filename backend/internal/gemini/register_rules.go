@@ -46,7 +46,7 @@ func AcceptableRegisters(scenario, formality string) map[string]bool {
 	// Direct scenario match first
 	switch {
 	case strings.Contains(sc, "friend") || strings.Contains(sc, "casual chat"):
-		return map[string]bool{"casual": true, "neutral": true, "blunt": true}
+		return map[string]bool{"casual": true, "neutral": true, "polite": true, "blunt": true}
 	case strings.Contains(sc, "restaurant") || strings.Contains(sc, "cafe") || strings.Contains(sc, "ordering"):
 		return map[string]bool{"polite": true, "neutral": true, "casual": true}
 	case strings.Contains(sc, "customer service") || strings.Contains(sc, "stranger") || strings.Contains(sc, "directions"):
@@ -60,7 +60,7 @@ func AcceptableRegisters(scenario, formality string) map[string]bool {
 	// Formality fallback
 	switch fm {
 	case "casual":
-		return map[string]bool{"casual": true, "neutral": true, "blunt": true}
+		return map[string]bool{"casual": true, "neutral": true, "polite": true, "blunt": true}
 	case "formal":
 		return map[string]bool{"formal": true, "polite": true}
 	case "polite":
@@ -68,7 +68,9 @@ func AcceptableRegisters(scenario, formality string) map[string]bool {
 	case "neutral":
 		return map[string]bool{"neutral": true, "casual": true, "polite": true}
 	default:
-		return map[string]bool{"neutral": true, "polite": true, "casual": true}
+		// Unknown scenario and unknown formality: permissive fallback.
+		// Arbitrary user topics must never suffer forced rewrites or spurious repairs.
+		return map[string]bool{"casual": true, "neutral": true, "polite": true, "formal": true, "blunt": true}
 	}
 }
 
