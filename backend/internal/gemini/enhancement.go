@@ -170,6 +170,10 @@ type EnhancementRequest struct {
 type EnhancementResult struct {
 	Enhancement *Enhancement
 	LatencyMS   int64
+	// TotalTokens is usageMetadata totalTokenCount for the pass (0 if unknown).
+	// Never synthesized from prompt+candidates (candidatesTokenCount is 0 for
+	// tool calls). Used for measured token accounting, never hardcoded.
+	TotalTokens int
 	// Err is non-nil when the pass failed. Callers degrade silently: the
 	// correction is already on screen and must not be disturbed.
 	Err error
@@ -198,11 +202,15 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	if strings.TrimSpace(req.Text) == "" {
 		return EnhancementResult{Err: errors.New("empty text")}
 	}
-	// Defense in depth: the dispatch policy already skips help requests, but
-	// the analyzer must not produce a style critique for "What?" even if a
-	// caller reaches it directly. Measured before adding this: "What?" in a
-	// customer-service scenario came back with two register alternatives.
-	if req.CorrectionStatus == "not_applicable" {
+	// Defense in depth: the dispatch policy skips help requests, but the
+	// analyzer must not produce a style critique for fragments ("What?",
+	// "mornings", "yes please") even if a caller reaches it directly.
+	// Measured before adding this: "What?" in a customer-service scenario
+	// came back with two register alternatives. Full not_applicable
+	// utterances ("I need your help now.") are admitted: they are blunt
+	// requests that need style alternatives, and register-eligible depends
+	// on this. Fragments are still rejected.
+	if req.CorrectionStatus == "not_applicable" && !IsFullUtterance(req.Text) {
 		return EnhancementResult{Err: errors.New("not applicable turn")}
 	}
 	canonicalModel, err := ValidateModel(c.model)
@@ -232,17 +240,18 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	if err := conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": req.Text}}); err != nil {
 		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: err}
 	}
-	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	args, tok, err := awaitToolArgsWithTokens(ctx, conn, "report_enhancement")
 	lat := time.Since(start).Milliseconds()
 	if err != nil {
-		return EnhancementResult{LatencyMS: lat, Err: err}
+		return EnhancementResult{LatencyMS: lat, TotalTokens: tok, Err: err}
 	}
 	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
 	// Validate, then repair once if a rule was broken.
 	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
-		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule}
-		repaired, repairErr := c.repairEnhancement(ctx, conn, v, req.Scenario, req.Formality)
+		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule, TotalTokens: tok}
+		repaired, repairTok, repairErr := c.repairEnhancementWithTokens(ctx, conn, v, req.Scenario, req.Formality)
+		res.TotalTokens += repairTok
 		res.LatencyMS = time.Since(start).Milliseconds()
 		if repairErr != nil || repaired == nil {
 			// The repair failed: degrade to no enhancement. The correction is
@@ -260,9 +269,9 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	}
 
 	if enh == nil {
-		return EnhancementResult{LatencyMS: lat, Err: errors.New("empty enhancement payload")}
+		return EnhancementResult{LatencyMS: lat, TotalTokens: tok, Err: errors.New("empty enhancement payload")}
 	}
-	return EnhancementResult{Enhancement: enh, LatencyMS: lat}
+	return EnhancementResult{Enhancement: enh, LatencyMS: lat, TotalTokens: tok}
 }
 
 // repairEnhancement sends ONE targeted repair turn on the same session.
@@ -272,16 +281,21 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 // the whole pass. The model already has the sentence and its own previous
 // answer in context, so the repair only has to correct the named rule.
 func (c *Client) repairEnhancement(ctx context.Context, conn *websocket.Conn, v *EnhancementViolation, scenarioAndFormality ...string) (*Enhancement, error) {
+	enh, _, err := c.repairEnhancementWithTokens(ctx, conn, v, scenarioAndFormality...)
+	return enh, err
+}
+
+func (c *Client) repairEnhancementWithTokens(ctx context.Context, conn *websocket.Conn, v *EnhancementViolation, scenarioAndFormality ...string) (*Enhancement, int, error) {
 	if err := conn.WriteJSON(map[string]any{
 		"realtimeInput": map[string]any{"text": RepairInstruction(v)},
 	}); err != nil {
-		return nil, fmtErr("repair write", err)
+		return nil, 0, fmtErr("repair write", err)
 	}
-	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	args, tok, err := awaitToolArgsWithTokens(ctx, conn, "report_enhancement")
 	if err != nil {
-		return nil, fmtErr("repair", err)
+		return nil, tok, fmtErr("repair", err)
 	}
-	return ParseEnhancementArgs(args, scenarioAndFormality...), nil
+	return ParseEnhancementArgs(args, scenarioAndFormality...), tok, nil
 }
 
 // BuildEnhancementPrompt is the whole system instruction for the layer-2 call.

@@ -10,14 +10,33 @@ import (
 
 // AnalyzeCorrection executes a standalone Layer 1 correction call over the Live WebSocket.
 // It is used for production retries when a live voice turn completed without report_learning_feedback.
+//
+// Dial-retry prototype (v2 only, never for 429): a single retry on dial
+// failure BEFORE any audio is safe (no user-visible duplication: the retry
+// session has played nothing). 429s are never retried. The retry attempt's
+// tokens are included in TotalTokens so the per-key bucket counts it.
 func (c *Client) AnalyzeCorrection(ctx context.Context, text, targetLang, userLevel, scenario, persona string) TurnResult {
 	start := time.Now()
+	dialRetried := false
 	conn, err := c.dialLive(ctx)
 	if err != nil {
 		if IsRateLimitError(err) {
 			return TurnResult{StopReason: "rate_limited", LatencyMS: time.Since(start).Milliseconds()}
 		}
-		return TurnResult{StopReason: "error", LatencyMS: time.Since(start).Milliseconds()}
+		// Single dial retry before any audio (v2 prototype, not for 429).
+		if c.profileFor() == FeedbackProfileV2 {
+			dialRetried = true
+			if conn2, err2 := c.dialLive(ctx); err2 == nil {
+				conn = conn2
+			} else {
+				if IsRateLimitError(err2) {
+					return TurnResult{StopReason: "rate_limited", LatencyMS: time.Since(start).Milliseconds(), RetryCount: 1}
+				}
+				return TurnResult{StopReason: "error", LatencyMS: time.Since(start).Milliseconds(), RetryCount: 1}
+			}
+		} else {
+			return TurnResult{StopReason: "error", LatencyMS: time.Since(start).Milliseconds()}
+		}
 	}
 	defer conn.Close()
 
@@ -106,11 +125,16 @@ func (c *Client) AnalyzeCorrection(ctx context.Context, text, targetLang, userLe
 	}
 
 	lat := time.Since(start).Milliseconds()
+	retry := 0
+	if dialRetried {
+		retry = 1
+	}
 	return TurnResult{
 		ToolCalled:  toolCalled,
 		StopReason:  stopReason,
 		Args:        args,
 		TotalTokens: totalTokens,
 		LatencyMS:   lat,
+		RetryCount:  retry,
 	}
 }

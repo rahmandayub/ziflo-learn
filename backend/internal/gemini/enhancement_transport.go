@@ -79,21 +79,35 @@ func awaitSetup(ctx context.Context, conn *websocket.Conn) error {
 // for each one; leaving a call unanswered keeps the turn open until timeout.
 // Audio and transcripts are ignored: this pass exists only for the tool call.
 func awaitToolArgs(ctx context.Context, conn *websocket.Conn, fn string) (map[string]any, error) {
+	args, _, err := awaitToolArgsWithTokens(ctx, conn, fn)
+	return args, err
+}
+
+// awaitToolArgsWithTokens is awaitToolArgs plus measured usageMetadata
+// totalTokenCount (never prompt+candidates). Returns running total of
+// totalTokenCount seen before the tool call resolved.
+func awaitToolArgsWithTokens(ctx context.Context, conn *websocket.Conn, fn string) (map[string]any, int, error) {
+	totalTokens := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, fmtErr("tool", err)
+			return nil, totalTokens, fmtErr("tool", err)
 		}
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			return nil, fmtErr("tool", err)
+			return nil, totalTokens, fmtErr("tool", err)
 		}
 		var f map[string]any
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
+		if um, ok := f["usageMetadata"].(map[string]any); ok {
+			if t, ok := um["totalTokenCount"].(float64); ok {
+				totalTokens = int(t)
+			}
+		}
 		if e, ok := f["error"]; ok {
 			b, _ := json.Marshal(e)
-			return nil, fmtErr("tool", errors.New(string(b)))
+			return nil, totalTokens, fmtErr("tool", errors.New(string(b)))
 		}
 		tc, ok := f["toolCall"].(map[string]any)
 		if !ok {
@@ -122,7 +136,7 @@ func awaitToolArgs(ctx context.Context, conn *websocket.Conn, fn string) (map[st
 		}
 		_ = conn.WriteJSON(map[string]any{"toolResponse": map[string]any{"functionResponses": resp}})
 		if found {
-			return args, nil
+			return args, totalTokens, nil
 		}
 	}
 }

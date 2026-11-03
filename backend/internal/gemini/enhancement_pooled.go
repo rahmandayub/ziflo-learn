@@ -29,7 +29,7 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	if strings.TrimSpace(req.Text) == "" {
 		return EnhancementResult{Err: errors.New("empty text")}
 	}
-	if req.CorrectionStatus == "not_applicable" {
+	if req.CorrectionStatus == "not_applicable" && !IsFullUtterance(req.Text) {
 		return EnhancementResult{Err: errors.New("not applicable turn")}
 	}
 	if conn == nil {
@@ -50,16 +50,17 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	if err := conn.WriteJSON(map[string]any{"realtimeInput": map[string]any{"text": req.Text}}); err != nil {
 		return EnhancementResult{LatencyMS: time.Since(start).Milliseconds(), Err: fmtErr("text", err)}
 	}
-	args, err := awaitToolArgs(ctx, conn, "report_enhancement")
+	args, tok, err := awaitToolArgsWithTokens(ctx, conn, "report_enhancement")
 	lat := time.Since(start).Milliseconds()
 	if err != nil {
-		return EnhancementResult{LatencyMS: lat, Err: err}
+		return EnhancementResult{LatencyMS: lat, TotalTokens: tok, Err: err}
 	}
 	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
 	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
-		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule}
-		repaired, repairErr := c.repairEnhancement(ctx, conn, v, req.Scenario, req.Formality)
+		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule, TotalTokens: tok}
+		repaired, repairTok, repairErr := c.repairEnhancementWithTokens(ctx, conn, v, req.Scenario, req.Formality)
+		res.TotalTokens += repairTok
 		res.LatencyMS = time.Since(start).Milliseconds()
 		if repairErr != nil || repaired == nil {
 			res.ValidatorFailure = true
@@ -75,9 +76,9 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	}
 
 	if enh == nil {
-		return EnhancementResult{LatencyMS: lat, Err: errors.New("empty enhancement payload")}
+		return EnhancementResult{LatencyMS: lat, TotalTokens: tok, Err: errors.New("empty enhancement payload")}
 	}
-	return EnhancementResult{Enhancement: enh, LatencyMS: lat}
+	return EnhancementResult{Enhancement: enh, LatencyMS: lat, TotalTokens: tok}
 }
 
 // AnalyzeEnhancementPooled runs layer 2 with caller-managed connection reuse.
