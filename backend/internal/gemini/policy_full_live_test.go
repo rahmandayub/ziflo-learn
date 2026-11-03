@@ -45,6 +45,8 @@ func TestFullPolicyComparisonLive(t *testing.T) {
 	}
 	limiter := newRateLimiter(rateLimitFromEnv())
 	t.Logf("full policy run: %d items, pacing %s, model %s", len(items), limiter.describe(), CanonicalModel)
+	l1client := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
+	l1client.SetFeedbackProfile(FeedbackProfileV2)
 
 	type l1rec struct {
 		item      evalItem
@@ -58,7 +60,7 @@ func TestFullPolicyComparisonLive(t *testing.T) {
 	l1s := make([]l1rec, 0, len(items))
 	for i, it := range items {
 		limiter.wait()
-		perItem := (&Client{}).buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
+		perItem := l1client.buildSetupMessage("English", it.Level, "", "Kai", "", it.Scenario)
 		start := time.Now()
 		res := runOneTurn(apiKey, CanonicalModel, perItem, it)
 		lat := time.Since(start).Milliseconds()
