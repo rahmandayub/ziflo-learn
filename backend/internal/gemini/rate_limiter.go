@@ -25,11 +25,11 @@ import (
 )
 
 // Measured cost bases. The harness fallback is 4,000 tokens for a full Live
-// turn (audio + retained context re-billing); the v2 enhancement pass measured
-// ~1,000 tokens per turn on the production payload.
+// turn (audio + retained context re-billing); the v2 enhancement pass re-measured
+// ~1,500 tokens per call on gemini-3.8-live over the Live WebSocket API.
 const (
 	EstimateMainTurnTokens    = 4000
-	EstimateEnhancementTokens = 1000
+	EstimateEnhancementTokens = 1500
 	DefaultTPMCeiling         = 67000
 	DefaultTPMSafetyPct       = 15
 	DefaultMinTurnSpacingMs   = 0

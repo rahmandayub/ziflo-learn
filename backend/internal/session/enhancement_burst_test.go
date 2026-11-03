@@ -53,7 +53,7 @@ func TestAdmissionBurstThroughSession(t *testing.T) {
 	t.Logf("Admits: %d", admits)
 	t.Logf("Denies: %d", denies)
 
-	if admits != 10 || denies != 2 {
-		t.Errorf("expected 10 admits and 2 denies, got %d admits and %d denies", admits, denies)
+	if admits != 7 || denies != 5 {
+		t.Errorf("expected 7 admits and 5 denies, got %d admits and %d denies", admits, denies)
 	}
 }

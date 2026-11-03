@@ -172,7 +172,7 @@ const selectClass =
         <div class="flex items-center space-x-2">
           <div>
             <p class="font-semibold text-slate-800 leading-tight">Style suggestions</p>
-            <p class="text-[11px] text-slate-500">Uses about 1,000 extra tokens per turn. Low-tier keys stay on correction-only.</p>
+            <p class="text-[11px] text-slate-500">Uses ~670 extra tokens/turn on average (~1,500 per suggestion). Low-tier keys stay on correction-only.</p>
           </div>
         </div>
         <span class="relative inline-flex items-center">
