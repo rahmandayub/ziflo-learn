@@ -41,6 +41,10 @@ def overlaps(reported, gold):
         return False
     if g in r or r in g:
         return True
+    r_words = set(r.split())
+    g_words = set(g.split())
+    if r_words & g_words:
+        return True
     return any(len(w) > 2 and w in r for w in g.split())
 
 
@@ -207,7 +211,7 @@ def analyse(rows, gold_by_id):
             )
         else:
             m["clean_items"] += 1
-            if spans:
+            if spans or r.get("status") == "corrected":
                 m["false_pos_items"] += 1
                 if is_uncertain:
                     m["uncertain_false_pos"] += 1

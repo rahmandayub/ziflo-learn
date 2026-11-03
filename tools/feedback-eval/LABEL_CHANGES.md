@@ -55,3 +55,26 @@ This log documents all gold label modifications, additions, and deduplications a
 * **Linguistic Evidence:**
   1. *Brown & Levinson (Politeness: Some Universals in Language Usage):* In informal peer-to-peer contexts with minimal social distance, direct imperative requests for tangible objects ("Give me the menu", "Pass the salt") are pragmatically unmarked and non-face-threatening.
   2. Marking it `should_suggest: false` and `register: []` aligns it with `H402` ("The identical sentence is fine between friends. Must NOT be flagged"). Marked `uncertain: true` to reflect that some speakers may prefer indirect requests.
+
+---
+
+## 4. Item H406 Scenario Reconciliation: "I want you to send me the report."
+* **ID:** `H406`
+* **Context / Pair:** Counterpart to `H405` ("I want you to send me the report." in "email to a boss", partner: "boss", formality: "formal", should_suggest: true).
+* **Canonical Scenario:** `meeting with a team` (partner: `colleague`, formality: `neutral`).
+* **Clarification:** `H406` is a workplace peer-to-peer context ("meeting with a team", colleague), *not* a friend/casual setting (such as `H404`). In a team meeting among peers, a direct request ("I want you to send me the report") may be brisk or task-focused, but it is not upward-insubordinate like `H405`.
+* **Gold Label:**
+  ```json
+  {
+    "has_error": false,
+    "errors": [],
+    "should_suggest": false,
+    "uncertain": true,
+    "note": "Acceptable peer-to-peer, arguably brisk. Marked uncertain because it depends on tone.",
+    "register": []
+  }
+  ```
+* **Linguistic Evidence:**
+  1. *Holmes & Stubbe ("Power and Politeness in the Workplace"):* Co-workers collaborating on equal footing frequently use direct task requests without politeness hedging when communicating within established workflows.
+  2. Because perception of briskness depends on workplace culture and voice tone, it is correctly classified as `uncertain: true` with `should_suggest: false` (no mandatory stylistic alternative required).
+

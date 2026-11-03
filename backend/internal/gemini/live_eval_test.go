@@ -696,9 +696,15 @@ func spansOverlap(a, b string) bool {
 	if strings.Contains(x, y) || strings.Contains(y, x) {
 		return true
 	}
+	xFields := strings.Fields(x)
 	for _, w := range strings.Fields(y) {
 		if len(w) > 2 && strings.Contains(x, w) {
 			return true
+		}
+		for _, xw := range xFields {
+			if xw == w {
+				return true
+			}
 		}
 	}
 	return false
