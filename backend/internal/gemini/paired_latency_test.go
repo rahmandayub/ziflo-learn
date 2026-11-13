@@ -3,7 +3,9 @@
 package gemini
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/joho/godotenv"
@@ -19,13 +21,23 @@ func TestPairedInterleavedLatency(t *testing.T) {
 		t.Fatal("GEMINI_API_KEY not set")
 	}
 
-	items, err := loadCorpus("../../../tools/feedback-eval/corpus.jsonl")
+	corpusPath := "../../../tools/feedback-eval/corpus.jsonl"
+	items, err := loadCorpus(corpusPath)
 	if err != nil {
 		t.Fatalf("load corpus: %v", err)
+	}
+	if v := os.Getenv("ZIFLO_EVAL_LIMIT"); v != "" {
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 && n < len(items) {
+			items = items[:n]
+		}
 	}
 	if len(items) > 60 {
 		items = items[:60]
 	}
+	outDir, summary := liveRunSink(t,
+		filepath.Join("..", "..", "..", "tools", "feedback-eval", "runs", "paired-latency"),
+		"Paired interleaved v1/v2 latency", corpusPath)
 
 	cV1 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
 	cV2 := &Client{apiKey: apiKey, model: CanonicalModel, voiceName: "Aoede"}
@@ -36,12 +48,17 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	var v1Latencies, v2Latencies, v2NoScaffoldLatencies []int64
 
 	type sampleInfo struct {
-		id       string
-		textLen  int
-		errCount int
-		latV1    int64
-		latV2    int64
-		latV2NoS int64
+		id        string
+		textLen   int
+		errCount  int
+		latV1     int64
+		latV2     int64
+		latV2NoS  int64
+		status    string
+		spans     []string
+		toolFired bool
+		tokV1     int
+		tokV2     int
 	}
 	var details []sampleInfo
 
@@ -85,19 +102,40 @@ func TestPairedInterleavedLatency(t *testing.T) {
 			v2Latencies = append(v2Latencies, resV2.LatencyMS)
 		}
 
+		status, _ := resV2.Args["status"].(string)
 		info := sampleInfo{
-			id:       it.ID,
-			textLen:  len(it.Text),
-			errCount: resV2.ErrorCount,
-			latV1:    resV1.LatencyMS,
-			latV2:    resV2.LatencyMS,
-			latV2NoS: latNoS,
+			id:        it.ID,
+			textLen:   len(it.Text),
+			errCount:  resV2.ErrorCount,
+			latV1:     resV1.LatencyMS,
+			latV2:     resV2.LatencyMS,
+			latV2NoS:  latNoS,
+			status:    status,
+			spans:     reportedSpans(resV2.Args),
+			toolFired: resV2.ToolCalled,
+			tokV1:     resV1.TotalTokens,
+			tokV2:     resV2.TotalTokens,
 		}
 		details = append(details, info)
 
 		t.Logf("[%2d/%d] ID=%s text_len=%d errs=%d | v1=%dms v2=%dms v2_no_scaffold=%dms",
 			i+1, len(items), it.ID, len(it.Text), resV2.ErrorCount, resV1.LatencyMS, resV2.LatencyMS, latNoS)
 	}
+
+	// Persist the paired rows so the latency and detection figures can be
+	// recomputed later without re-spending quota.
+	rows := make([]map[string]any, 0, len(details))
+	for _, d := range details {
+		rows = append(rows, map[string]any{
+			"id": d.id, "level": levelByID(items, d.id), "scenario": scenarioByID(items, d.id),
+			"status": d.status, "tool_called": d.toolFired,
+			"reported_spans": d.spans, "latency_ms": d.latV2,
+			"v1_latency_ms": d.latV1, "v2_no_scaffold_latency_ms": d.latV2NoS,
+			"v1_total_tokens": d.tokV1, "total_tokens": d.tokV2,
+			"error_count": d.errCount,
+		})
+	}
+	writeLiveRows(t, outDir, rows)
 
 	p50V1 := nearestRankP(v1Latencies, 50)
 	p95V1 := nearestRankP(v1Latencies, 95)
@@ -116,6 +154,11 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	} else {
 		t.Logf("GATE FAIL: p95 difference (%.1f%%) > 10%%", gateRatio)
 	}
+
+	summary.WriteString(fmt.Sprintf("- v1: p50 %dms p95 %dms (n=%d)\n", p50V1, p95V1, len(v1Latencies)))
+	summary.WriteString(fmt.Sprintf("- v2: p50 %dms p95 %dms (n=%d)\n", p50V2, p95V2, len(v2Latencies)))
+	summary.WriteString(fmt.Sprintf("- p95 difference: %+.1f%% (gate <= +10%%)\n", gateRatio))
+	writeLiveSummary(t, outDir, summary)
 
 	if len(v2NoScaffoldLatencies) >= 20 {
 		p50NoS := nearestRankP(v2NoScaffoldLatencies, 50)
@@ -171,6 +214,24 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	if len(longLen) >= 5 {
 		t.Logf(">50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(longLen), nearestRankP(longLen, 50), mean(longLen))
 	}
+}
+
+func levelByID(items []evalItem, id string) string {
+	for _, it := range items {
+		if it.ID == id {
+			return it.Level
+		}
+	}
+	return ""
+}
+
+func scenarioByID(items []evalItem, id string) string {
+	for _, it := range items {
+		if it.ID == id {
+			return it.Scenario
+		}
+	}
+	return ""
 }
 
 func mean(vals []int64) float64 {

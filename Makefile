@@ -105,6 +105,7 @@ clean: ## Remove build output (.output, .nuxt, backend/bin)
 EVAL_DIR    := tools/feedback-eval
 EVAL_CORPUS := $(EVAL_DIR)/corpus.jsonl
 PY          ?= python3
+EVAL_RESULTS ?=
 
 eval-metrics: ## Print canonical metrics for the saved v1 and v2 runs
 	cd $(EVAL_DIR) && $(PY) metrics.py --corpus corpus.jsonl --results runs/baseline-v1/results.jsonl
@@ -131,9 +132,9 @@ eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
 eval-gate: ## Check the committed v2 snapshot against fixed thresholds (no model calls)
 	cd $(EVAL_DIR) && $(PY) gate.py
 
-eval-snapshot: ## Regenerate baseline-v2.json from a saved run; review before committing
-	cd $(EVAL_DIR) && $(PY) eval_report.py --corpus corpus-combined.jsonl --results runs/v2-full-live/results.jsonl --json
-	@echo "Write the first object, plus _meta/thresholds/tolerance, to $(EVAL_DIR)/baseline-v2.json"
+eval-snapshot: ## Regenerate baseline-v2.json from EVAL_RESULTS (required; review before committing)
+	@test -n "$(EVAL_RESULTS)" || { echo "set EVAL_RESULTS=<results.jsonl> (the run to snapshot)"; exit 1; }
+	cd $(EVAL_DIR) && $(PY) make_snapshot.py --results $(EVAL_RESULTS) --pending ""
 
 check-keys: ## Fail if key-shaped material appears in tracked files
 	./tools/check-no-keys.sh

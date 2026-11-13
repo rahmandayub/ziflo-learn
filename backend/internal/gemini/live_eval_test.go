@@ -214,8 +214,8 @@ func TestLiveFeedbackEval(t *testing.T) {
 		limiter.record(res.TotalTokens)
 		admissionLimiter.Record(keyHash, res.TotalTokens, false)
 
-		if c.profileFor() == FeedbackProfileV2 && res.StopReason == "spoke_no_tool" {
-			t.Logf("     --> spoke_no_tool detected, retrying turn once under v2...")
+		if c.profileFor() == FeedbackProfileV2 && RetryableStopReason(res.StopReason) {
+			t.Logf("     --> %s detected, retrying turn once under v2...", res.StopReason)
 			limiter.wait()
 			retryRes := runOneTurn(apiKey, model, perItem, it)
 			limiter.record(retryRes.TotalTokens)

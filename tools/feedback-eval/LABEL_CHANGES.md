@@ -117,3 +117,12 @@ This log documents all gold label modifications, additions, and deduplications a
 * **ID:** `H304` (`corpus-hard.jsonl`, `corpus-combined.jsonl`)
 * **Change:** `gold.has_error` is now `false`, `errors` is empty, and the item is kept as clean-with-note (`uncertain: true`).
 * **Reason:** the deterministic ambiguity policy in `correction_filter.go` tolerates `too expensive` about a price. Scoring it as a required correction while the server drops that correction would make the metric and the shipped behaviour disagree. An item-level `acceptable` entry for `too expensive` keeps a report of it from counting as a false positive.
+
+---
+
+## 10. Corpus additions: clean items H605–H612
+* **IDs:** `H605`–`H612` (`corpus-hard.jsonl`, `corpus-combined.jsonl`; combined is now 125 items)
+* **Change:** eight clean utterances added across casual, interview, customer-service, team and restaurant scenarios at Beginner/Intermediate/Advanced levels.
+* **Reason:** the clean control bucket was large enough to dilute the false-positive rate but too small to give the `2+`-error latency attribution and scaffolding analysis the n≥60 the plan requires. These are labels, not reruns: they increase the corpus denominator and the FP control set without needing a live pass.
+* **Label risk:** all eight are grammatical standard English. None contains a prescriptive edge case (no `discuss about`, no `neither ... was`, no price collocations), so the ambiguity policy does not apply to any of them.
+

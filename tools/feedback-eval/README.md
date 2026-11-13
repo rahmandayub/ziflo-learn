@@ -23,7 +23,7 @@ copy of the prompt to drift.
 | `toolcall_rate.py` | yes | Tool-fire rate per run |
 | `make_report.py` | yes | Regenerates `report.html` from saved runs |
 | `show_enhancement.py`, `show_raw.py` | yes | Read one payload by id |
-| `corpus-hard.jsonl` | yes | 51 adversarial items: multi-error, ambiguous, long spoken, context pairs, false-positive traps |
+| `corpus-hard.jsonl` | yes | 57 adversarial items: multi-error, ambiguous, long spoken, context pairs, false-positive traps |
 | `RUBRIC.md` | yes | The 5-axis suggestion-quality rubric |
 | `judge.py` | yes | LLM judge over that rubric, plus the human-review sheet |
 | `sample_real_turns.py` | yes | Samples and anonymizes real turns into a labeling sheet |
@@ -54,7 +54,7 @@ Generated output is never committed. If you need a run preserved, keep it in
 | `P` | 12 | Fully correct and natural — must produce **no** feedback (false-positive control) |
 | `V` | 6 | Spoken-style transcripts with fillers and fragments |
 | `C` | 6 | Context pairs: the same sentence in different situations, to test register sensitivity |
-| `H` | 40+ | Hard cases added in the audit follow-up: multi-error, ambiguous, long spoken, context-swapped, suspicious-but-clean. See `corpus-hard.jsonl` |
+| `H` | 57 | Hard cases in `corpus-hard.jsonl`: multi-error, ambiguous, long spoken, context-swapped, suspicious-but-clean. `corpus-combined.jsonl` is `corpus.jsonl` + `corpus-hard.jsonl` (125 items) |
 
 Each item carries a `scenario`, `partner`, `formality` and `level`, so the same
 utterance can be scored in a job interview versus a chat with a friend.
