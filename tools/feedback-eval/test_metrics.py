@@ -190,5 +190,40 @@ class BaselineFileTests(unittest.TestCase):
         self.assertEqual(b["enhancement"]["register_mismatch"], 0)
 
 
+class ProvenanceTests(unittest.TestCase):
+    """A run's commit comes from its own summary, never the current checkout."""
+
+    def test_reads_commit_from_sibling_summary(self):
+        import os
+        import tempfile
+
+        import eval_report
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "summary.md"), "w", encoding="utf-8") as f:
+                f.write("Run: 2026-11-03T16:08:49+07:00 · profile: v2 · commit: 7ac39c1ebc36abc\n")
+            self.assertEqual(eval_report.run_commit(os.path.join(d, "results.jsonl")), "7ac39c1ebc36")
+
+    def test_old_run_without_commit_line_is_unrecorded(self):
+        import os
+        import tempfile
+
+        import eval_report
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "summary.md"), "w", encoding="utf-8") as f:
+                f.write("Run: 2026-11-03T12:03:10+07:00 · profile: v2 · items: 117\n")
+            self.assertIsNone(eval_report.run_commit(os.path.join(d, "results.jsonl")))
+
+    def test_missing_summary_is_unrecorded(self):
+        import os
+        import tempfile
+
+        import eval_report
+
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(eval_report.run_commit(os.path.join(d, "results.jsonl")))
+
+
 if __name__ == "__main__":
     unittest.main()

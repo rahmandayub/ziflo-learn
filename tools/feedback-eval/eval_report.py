@@ -20,6 +20,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -39,6 +40,24 @@ def git_head():
         return out.strip()
     except Exception as e:
         return f"unknown ({e})"
+
+def run_commit(results_path):
+    """Commit recorded by the harness in the sibling summary.md at run start.
+
+    Result rows carry no provenance: the commit is written once per run to
+    summary.md. Older runs predate that line, so return None for them rather
+    than passing off the current checkout as the code under test.
+    """
+    summary = os.path.join(os.path.dirname(results_path), 'summary.md')
+    try:
+        with open(summary, encoding='utf-8') as f:
+            for line in f:
+                m = re.search(r'commit:\s*([0-9a-f]{7,40})', line)
+                if m:
+                    return m.group(1)[:12]
+    except OSError:
+        pass
+    return None
 
 def load_jsonl(path):
     rows = []
@@ -281,10 +300,11 @@ def analyse_run(corpus_path, results_path):
     }
     return out
 
-def render_one(m, head, corpus_hash, results_hash_note=""):
+def render_one(m, head, corpus_hash, results_hash_note="", commit=None):
     lines = []
     lines.append(f"### {m['results']}")
-    lines.append(f"source: {m['results']} (rows={m['n_rows']}) + {m['corpus']} (rows={m['n_corpus']}, sha={corpus_hash}) | HEAD={head}")
+    provenance = f"run_commit={commit}" if commit else "run_commit=unrecorded"
+    lines.append(f"source: {m['results']} (rows={m['n_rows']}) + {m['corpus']} (rows={m['n_corpus']}, sha={corpus_hash}) | {provenance} | head_at_report={head}")
     lines.append(f"tool_fire: {m['tool_fired']}/{m['n_rows']} = {m['tool_fire_pct']:.1f}% | no_call_ids={m['no_call_ids']}")
     lines.append(f"recall_cond: {m['detected']}/{m['err_scored']} = {m['recall_cond']:.2f}% | recall_overall: {m['detected']}/{m['gold_errors']} = {m['recall_overall']:.2f}% | missed={m['missed_ids']}")
     lines.append(f"certain_only_overall: {(m['detected']-m['uncertain']['detected'])}/{(m['gold_errors']-m['uncertain']['err_total'])} = {m['uncertain_certain_recall_overall']:.2f}% (uncertain err {m['uncertain']['err_total']}, scored {m['uncertain']['err_scored']}, detected {m['uncertain']['detected']})")
@@ -325,6 +345,8 @@ def main():
             repo_root = os.getcwd()
         pairs = [
             (os.path.join(repo_root, "tools/feedback-eval/corpus-combined.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/v2-full-live/results.jsonl")),
+            (os.path.join(repo_root, "tools/feedback-eval/corpus-combined.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/v1-combined-live/results.jsonl")),
+            (os.path.join(repo_root, "tools/feedback-eval/corpus-combined.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/v2-combined-5s/results.jsonl")),
             (os.path.join(repo_root, "tools/feedback-eval/corpus.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/baseline-v1/results.jsonl")),
             (os.path.join(repo_root, "tools/feedback-eval/corpus.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/v2-final/results.jsonl")),
             (os.path.join(repo_root, "tools/feedback-eval/corpus.jsonl"), os.path.join(repo_root, "tools/feedback-eval/runs/phase6-v1/results.jsonl")),
@@ -345,7 +367,7 @@ def main():
         except Exception as e:
             ch = f"missing ({e})"
         m = analyse_run(c, r)
-        print(render_one(m, head, ch))
+        print(render_one(m, head, ch, commit=run_commit(r)))
         print("")
 
 if __name__ == '__main__':
