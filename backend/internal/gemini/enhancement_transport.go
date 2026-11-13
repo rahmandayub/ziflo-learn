@@ -18,13 +18,21 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// liveEndpoint is the BidiGenerateContent WebSocket endpoint for this model.
-func (c *Client) liveEndpoint() string {
-	ep := fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(c.apiKey))
-	if err := ValidateEndpoint(ep); err != nil {
-		panic(err)
+// endpointForDial builds and validates the BidiGenerateContent WebSocket
+// endpoint for this model.
+func endpointForDial(apiKey string) (string, error) {
+	return validateEndpointForDial(fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(apiKey)))
+}
+
+// validateEndpointForDial returns the endpoint unchanged when it is the only
+// permitted Live endpoint, and a key-free error otherwise. This replaces a
+// panic(err) whose value embedded "?key=..." and would have reached stderr if
+// it ever escaped a recover boundary.
+func validateEndpointForDial(endpoint string) (string, error) {
+	if err := ValidateEndpoint(endpoint); err != nil {
+		return "", ErrInvalidEndpoint
 	}
-	return ep
+	return endpoint, nil
 }
 
 // DialEnhancementConn opens a standalone enhancement connection for the
@@ -37,8 +45,12 @@ func (c *Client) DialEnhancementConn(ctx context.Context) (*websocket.Conn, erro
 // dialLive opens a standalone connection. It honours the caller's context so a
 // cancelled turn cannot leave a socket open.
 func (c *Client) dialLive(ctx context.Context) (*websocket.Conn, error) {
+	endpoint, err := endpointForDial(c.apiKey)
+	if err != nil {
+		return nil, fmtErr("endpoint", err)
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	conn, _, err := dialer.DialContext(ctx, c.liveEndpoint(), nil)
+	conn, _, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		return nil, fmtErr("dial", err)
 	}

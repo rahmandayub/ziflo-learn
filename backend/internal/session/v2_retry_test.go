@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,9 +27,9 @@ func TestV2SpokeNoToolTriggersSingleRetry(t *testing.T) {
 	sess.timeline.hadToolCall = false
 	sess.tlMu.Unlock()
 
-	retryCalls := 0
+	var retryCalls atomic.Int32
 	sess.feedbackRetryRunner = func(ctx context.Context, turnID int, text string) gemini.TurnResult {
-		retryCalls++
+		retryCalls.Add(1)
 		if text != "I want to ordering coffee." {
 			t.Errorf("expected text %q, got %q", "I want to ordering coffee.", text)
 		}
@@ -52,14 +53,15 @@ func TestV2SpokeNoToolTriggersSingleRetry(t *testing.T) {
 		}
 	}
 
+	// The retry runs off the provider read loop, so completion is observed
+	// through its delivered frame rather than through a synchronous call.
 	sess.handleTurnComplete()
-
-	if retryCalls != 1 {
-		t.Fatalf("expected exactly 1 retry call under v2 spoke_no_tool, got %d", retryCalls)
-	}
 
 	// Verify learning_feedback was delivered to the client
 	msg := waitFrame(t, received, "learning_feedback")
+	if got := retryCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 retry call under v2 spoke_no_tool, got %d", got)
+	}
 	if msg.Status != "corrected" {
 		t.Errorf("expected delivered status 'corrected', got %q", msg.Status)
 	}
@@ -69,8 +71,8 @@ func TestV2SpokeNoToolTriggersSingleRetry(t *testing.T) {
 
 	// Verify a second handleTurnComplete does not retry again (single retry only)
 	sess.handleTurnComplete()
-	if retryCalls != 1 {
-		t.Errorf("expected retryCalls to remain 1 on subsequent turnComplete, got %d", retryCalls)
+	if got := retryCalls.Load(); got != 1 {
+		t.Errorf("expected retryCalls to remain 1 on subsequent turnComplete, got %d", got)
 	}
 }
 
@@ -113,8 +115,11 @@ func TestV2RetryCountsTokensInPerKeyBucket(t *testing.T) {
 
 	sess.handleTurnComplete()
 
-	// Wait briefly for accounting to settle
-	time.Sleep(20 * time.Millisecond)
+	// Wait for the async retry's accounting to settle.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && lim.UsedTokens("test-key-hash") != 1750 {
+		time.Sleep(2 * time.Millisecond)
+	}
 
 	// Verify that the retry recorded exactly 1750 tokens in the per-key bucket
 	if got := lim.UsedTokens("test-key-hash"); got != 1750 {
@@ -145,9 +150,9 @@ func TestV2RetryRateLimited429NotRetriedAgain(t *testing.T) {
 	sess.timeline.hadToolCall = false
 	sess.tlMu.Unlock()
 
-	retryCalls := 0
+	var retryCalls atomic.Int32
 	sess.feedbackRetryRunner = func(ctx context.Context, turnID int, text string) gemini.TurnResult {
-		retryCalls++
+		retryCalls.Add(1)
 		return gemini.TurnResult{
 			ToolCalled:  false,
 			StopReason:  "rate_limited",
@@ -157,14 +162,18 @@ func TestV2RetryRateLimited429NotRetriedAgain(t *testing.T) {
 
 	sess.handleTurnComplete()
 
-	if retryCalls != 1 {
-		t.Fatalf("expected exactly 1 retry attempt on 429 rate limit, got %d", retryCalls)
+	deadline := time.Now().Add(2 * time.Second)
+	for retryCalls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := retryCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 retry attempt on 429 rate limit, got %d", got)
 	}
 
 	// Another call to handleTurnComplete must still not re-trigger
 	sess.handleTurnComplete()
-	if retryCalls != 1 {
-		t.Errorf("expected retryCalls to remain 1, got %d", retryCalls)
+	if got := retryCalls.Load(); got != 1 {
+		t.Errorf("expected retryCalls to remain 1, got %d", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/config"
@@ -65,6 +66,9 @@ type Session struct {
 	clientMu        sync.Mutex
 	isClosed        bool
 	closeMu         sync.Mutex
+	// lifetimeTimer enforces MaxSessionMins independently of client traffic.
+	// Guarded by closeMu (armed once, stopped on Close).
+	lifetimeTimer *time.Timer
 	// Manual-VAD turn state. The client signals activityStart on press and
 	// activityEnd on release; this flag keeps the two idempotent so a lost
 	// activityEnd (socket drop, blur, mic loss) can be repaired by the next
@@ -132,13 +136,13 @@ type Session struct {
 	reconnectGen   int
 }
 
+// maxClientTurnID bounds the turn id a browser may assert. Ids are allocated
+// from a small monotonic counter; anything larger is a crafted frame.
+const maxClientTurnID = 1_000_000
+
 func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, voiceName, personaName, topic string) *Session {
-	if targetLang == "" {
-		targetLang = "English"
-	}
-	if userLevel == "" {
-		userLevel = "Intermediate"
-	}
+	targetLang = normalizeLang(targetLang)
+	userLevel = normalizeLevel(userLevel)
 	if !validVoice(voiceName) {
 		voiceName = cfg.VoiceName
 	}
@@ -260,44 +264,12 @@ func resolveFeedbackProfile(cfg *config.Config, sessionID string) string {
 func (s *Session) SetToolResponseDelay(d time.Duration) { s.toolResponseDelay = d }
 
 // normalizeTopic maps empty / "surprise me" to surprise mode ("") and bounds length.
+// The cleaning itself lives in gemini.SanitizeTopic, so the session path and the
+// prompt builder cannot drift apart.
 func normalizeTopic(topic string) string {
-	trimmed := topic
-	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t' || trimmed[0] == '\n' || trimmed[0] == '\r') {
-		trimmed = trimmed[1:]
-	}
-	for len(trimmed) > 0 {
-		last := trimmed[len(trimmed)-1]
-		if last == ' ' || last == '\t' || last == '\n' || last == '\r' {
-			trimmed = trimmed[:len(trimmed)-1]
-		} else {
-			break
-		}
-	}
-	if trimmed == "" {
+	cleaned := gemini.SanitizeTopic(topic)
+	if strings.EqualFold(cleaned, "surprise me") {
 		return ""
-	}
-	lowered := ""
-	for _, r := range trimmed {
-		if r >= 'A' && r <= 'Z' {
-			lowered += string(r + ('a' - 'A'))
-		} else {
-			lowered += string(r)
-		}
-	}
-	if lowered == "surprise me" {
-		return ""
-	}
-	cleaned := ""
-	for _, r := range trimmed {
-		if r == '\n' || r == '\r' {
-			cleaned += " "
-		} else {
-			cleaned += string(r)
-		}
-	}
-	runes := []rune(cleaned)
-	if len(runes) > 120 {
-		cleaned = string(runes[:120])
 	}
 	return cleaned
 }
@@ -395,9 +367,16 @@ func (s *Session) adoptTurnID(clientID int) int {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 
-	if clientID <= 0 {
+	// Turn ids are small monotonic counters. Negative or absurd values are
+	// crafted frames: fall back to the server's own sequence instead of
+	// adopting them (a huge id would poison every subsequent stamp).
+	if clientID <= 0 || clientID > maxClientTurnID {
 		s.turnSeq++
-		s.debugf("turn_id_source=server_fallback turn=%d", s.turnSeq)
+		if clientID > maxClientTurnID {
+			s.debugf("turn_id_rejected client_turn=%d turn=%d", clientID, s.turnSeq)
+		} else {
+			s.debugf("turn_id_source=server_fallback turn=%d", s.turnSeq)
+		}
 		return s.turnSeq
 	}
 
@@ -682,6 +661,38 @@ func validPersona(p string) bool {
 	}
 }
 
+// normalizeLang keeps a short, plain-language label and falls back to English.
+// The value reaches the system prompt, so punctuation or control characters
+// that could start a new prompt line are rejected outright.
+func normalizeLang(lang string) string {
+	trimmed := strings.TrimSpace(lang)
+	if trimmed == "" || len([]rune(trimmed)) > 40 {
+		return "English"
+	}
+	for _, r := range trimmed {
+		if unicode.IsLetter(r) || r == ' ' || r == '-' || r == '\'' {
+			continue
+		}
+		return "English"
+	}
+	return trimmed
+}
+
+// normalizeLevel accepts only the UI's three levels; anything else falls back
+// to Intermediate so a crafted query cannot rewrite the prompt.
+func normalizeLevel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "beginner":
+		return "Beginner"
+	case "intermediate":
+		return "Intermediate"
+	case "advanced":
+		return "Advanced"
+	default:
+		return "Intermediate"
+	}
+}
+
 func (s *Session) isSessionClosed() bool {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
@@ -814,6 +825,28 @@ func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
 	s.Close()
 }
 
+// armLifetimeLimit enforces MaxSessionMins with a timer rather than a check
+// inside the read loop. The loop only runs when the client sends a frame, so a
+// silent peer would otherwise hold a provider session open forever.
+func (s *Session) armLifetimeLimit(max time.Duration) {
+	if max <= 0 {
+		return
+	}
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.isClosed || s.lifetimeTimer != nil {
+		return
+	}
+	s.lifetimeTimer = time.AfterFunc(max, func() {
+		if s.isSessionClosed() {
+			return
+		}
+		log.Printf("[SESSION] Max session lifetime reached, closing")
+		s.sendClientError("session_max_lifetime", "Session time limit reached. Please start a new call.", nil)
+		s.Close()
+	})
+}
+
 func (s *Session) Start() {
 	s.metrics.SessionOpened()
 	// A panic here would otherwise take down the whole process (ERR-7).
@@ -823,6 +856,10 @@ func (s *Session) Start() {
 		}
 		s.Close()
 	}()
+
+	if s.cfg != nil {
+		s.armLifetimeLimit(time.Duration(s.cfg.MaxSessionMins) * time.Minute)
+	}
 
 	if s.cfg.GeminiAPIKey == "" {
 		s.sendClientError("config_missing_key",
@@ -863,7 +900,7 @@ func (s *Session) Start() {
 			// surprise mode hands the topic choice fully to Gemini.
 			var greetPrompt string
 			if s.topic != "" {
-				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about \"" + s.topic + "\". Introduce the topic naturally and invite me to speak about it. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
+				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about " + gemini.PromptLiteral(s.topic) + ". Introduce the topic naturally and invite me to speak about it. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
 			} else {
 				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice. Choose yourself one engaging topic suited to a " + s.userLevel + " learner, introduce it enthusiastically, and invite me to speak about it. Do not ask me to pick a topic. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
 			}
@@ -1035,13 +1072,6 @@ func (s *Session) Start() {
 		// NOTE: no time-based drop guard here — PTT presses are explicit user
 		// intent and must always be forwarded, even during the opening greeting.
 		// Open-mic noise is handled client-side via noise gate + PTT gating.
-		// Enforce max session lifetime to bound quota burn on stuck clients.
-		if time.Since(connectedAt) > time.Duration(s.cfg.MaxSessionMins)*time.Minute {
-			log.Printf("[SESSION] Max session lifetime reached, closing")
-			s.sendClientError("session_max_lifetime", "Session time limit reached. Please start a new call.", nil)
-			break
-		}
-
 		if msgType == websocket.BinaryMessage {
 			if len(message) > s.cfg.MaxAudioBytes {
 				log.Printf("[SESSION] Dropped oversize audio chunk (%d bytes)", len(message))
@@ -1126,15 +1156,28 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 			log.Println("[SESSION] turn_cancel ignored: no open user activity")
 		}
 	case "interrupt":
-		src := ""
-		if clientMsg.Data != nil {
-			if s2, ok := clientMsg.Data["source"].(string); ok {
-				src = " source=" + s2
-			}
-		}
+		src := bargeInSource(clientMsg.Data)
 		s.noteClientInterrupt()
 		log.Printf("[SESSION] User barge-in%s after %d chunks — streaming mic while AI speaks, Gemini will emit interrupted", src, s.inChunkCount)
 	}
+}
+
+// bargeInSource renders the optional client-provided barge-in source as a
+// log-safe suffix. The value is attacker-controlled JSON, so it is bounded and
+// stripped of control characters before it can reach a plain-text log line.
+func bargeInSource(data map[string]any) string {
+	if data == nil {
+		return ""
+	}
+	raw, ok := data["source"].(string)
+	if !ok {
+		return ""
+	}
+	cleaned := obs.SanitizeField(raw, 32)
+	if cleaned == "" {
+		return ""
+	}
+	return " source=" + cleaned
 }
 
 // dispatchLearningFeedback hands one correction payload to a goroutine and
@@ -1358,6 +1401,10 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 	}, nil)
 }
 
+// clientWriteTimeout bounds one browser frame write. Without it a stalled peer
+// can hold clientMu indefinitely and stall the provider read loop.
+const clientWriteTimeout = 5 * time.Second
+
 // enhancementTimeout bounds the optional layer-2 pass. Measured median is
 // ~1.3s; the budget allows for a slow turn without letting a stuck socket
 // outlive the conversation.
@@ -1381,6 +1428,10 @@ func (s *Session) writeClientFrame(msg gemini.ServerMessage) error {
 	if s.isSessionClosed() || s.clientConn == nil {
 		return nil
 	}
+	// A stalled peer must not hold clientMu (and therefore the provider read
+	// loop that writes audio) forever.
+	_ = s.clientConn.SetWriteDeadline(time.Now().Add(clientWriteTimeout))
+	defer s.clientConn.SetWriteDeadline(time.Time{})
 	return s.clientConn.WriteJSON(msg)
 }
 
@@ -1501,9 +1552,22 @@ func (s *Session) maybeRetrySpokeNoTool() {
 
 	turnID := s.currentTurnID()
 	s.userTranscriptMu.Lock()
+	// Marked before dispatch so a second turnComplete cannot start a duplicate
+	// retry while the first one is still dialing.
 	s.turnRetried = true
 	s.userTranscriptMu.Unlock()
 
+	// The retry dials a second Live connection with a 15s budget. Running it
+	// here would stall the provider read loop (next turn's audio, barge-in
+	// frames), so it is dispatched like every other async correction path.
+	s.safeGo("session.feedback_retry", func() {
+		s.runSpokeNoToolRetry(turnID, transcript)
+	}, nil)
+}
+
+// runSpokeNoToolRetry is the blocking half of maybeRetrySpokeNoTool. It always
+// runs off the provider read loop.
+func (s *Session) runSpokeNoToolRetry(turnID int, transcript string) {
 	initialResult := gemini.TurnResult{
 		ToolCalled:  false,
 		StopReason:  "spoke_no_tool",
@@ -1674,6 +1738,10 @@ func (s *Session) Close() {
 		}
 		if s.clientConn != nil {
 			_ = s.clientConn.Close()
+		}
+		if s.lifetimeTimer != nil {
+			s.lifetimeTimer.Stop()
+			s.lifetimeTimer = nil
 		}
 		// Inside the isClosed guard, so a double Close cannot double-count.
 		s.metrics.SessionClosed(time.Since(s.createdAt).Seconds())

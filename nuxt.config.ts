@@ -26,6 +26,21 @@ export default defineNuxtConfig({
       debug: isTruthyEnv(process.env.NUXT_PUBLIC_DEBUG),
     },
   },
+  // Transport-level hardening for every rendered response. A strict
+  // Content-Security-Policy is intentionally NOT set here: Nuxt inlines
+  // hydration data and styles, so a wrong policy would blank the app. Set the
+  // CSP at the reverse proxy after testing against the real build.
+  routeRules: {
+    '/**': {
+      headers: {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), geolocation=(), microphone=(self)',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+      },
+    },
+  },
 })
 
 // Fail-loud at build time when prod build lacks WS URL.

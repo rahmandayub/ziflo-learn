@@ -106,6 +106,7 @@ type PerKeyLimiter struct {
 	buckets    map[string][]perKeySample
 	lastAdmit  map[string]time.Time
 	inflightV2 int
+	lastSweep  time.Time
 }
 
 // NewPerKeyLimiter builds a limiter from config. Zero config means defaults.
@@ -115,6 +116,40 @@ func NewPerKeyLimiter(cfg RateLimitConfig) *PerKeyLimiter {
 		now:       time.Now,
 		buckets:   map[string][]perKeySample{},
 		lastAdmit: map[string]time.Time{},
+	}
+}
+
+const (
+	// bucketIdleTTL is how long a key with no traffic is remembered. BYOK
+	// creates one bucket per key, so without this the maps grow forever.
+	bucketIdleTTL = 5 * time.Minute
+	// sweepInterval throttles the eviction scan to once per interval.
+	sweepInterval = time.Minute
+)
+
+// sweepLocked drops keys that have been idle past bucketIdleTTL. Called from
+// every mutating entry point under the lock; the interval check keeps the cost
+// off the hot path.
+func (l *PerKeyLimiter) sweepLocked(now time.Time) {
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) < sweepInterval {
+		return
+	}
+	l.lastSweep = now
+	for hash, samples := range l.buckets {
+		newest := time.Time{}
+		for _, s := range samples {
+			if s.at.After(newest) {
+				newest = s.at
+			}
+		}
+		if newest.IsZero() || now.Sub(newest) > bucketIdleTTL {
+			delete(l.buckets, hash)
+		}
+	}
+	for hash, at := range l.lastAdmit {
+		if now.Sub(at) > bucketIdleTTL {
+			delete(l.lastAdmit, hash)
+		}
 	}
 }
 
@@ -175,6 +210,7 @@ func (l *PerKeyLimiter) Record(hash string, tokens int, isV2 bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
 	l.trimLocked(hash, now)
 	l.buckets[hash] = append(l.buckets[hash], perKeySample{at: now, tokens: tokens, v2: isV2})
 }
@@ -188,6 +224,7 @@ func (l *PerKeyLimiter) Penalize(hash string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
 	l.trimLocked(hash, now)
 	l.buckets[hash] = append(l.buckets[hash], perKeySample{at: now, tokens: EstimateEnhancementTokens, v2: true})
 }
@@ -204,6 +241,7 @@ func (l *PerKeyLimiter) AdmitEnhancement(hash string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
 	l.trimLocked(hash, now)
 	samples := l.buckets[hash]
 
@@ -259,6 +297,7 @@ func (l *PerKeyLimiter) WouldAdmitEnhancement(hash string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
 	samples := l.buckets[hash]
 	if spacing := time.Duration(l.cfg.WithDefaults().MinTurnSpacingMs) * time.Millisecond; spacing > 0 {
 		if last, ok := l.lastAdmit[hash]; ok {
@@ -293,6 +332,7 @@ func (l *PerKeyLimiter) UsedTokens(hash string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
 	l.trimLocked(hash, now)
 	return usedOf(l.buckets[hash], now, false)
 }

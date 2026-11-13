@@ -12,7 +12,7 @@
  * session, and an explicit user choice within the session always wins.
  */
 
-import type { MicMode } from './useLiveSession'
+import type { MicMode } from '../composables/useLiveSession'
 import { t } from './i18n.ts'
 
 /** True when the device is primarily touch-driven. */

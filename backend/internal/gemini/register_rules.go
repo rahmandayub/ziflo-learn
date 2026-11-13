@@ -11,34 +11,35 @@ func CanonicalRegister(reg string) string {
 // for a given conversation scenario and formality level.
 //
 // Sociolinguistic justifications:
-// 1. Casual / friend ("casual chat with a friend", formality: "casual"):
-//    Between social equals with minimal social distance, informal phrasing ("casual"),
-//    unmarked standard English ("neutral"), and direct bald-on-record imperatives
-//    ("blunt", e.g. "Sit down", "Give me the menu") are pragmatically natural and
-//    non-face-threatening (Brown & Levinson 1987). Acceptable: casual, neutral, blunt.
 //
-// 2. Team meeting / colleagues ("meeting with a team", formality: "neutral"):
-//    Peers collaborating on equal footing routinely use standard declarative English
-//    ("neutral"), friendly conversation ("casual"), and courteous phrasing ("polite").
-//    Blunt commands are inappropriate in collaborative teamwork.
-//    Acceptable: neutral, casual, polite.
+//  1. Casual / friend ("casual chat with a friend", formality: "casual"):
+//     Between social equals with minimal social distance, informal phrasing ("casual"),
+//     unmarked standard English ("neutral"), and direct bald-on-record imperatives
+//     ("blunt", e.g. "Sit down", "Give me the menu") are pragmatically natural and
+//     non-face-threatening (Brown & Levinson 1987). Acceptable: casual, neutral, blunt.
 //
-// 3. Service / hospitality ("ordering at a restaurant"):
-//    In cafe and dining settings, polite requests ("polite"), standard ordering
-//    ("neutral", e.g. "Can I have a coffee?"), and relaxed cafe idiom ("casual",
-//    e.g. "the big one") are common and idiomatic. Blunt imperatives ("Give me the menu")
-//    are rude to service staff.
-//    Acceptable: polite, neutral, casual.
+//  2. Team meeting / colleagues ("meeting with a team", formality: "neutral"):
+//     Peers collaborating on equal footing routinely use standard declarative English
+//     ("neutral"), friendly conversation ("casual"), and courteous phrasing ("polite").
+//     Blunt commands are inappropriate in collaborative teamwork.
+//     Acceptable: neutral, casual, polite.
 //
-// 4. Customer service & strangers ("customer service call", "asking a stranger for directions"):
-//    Conversing with service agents or strangers in public requires baseline courtesy.
-//    Acceptable: polite, neutral.
+//  3. Service / hospitality ("ordering at a restaurant"):
+//     In cafe and dining settings, polite requests ("polite"), standard ordering
+//     ("neutral", e.g. "Can I have a coffee?"), and relaxed cafe idiom ("casual",
+//     e.g. "the big one") are common and idiomatic. Blunt imperatives ("Give me the menu")
+//     are rude to service staff.
+//     Acceptable: polite, neutral, casual.
 //
-// 5. Professional / upward ("job interview", "email to a boss", formality: "formal"):
-//    Evaluative interviews and upward workplace communication carry hierarchical
-//    distance; blunt directives ("Sit down", "I want you to send me the report") and
-//    casual slang are unacceptable.
-//    Acceptable: formal, polite.
+//  4. Customer service & strangers ("customer service call", "asking a stranger for directions"):
+//     Conversing with service agents or strangers in public requires baseline courtesy.
+//     Acceptable: polite, neutral.
+//
+//  5. Professional / upward ("job interview", "email to a boss", formality: "formal"):
+//     Evaluative interviews and upward workplace communication carry hierarchical
+//     distance; blunt directives ("Sit down", "I want you to send me the report") and
+//     casual slang are unacceptable.
+//     Acceptable: formal, polite.
 func containsWord(haystack, word string) bool {
 	// Word-boundary match: "bossa nova" must not match "boss",
 	// "friendly" must not match "friend", "informal" must not match "formal".
@@ -141,4 +142,3 @@ func IsRegisterAcceptable(detected, scenario, formality string) bool {
 	acceptable := AcceptableRegisters(scenario, formality)
 	return acceptable[d]
 }
-

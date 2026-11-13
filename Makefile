@@ -83,9 +83,16 @@ start-frontend: ## Run built frontend (requires `make build-frontend` first)
 diagnose: ## Run Gemini connection diagnostics utility (backend/cmd/diagnose)
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/diagnose
 
-vet: ## go vet + gofmt check for backend
+vet: ## go vet + gofmt check for backend (fails on unformatted files)
 	cd $(BACKEND_DIR) && $(GO) vet ./...
-	cd $(BACKEND_DIR) && gofmt -l .
+	@unformatted="$$(cd $(BACKEND_DIR) && gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then \
+		echo "gofmt required for:"; echo "$$unformatted"; exit 1; \
+	fi
+
+test: ## Run backend (race) and frontend test suites
+	cd $(BACKEND_DIR) && $(GO) test -race ./...
+	$(NPM) test
 
 clean: ## Remove build output (.output, .nuxt, backend/bin)
 	rm -rf .output .nuxt .nitro dist
@@ -127,4 +134,4 @@ check-keys: ## Fail if key-shaped material appears in tracked files
 check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
 	./tools/check-no-models.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys check-models
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys check-models

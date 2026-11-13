@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { warn } from '~/utils/logger'
+import { MAX_SAVED_CORRECTIONS, normalizeSavedCorrections } from '~/utils/savedCorrectionsStorage'
 
 export interface SavedCorrection {
   id: string
@@ -19,7 +20,6 @@ export interface SavedCorrection {
 }
 
 export const SAVED_CORRECTIONS_KEY = 'ziflo:saved-corrections:v1'
-export const MAX_SAVED_CORRECTIONS = 200
 
 const items = ref<SavedCorrection[]>([])
 let isInitialized = false
@@ -29,8 +29,9 @@ function readStorage(): SavedCorrection[] {
   try {
     const raw = window.localStorage.getItem(SAVED_CORRECTIONS_KEY)
     if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    // Shape-validate every item: an older or corrupt entry must be dropped,
+    // not rendered with missing fields.
+    return normalizeSavedCorrections(JSON.parse(raw))
   } catch (e) {
     warn('corrections.storage_read_failed', { err: String(e) })
     return []

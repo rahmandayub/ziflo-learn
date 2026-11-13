@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // ServiceName identifies this process in a shared log store (LOG-2).
@@ -56,6 +57,35 @@ var bareKeyPattern = regexp.MustCompile(`AIza[0-9A-Za-z_-]{20,}`)
 func RedactSecrets(s string) string {
 	s = secretPattern.ReplaceAllString(s, "$1=[REDACTED]")
 	return bareKeyPattern.ReplaceAllString(s, "[REDACTED_API_KEY]")
+}
+
+// SanitizeField makes one attacker-controlled value safe to embed in a
+// plain-text log line: control characters (including CR/LF, which would forge
+// a second record) become spaces, runs of spaces collapse, and the result is
+// bounded to max runes.
+func SanitizeField(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	written, pendingSpace := 0, false
+	for _, r := range s {
+		if unicode.IsControl(r) || r == ' ' || r == '\t' {
+			pendingSpace = b.Len() > 0
+			continue
+		}
+		if written >= max {
+			break
+		}
+		if pendingSpace {
+			b.WriteRune(' ')
+			pendingSpace = false
+		}
+		b.WriteRune(r)
+		written++
+	}
+	return b.String()
 }
 
 // Logger is the backend's logging surface. It wraps slog so callers get a small

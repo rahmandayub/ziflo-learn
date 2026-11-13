@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: backend (vet, fmt, build, race)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+      - name: go vet
+        run: cd backend && go vet ./...
+      - name: gofmt
+        run: |
+          unformatted="$(cd backend && gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt required for:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: build
+        run: cd backend && go build ./...
+      - name: test (race)
+        run: cd backend && go test -race ./...
+
+  frontend:
+    name: frontend (test, typecheck, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+  policy:
+    name: repo policy (keys, models, audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: no credential-shaped material
+        run: ./tools/check-no-keys.sh
+      - name: single-model constraint
+        run: ./tools/check-no-models.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: dependency audit (high and above)
+        run: npm audit --audit-level=high

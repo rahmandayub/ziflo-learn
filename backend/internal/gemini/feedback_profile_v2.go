@@ -127,9 +127,9 @@ func (c *Client) buildToolsV2() []Tool {
 
 	return []Tool{{
 		FunctionDeclarations: []FunctionDeclaration{{
-			Name: "report_learning_feedback",
+			Name:        "report_learning_feedback",
 			Description: "Analyze the learner's utterance for grammatical errors and provide next-turn scaffolding.",
-			Behavior: behavior,
+			Behavior:    behavior,
 			Parameters: &SchemaParameters{
 				Type: "OBJECT",
 				Properties: map[string]SchemaProperty{

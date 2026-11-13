@@ -52,9 +52,9 @@ export const CATEGORY_LABELS: Record<string, string> = {
 }
 
 export function categoryLabel(cat?: string): string {
-  if (!cat) return CATEGORY_LABELS.other
+  if (!cat) return 'Grammar'
   const norm = normalizeCategory(cat)
-  return CATEGORY_LABELS[norm] || CATEGORY_LABELS.other
+  return CATEGORY_LABELS[norm] ?? 'Grammar'
 }
 
 function sanitizeFrag(s: string): string {
@@ -96,8 +96,9 @@ export function isStutterCorrection(original: string, corrected: string): boolea
 
   let repeated = ''
   for (let i = 1; i < origTokens.length; i++) {
-    if (origTokens[i] === origTokens[i - 1]) {
-      repeated = origTokens[i]
+    const token = origTokens[i]
+    if (token !== undefined && token === origTokens[i - 1]) {
+      repeated = token
       break
     }
   }

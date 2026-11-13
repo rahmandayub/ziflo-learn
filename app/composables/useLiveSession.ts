@@ -18,6 +18,7 @@ import {
   CORRECTION_WINDOW_MS,
   TRANSCRIPT_SETTLE_MS,
 } from '~/utils/correctionLimits'
+import { reconnectDelayMs, shouldAttemptReconnect } from '~/utils/wsReconnect'
 import { defaultMicMode } from '~/utils/micModePreference'
 import {
   nextPhase,
@@ -486,6 +487,12 @@ function createLiveSession() {
   }
 
   let ws: WebSocket | null = null
+  // Browser <-> backend reconnect state. The provider side has its own resume;
+  // this only covers the socket that actually drops (proxy idle, sleep, blip).
+  let reconnectAttempts = 0
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // True once endCall ran, so an intentional hangup never reconnects.
+  let userEndedCall = true
   let pttChunkCount = 0
   let pttVoicedCount = 0
   let droppedChunkCount = 0
@@ -1498,8 +1505,16 @@ function createLiveSession() {
     return 'listening'
   })
 
-  const startCall = async (topic?: unknown) => {
-    if (status.value !== 'idle' && status.value !== 'error') return
+  const startCall = async (topic?: unknown, opts?: { reconnect?: boolean }) => {
+    const reconnecting = opts?.reconnect === true
+    if (status.value !== 'idle' && status.value !== 'error' && !(reconnecting && status.value === 'reconnecting')) {
+      return
+    }
+    userEndedCall = false
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
 
     // Welcome-view topic choice: explicit string updates the stored topic
     // (Surprise me / empty normalizes to ''), undefined reuses the last
@@ -1535,10 +1550,13 @@ function createLiveSession() {
     dispatchPhase('connect')
     statusMessage.value = 'Starting microphone & speaker...'
     errorMessage.value = ''
-    // Live sessions start with a pristine conversation stream
-    messages.value = []
-    nextMsgId = 1
-    syncTranscript()
+    // A reconnect continues the same conversation: keep the transcript the
+    // learner already has. A fresh call starts a pristine stream.
+    if (!reconnecting) {
+      messages.value = []
+      nextMsgId = 1
+      syncTranscript()
+    }
 
     try {
       // 1. Initialize audio player context ON USER GESTURE (crucial for Chrome autoplay policy!)
@@ -1812,6 +1830,7 @@ function createLiveSession() {
 
       ws.onopen = () => {
         info('ws.connected')
+        reconnectAttempts = 0
         statusMessage.value = 'Connected to server, preparing Kai...'
       }
 
@@ -2059,8 +2078,9 @@ function createLiveSession() {
       }
 
       ws.onerror = (err) => {
+        // onerror is always followed by onclose. Surfacing a fatal error here
+        // would suppress the reconnect branch below, so it only logs.
         error('ws.error', { err: String(err) })
-        handleFatalError('Failed to connect to the Go backend. Check NUXT_PUBLIC_WS_URL.')
       }
 
       ws.onclose = () => {
@@ -2087,6 +2107,19 @@ function createLiveSession() {
             if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
           }
           syncTranscript()
+          if (shouldAttemptReconnect({ userEnded: userEndedCall, wasActive, attempt: reconnectAttempts })) {
+            reconnectAttempts++
+            const delay = reconnectDelayMs(reconnectAttempts)
+            status.value = 'reconnecting'
+            statusMessage.value = 'Connection lost — reconnecting...'
+            dispatchPhase('reconnect')
+            info('ws.reconnect_scheduled', { attempt: reconnectAttempts, delay_ms: delay })
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null
+              void startCall(undefined, { reconnect: true })
+            }, delay)
+            return
+          }
           status.value = 'error'
           statusMessage.value = ''
           if (!errorMessage.value) {
@@ -2129,6 +2162,12 @@ function createLiveSession() {
   }
 
   const endCall = () => {
+    userEndedCall = true
+    reconnectAttempts = 0
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
     isTalking.value = false
     dispatchPhase('reset')
     status.value = 'idle'

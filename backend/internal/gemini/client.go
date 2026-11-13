@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -267,20 +268,23 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"5. Code-switching: When the learner speaks or types non-English words (such as Indonesian 'Iya, sama'), warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
 
 	if targetLanguage != "" {
-		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, targetLanguage)
+		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, SanitizeLabel(targetLanguage, 40))
 	}
 	if userLevel != "" {
-		systemPrompt = fmt.Sprintf("%s\nUser Level: %s.", systemPrompt, userLevel)
+		systemPrompt = fmt.Sprintf("%s\nUser Level: %s.", systemPrompt, SanitizeLabel(userLevel, 32))
 	}
 	// Dynamic conversation topic from the welcome view. Empty = Surprise me:
-	// Gemini chooses the topic itself.
-	if cleanTopic := sanitizeTopic(topic); cleanTopic != "" {
-		systemPrompt = fmt.Sprintf("%s\nConversation Topic: \"%s\".\n"+
+	// Gemini chooses the topic itself. The topic is free-form user text, so it
+	// is quoted as a literal: a bare quote would end the quoted field and the
+	// rest would be read as instructions.
+	if cleanTopic := SanitizeTopic(topic); cleanTopic != "" {
+		quotedTopic := PromptLiteral(cleanTopic)
+		systemPrompt = fmt.Sprintf("%s\nConversation Topic: %s.\n"+
 			"Topic Rules:\n"+
-			"- Start the conversation about \"%s\". Your opening greeting must introduce this topic naturally and invite the user to speak about it.\n"+
+			"- Start the conversation about %s. Your opening greeting must introduce this topic naturally and invite the user to speak about it.\n"+
 			"- Stay on this topic at first, but allow natural drift if the user changes subject; gently steer back when appropriate.\n"+
 			"- Adapt vocabulary and complexity to the user's level.",
-			systemPrompt, cleanTopic, cleanTopic)
+			systemPrompt, quotedTopic, quotedTopic)
 	} else {
 		systemPrompt = fmt.Sprintf("%s\nNo preset topic (Surprise me mode).\n"+
 			"Topic Rules:\n"+
@@ -394,51 +398,56 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 	}
 }
 
-// sanitizeTopic normalizes the welcome-view choice for prompt use.
-// Empty, whitespace-only, or "surprise me" (any case) means surprise mode.
-// Truncates to 120 chars and strips newlines to bound prompt injection.
-func sanitizeTopic(topic string) string {
-	trimmed := topic
-	// Trim spaces.
-	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t' || trimmed[0] == '\n' || trimmed[0] == '\r') {
-		trimmed = trimmed[1:]
-	}
-	for len(trimmed) > 0 {
-		last := trimmed[len(trimmed)-1]
-		if last == ' ' || last == '\t' || last == '\n' || last == '\r' {
-			trimmed = trimmed[:len(trimmed)-1]
-		} else {
-			break
-		}
-	}
+// SanitizeTopic normalizes the welcome-view choice for prompt use: trims,
+// maps newlines to spaces, drops other control characters and truncates to 120
+// runes. Empty means surprise mode. It does not add prompt quoting; callers
+// that interpolate the result into a quoted field use PromptLiteral.
+func SanitizeTopic(topic string) string {
+	trimmed := strings.TrimSpace(topic)
 	if trimmed == "" {
 		return ""
 	}
-	lowered := ""
+	runes := make([]rune, 0, len(trimmed))
 	for _, r := range trimmed {
-		if r >= 'A' && r <= 'Z' {
-			lowered += string(r + ('a' - 'A'))
-		} else {
-			lowered += string(r)
+		switch {
+		case r == '\n' || r == '\r':
+			runes = append(runes, ' ')
+		case r < 0x20 || r == 0x7f:
+			// Other control characters are never part of a topic.
+			continue
+		default:
+			runes = append(runes, r)
 		}
 	}
-	if lowered == "surprise me" {
-		return ""
-	}
-	cleaned := ""
-	for _, r := range trimmed {
-		if r == '\n' || r == '\r' {
-			cleaned += " "
-		} else {
-			cleaned += string(r)
-		}
-	}
-	// Truncate to 120 runes.
-	runes := []rune(cleaned)
-	if len(runes) > 120 {
-		cleaned = string(runes[:120])
+	cleaned := strings.TrimSpace(string(runes))
+	if len([]rune(cleaned)) > 120 {
+		cleaned = string([]rune(cleaned)[:120])
 	}
 	return cleaned
+}
+
+// PromptLiteral renders free-form text as a single quoted Go literal so it can
+// be interpolated into a prompt without closing the surrounding quoted field.
+// Quotes, backslashes and newlines are escaped; the result includes the quotes.
+func PromptLiteral(s string) string {
+	return strconv.Quote(s)
+}
+
+// SanitizeLabel bounds and cleans a short user-visible label (language, level,
+// persona) before it reaches a prompt. Control characters are dropped, since a
+// newline would let the value start a new prompt line.
+func SanitizeLabel(s string, maxRunes int) string {
+	runes := make([]rune, 0, len(s))
+	for _, r := range strings.TrimSpace(s) {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		runes = append(runes, r)
+	}
+	if maxRunes > 0 && len(runes) > maxRunes {
+		runes = runes[:maxRunes]
+	}
+	return strings.TrimSpace(string(runes))
 }
 
 func (c *Client) SendAudioChunkBytes(pcmBytes []byte) error {

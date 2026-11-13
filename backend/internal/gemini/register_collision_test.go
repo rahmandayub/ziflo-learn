@@ -17,7 +17,7 @@ func TestSubstringCollisions(t *testing.T) {
 	}{
 		{"discussing bossa nova music", "", true},
 		{"friendly customer service feedback", "", false}, // must be customer-service bucket, not friend
-		{"informal chat about weekend", "", true},          // informal != formal
+		{"informal chat about weekend", "", true},         // informal != formal
 		{"discussing quantum computing on Mars", "conversational", true},
 	}
 	for _, tc := range cases {

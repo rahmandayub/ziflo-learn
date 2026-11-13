@@ -1,0 +1,204 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"ziflo/backend/internal/config"
+)
+
+func testCfg() *config.Config {
+	return &config.Config{
+		GeminiModel:      "models/gemini-3.8-live",
+		AllowedOrigins:   []string{"https://ok.example.com"},
+		WSReadLimitBytes: 1024,
+		WSIdleTimeout:    5 * time.Second,
+		MaxSessionsPerIP: 8,
+		MaxTotalSessions: 8,
+	}
+}
+
+// serveAdmitted wires the real admission path to a handler that reads one
+// frame and reports its length, so the transport guards can be asserted
+// without dialing Gemini.
+func serveAdmitted(t *testing.T, cfg *config.Config, out chan<- string) *httptest.Server {
+	t.Helper()
+	adm := newAdmission(cfg)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, release, ok := adm.admit(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, msg, err := conn.ReadMessage()
+		if err != nil {
+			out <- "err"
+			return
+		}
+		out <- fmt.Sprintf("len=%d", len(msg))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func wsURLFor(srv *httptest.Server, token string) string {
+	u := "ws" + strings.TrimPrefix(srv.URL, "http")
+	if token != "" {
+		u += "?token=" + token
+	}
+	return u
+}
+
+func TestAdmissionRejectsDisallowedOrigin(t *testing.T) {
+	cfg := testCfg()
+	out := make(chan string, 1)
+	srv := serveAdmitted(t, cfg, out)
+
+	h := http.Header{}
+	h.Set("Origin", "https://evil.example.com")
+	if conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), h); err == nil {
+		conn.Close()
+		t.Fatal("handshake with a disallowed Origin must be rejected")
+	}
+
+	h.Set("Origin", "https://ok.example.com")
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), h)
+	if err != nil {
+		t.Fatalf("handshake with an allowed Origin must succeed: %v", err)
+	}
+	_ = conn.WriteMessage(websocket.TextMessage, []byte("hi"))
+	if got := <-out; got != "len=2" {
+		t.Fatalf("allowed connection read %q, want len=2", got)
+	}
+	conn.Close()
+}
+
+func TestAdmissionRequiresClientTokenWhenConfigured(t *testing.T) {
+	cfg := testCfg()
+	cfg.ClientToken = "s3cret"
+	out := make(chan string, 2)
+	srv := serveAdmitted(t, cfg, out)
+
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil); err == nil {
+		conn.Close()
+		t.Fatal("handshake without the client token must be rejected")
+	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %v, want 401", resp)
+	}
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "s3cret"), nil)
+	if err != nil {
+		t.Fatalf("handshake with the client token must succeed: %v", err)
+	}
+	_ = conn.WriteMessage(websocket.TextMessage, []byte("ok"))
+	if got := <-out; got != "len=2" {
+		t.Fatalf("authorized connection read %q, want len=2", got)
+	}
+	conn.Close()
+
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "wrong"), nil); err == nil {
+		conn.Close()
+		t.Fatal("handshake with a wrong client token must be rejected")
+	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %v, want 401", resp)
+	}
+}
+
+// One oversized frame must be rejected before it is buffered, not after.
+func TestAdmissionEnforcesReadLimit(t *testing.T) {
+	cfg := testCfg()
+	cfg.WSReadLimitBytes = 1024
+	out := make(chan string, 1)
+	srv := serveAdmitted(t, cfg, out)
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	if err := conn.WriteMessage(websocket.TextMessage, make([]byte, 64*1024)); err != nil {
+		t.Fatalf("client write: %v", err)
+	}
+	select {
+	case got := <-out:
+		if got != "err" {
+			t.Fatalf("oversized frame was accepted (%s); read limit is not enforced", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("server did not reject the oversized frame")
+	}
+}
+
+func TestAdmissionCapsConcurrentSessionsPerIP(t *testing.T) {
+	cfg := testCfg()
+	cfg.MaxSessionsPerIP = 1
+	srv := serveAdmitted(t, cfg, make(chan string, 2))
+
+	first, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil)
+	if err != nil {
+		t.Fatalf("first dial: %v", err)
+	}
+	defer first.Close()
+
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil); err == nil {
+		conn.Close()
+		t.Fatal("second session from the same IP must be rejected")
+	} else if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("second session status = %v, want 429", resp)
+	}
+}
+
+func TestReadinessFailsWithoutKey(t *testing.T) {
+	cfg := testCfg()
+	h := newHandler(cfg, nil)
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready without a key = %d, want 503", rr.Code)
+	}
+
+	cfg.GeminiAPIKey = "key"
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/ready with a key = %d, want 200", rr.Code)
+	}
+}
+
+func TestMetricsTokenGate(t *testing.T) {
+	cfg := testCfg()
+	cfg.MetricsToken = "m3trics"
+	h := newHandler(cfg, nil)
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("/metrics without a token = %d, want 401", rr.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer m3trics")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/metrics with a token = %d, want 200", rr.Code)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	cfg := testCfg()
+	h := newHandler(cfg, nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if got := rr.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}

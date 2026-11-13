@@ -22,9 +22,9 @@ type ZifloMetrics struct {
 	// checklist: a rising retry rate means the prompt and the validator have
 	// drifted apart, and a rising validator-failure rate means the
 	// enhancement is being dropped more often than it is being shown.
-	enhRetried     Metric
-	enhValidator   Metric
-	enhUnavailable Metric
+	enhRetried       Metric
+	enhValidator     Metric
+	enhUnavailable   Metric
 	registerFallback Metric
 	// rateLimitedAdmitted counts provider 429s that arrived while the
 	// per-key bucket still had room (the limiter believed admission was

@@ -69,7 +69,7 @@ func TestParseEnhancementTriggerFallsBackSafely(t *testing.T) {
 	// the per-turn cost from a typo.
 	cases := map[string]EnhancementTrigger{
 		"":                     DefaultEnhancementTrigger,
-		"  ALWAYS  ":            EnhancementAlways,
+		"  ALWAYS  ":           EnhancementAlways,
 		"corrected-or-correct": EnhancementCorrectedOrCorrect,
 		"off":                  EnhancementOff,
 		"mismatch":             EnhancementMismatch,
