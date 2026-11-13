@@ -1,0 +1,64 @@
+{
+  "_meta": {
+    "corpus": "corpus-combined.jsonl",
+    "corpus_sha": "a6005aeb3714",
+    "generated_at": "2026-11-13T07:05:55Z",
+    "generated_from": "runs/v2-full-live/results.jsonl",
+    "note": "Pre-post-change snapshot. Regenerate with eval_report.py --json after the live runs in the plan (J); then flip the pending thresholds to enforced.",
+    "run_commit": null
+  },
+  "metrics": {
+    "alt_coverage": 45.0,
+    "fp_rate": 0.0,
+    "mean_naturalness": 3.88,
+    "precision": 100.0,
+    "recall_overall": 98.4375,
+    "tool_fire_pct": 97.4,
+    "translation_coverage": 0.0,
+    "uncertain_certain_recall_overall": 98.21428571428571,
+    "vfail": 0
+  },
+  "thresholds": {
+    "alt_coverage": {
+      "enforced": false,
+      "kind": "min",
+      "reason": "awaiting post-change live run (plan J)",
+      "value": 100.0
+    },
+    "fp_rate": {
+      "enforced": true,
+      "kind": "max",
+      "value": 2.0
+    },
+    "precision": {
+      "enforced": true,
+      "kind": "min",
+      "value": 98.0
+    },
+    "tool_fire_pct": {
+      "enforced": false,
+      "kind": "min",
+      "reason": "awaiting opt-in retry path measurement (plan G/J)",
+      "value": 99.5
+    },
+    "translation_coverage": {
+      "enforced": false,
+      "kind": "min",
+      "reason": "awaiting post-change live run (plan J)",
+      "value": 100.0
+    },
+    "uncertain_certain_recall_overall": {
+      "enforced": true,
+      "kind": "min",
+      "value": 98.0
+    }
+  },
+  "tolerance": {
+    "alt_coverage": 5.0,
+    "fp_rate": 2.0,
+    "precision": 1.5,
+    "tool_fire_pct": 1.0,
+    "translation_coverage": 5.0,
+    "uncertain_certain_recall_overall": 1.5
+  }
+}

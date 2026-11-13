@@ -9,6 +9,72 @@ import (
 // Below this, corrections are dropped and logged for later tuning.
 const MinConfidence = 0.6
 
+// Ambiguity policy: a fixed, code-level answer to the handful of labels a
+// native speaker could argue about. The same table is mirrored in the v2
+// Layer-1 prompt, so the model and the server decide identically.
+//
+// Deliberately tiny. Any entry here hardcodes a linguistic judgement, so it
+// must be justified by a corpus item and reviewed like code.
+type ambiguityDecision int
+
+const (
+	policyIgnore   ambiguityDecision = iota
+	policyFlag                       // keep the correction even at low confidence
+	policyTolerate                   // drop the correction; defensible in speech
+)
+
+type ambiguityRule struct {
+	category      string
+	span          string // normalised with normalizePolicySpan
+	decision      ambiguityDecision
+	minConfidence float64 // tolerate only below this confidence; 0 = always
+	note          string  // corpus item + rationale, for logs and review
+}
+
+var ambiguityPolicy = []ambiguityRule{
+	// Flag: real errors the model tends to hedge into silence.
+	{category: "preposition", span: "about", decision: policyFlag,
+		note: "H202: 'discuss about' — preposition transfer from Indonesian"},
+	{category: "word_form", span: "why is because", decision: policyFlag,
+		note: "H208: 'the reason why is because' — redundant, use 'the reason is that'"},
+	{category: "verb_form", span: "go", decision: policyFlag,
+		note: "U07: simple present with 'now' — needs 'am going'"},
+	{category: "verb_form", span: "have been knowing", decision: policyFlag,
+		note: "H501: stative 'know' cannot take the progressive"},
+	// Tolerate: prescriptively questionable but unremarkable in speech.
+	{category: "collocation", span: "too expensive", decision: policyTolerate,
+		note: "H304: 'price is too expensive' — tolerated; 'too high' is better"},
+	{category: "word_form", span: "boring", decision: policyTolerate, minConfidence: 0.85,
+		note: "H206: 'boring with' read as boredom — flag only at confidence >= 0.85"},
+}
+
+// normalizePolicySpan makes the table insensitive to case, padding, and the
+// punctuation the model sometimes copies along with the fragment.
+func normalizePolicySpan(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.Trim(s, ".!?,;:\"'“”‘’")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// ambiguityDecisionFor returns the policy decision for one correction.
+func ambiguityDecisionFor(e ErrorDetail) (ambiguityDecision, ambiguityRule) {
+	span := normalizePolicySpan(e.OriginalText())
+	if span == "" {
+		return policyIgnore, ambiguityRule{}
+	}
+	category := strings.ToLower(strings.TrimSpace(e.Category))
+	for _, r := range ambiguityPolicy {
+		if r.category != category || r.span != span {
+			continue
+		}
+		if r.decision == policyTolerate && r.minConfidence > 0 && e.Confidence >= r.minConfidence {
+			return policyFlag, r
+		}
+		return r.decision, r
+	}
+	return policyIgnore, ambiguityRule{}
+}
+
 // FilterCorrections drops low-quality corrections:
 //   - likely_stt_error == true (speech mishearing, not a learner error)
 //   - confidence set and below MinConfidence
@@ -34,10 +100,38 @@ func FilterCorrections(errors []ErrorDetail) (kept, dropped []ErrorDetail) {
 		case IsStutterCorrection(orig, corr):
 			reason = "stutter"
 		}
+
+		// The policy table decides before the drop. A tolerated label is
+		// dropped even when it looks like a normal correction; a flagged label
+		// survives a low-confidence drop, because the policy is authoritative
+		// for these items and the model routinely hedges them.
+		decision, rule := ambiguityDecisionFor(e)
+		policyNote := ""
+		switch decision {
+		case policyTolerate:
+			if reason == "" || reason == "low_confidence" {
+				reason = "policy_tolerated"
+			}
+			if reason == "policy_tolerated" {
+				policyNote = rule.note
+			}
+		case policyFlag:
+			if reason == "low_confidence" {
+				log.Printf("[GEMINI] Kept correction reason=policy_flagged category=%q original_chars=%d corrected_chars=%d confidence=%.2f policy=%q",
+					e.Category, len(orig), len(corr), e.Confidence, rule.note)
+				reason = ""
+			}
+		}
+
 		if reason != "" {
 			// Counts and categories only: the spans are the learner's own words.
-			log.Printf("[GEMINI] Dropped correction reason=%s category=%q original_chars=%d corrected_chars=%d confidence=%.2f stt=%v",
-				reason, e.Category, len(orig), len(corr), e.Confidence, e.LikelySTTError)
+			if policyNote != "" {
+				log.Printf("[GEMINI] Dropped correction reason=%s category=%q original_chars=%d corrected_chars=%d confidence=%.2f policy=%q",
+					reason, e.Category, len(orig), len(corr), e.Confidence, policyNote)
+			} else {
+				log.Printf("[GEMINI] Dropped correction reason=%s category=%q original_chars=%d corrected_chars=%d confidence=%.2f stt=%v",
+					reason, e.Category, len(orig), len(corr), e.Confidence, e.LikelySTTError)
+			}
 			dropped = append(dropped, e)
 			continue
 		}

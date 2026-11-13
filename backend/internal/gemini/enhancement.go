@@ -228,7 +228,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	setup := BidiSetupMessage{Setup: SetupConfig{
 		Model:             c.model,
 		Tools:             buildEnhancementTools(),
-		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level)}}},
+		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level, req.Formality)}}},
 		GenerationConfig:  &GenerationConfig{ResponseModalities: []string{"AUDIO"}},
 	}}
 	if err := conn.WriteJSON(setup); err != nil {
@@ -248,7 +248,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
 	// Validate, then repair once if a rule was broken.
-	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
+	if v := ValidateEnhancementWithLevel(enh, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v != nil {
 		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule, TotalTokens: tok}
 		repaired, repairTok, repairErr := c.repairEnhancementWithTokens(ctx, conn, v, req.Scenario, req.Formality)
 		res.TotalTokens += repairTok
@@ -259,7 +259,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 			res.ValidatorFailure = true
 			return res
 		}
-		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v2 != nil {
+		if v2 := ValidateEnhancementWithLevel(repaired, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v2 != nil {
 			res.ValidatorFailure = true
 			res.ValidatorRule = v2.Rule
 			return res
@@ -301,7 +301,11 @@ func (c *Client) repairEnhancementWithTokens(ctx context.Context, conn *websocke
 // BuildEnhancementPrompt is the whole system instruction for the layer-2 call.
 // Kept short on purpose: the pass is not on the critical path, but it is also
 // not free, and a long prompt buys nothing here.
-func BuildEnhancementPrompt(scenario, level string) string {
+//
+// formality is optional so existing callers keep their exact prompt; when the
+// session derives one from the scenario, the model gets the same bucket the
+// register check uses instead of inferring it.
+func BuildEnhancementPrompt(scenario, level string, formality ...string) string {
 	p := "You are an English usage analyst. The learner's sentence is given as input.\n" +
 		"Assess it on two axes and call `report_enhancement` exactly once.\n\n" +
 		"1. naturalness.score 0-5: 5 = a native speaker would say exactly this; " +
@@ -321,6 +325,13 @@ func BuildEnhancementPrompt(scenario, level string) string {
 	}
 	if level != "" {
 		p += "\nLearner level: " + level + ". Keep alternatives within reach of this level."
+		if translationRequired(level) {
+			p += "\nEvery alternative MUST include translation_id: its accurate Indonesian translation."
+		}
+	}
+	if len(formality) > 0 && strings.TrimSpace(formality[0]) != "" {
+		p += "\nSituation formality: " + strings.TrimSpace(formality[0]) +
+			". Judge register.match against this formality."
 	}
 	return p
 }

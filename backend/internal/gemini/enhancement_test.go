@@ -236,3 +236,52 @@ func TestAnalyzeEnhancementRefusesHelpRequests(t *testing.T) {
 		t.Error("a help request must not produce alternatives")
 	}
 }
+
+func TestBuildEnhancementPromptThreadsFormality(t *testing.T) {
+	withFormality := BuildEnhancementPrompt("ordering at a restaurant", "Intermediate", "polite")
+	if !strings.Contains(withFormality, "Situation formality: polite") {
+		t.Fatalf("formality missing from L2 prompt: %q", withFormality)
+	}
+	if !strings.Contains(withFormality, "register.match against this formality") {
+		t.Fatal("formality must be tied to the register judgement")
+	}
+	// Callers that pass no formality keep the previous prompt exactly.
+	withoutFormality := BuildEnhancementPrompt("ordering at a restaurant", "Intermediate")
+	if strings.Contains(withoutFormality, "Situation formality") {
+		t.Fatal("empty formality must not add a line")
+	}
+}
+
+func TestDefaultFormalityMatchesRegisterBuckets(t *testing.T) {
+	cases := map[string]string{
+		"casual chat with a friend":    "casual",
+		"meeting with a team":          "neutral",
+		"ordering at a restaurant":     "polite",
+		"job interview":                "formal",
+		"email to a boss":              "formal",
+		"customer service call":        "polite",
+		"asking a stranger directions": "polite",
+		"my favorite hiking trails":    "",
+		"":                             "",
+	}
+	for scenario, want := range cases {
+		if got := DefaultFormality(scenario); got != want {
+			t.Errorf("DefaultFormality(%q) = %q, want %q", scenario, got, want)
+		}
+	}
+}
+
+func TestV2SetupAddsDerivedFormalityToLayer1(t *testing.T) {
+	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client.feedbackProfile = FeedbackProfileV2
+	setup := client.buildSetupMessage("English", "Intermediate", "", "Kai", "", "ordering at a restaurant")
+	text := setup.Setup.SystemInstruction.Parts[0].Text
+	if !strings.Contains(text, "Situation formality: polite") {
+		t.Fatal("v2 layer-1 prompt must carry the derived formality")
+	}
+	// A free-text topic resolves to no bucket; do not invent one.
+	other := client.buildSetupMessage("English", "Intermediate", "", "Kai", "", "my favorite hiking trails")
+	if strings.Contains(other.Setup.SystemInstruction.Parts[0].Text, "Situation formality") {
+		t.Fatal("free-text topic must not claim a derived formality")
+	}
+}

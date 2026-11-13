@@ -66,6 +66,16 @@ func BuildFeedbackRulesV2() string {
 		"NOT a grammar error. Do NOT flag it as an error.\n" +
 		"- Anything you would have to stretch to call wrong. When in doubt, do not flag it.\n" +
 
+		"\nAMBIGUITY POLICY (fixed; do not improvise)\n" +
+		"- ALWAYS flag these, even when confidence feels low: 'discuss about' (remove 'about'); " +
+		"'the reason why is because' (use 'the reason is that'); simple present with 'now' for an " +
+		"immediate action ('I go to sleep now' -> 'I am going to sleep now'); " +
+		"'have been knowing' (use 'have known').\n" +
+		"- NEVER flag price 'too expensive' ('too high' / 'too much for me' is better, but this is " +
+		"tolerated in speech).\n" +
+		"- Flag 'boring with' read as boredom ('bored') ONLY when confidence is at least 0.85; " +
+		"otherwise tolerate it.\n" +
+
 		"\nINDONESIAN L1 INTERFERENCE (this learner's likely first language)\n" +
 		"Watch for these specific patterns and name them in why_wrong when present:\n" +
 		"- 'I am agree' / 'I am boring' — be + verb/adjective confusion (drop 'am'; bored vs boring).\n" +

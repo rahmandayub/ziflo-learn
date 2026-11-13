@@ -461,3 +461,135 @@ func TestUnknownScenarioPermissiveFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestValidatorRequiresTranslationForBeginnerAndIntermediate(t *testing.T) {
+	base := func() *Enhancement {
+		return &Enhancement{
+			NaturalnessScore: 3,
+			RegisterMatch:    true,
+			Alternatives:     []EnhancementAlternative{alt("polite", "Could I see the menu, please?")},
+		}
+	}
+	for _, level := range []string{"Beginner", "Intermediate", "beginner"} {
+		v := ValidateEnhancementWithLevel(base(), "Give me the menu.", "correct", level)
+		if v == nil || v.Rule != RuleTranslationRequired {
+			t.Fatalf("%s: expected %q, got %v", level, RuleTranslationRequired, v)
+		}
+		if !strings.Contains(v.Instruction, "Indonesian") {
+			t.Errorf("%s: repair must ask for Indonesian, got %q", level, v.Instruction)
+		}
+	}
+
+	translated := base()
+	translated.Alternatives[0].TranslationID = "Boleh saya lihat menunya?"
+	if v := ValidateEnhancementWithLevel(translated, "Give me the menu.", "correct", "Beginner"); v != nil {
+		t.Errorf("translated alternative rejected: %v", v.Rule)
+	}
+
+	// Advanced is English-only by design; missing translation is not a failure.
+	if v := ValidateEnhancementWithLevel(base(), "Give me the menu.", "correct", "Advanced"); v != nil {
+		t.Errorf("Advanced must not require translation_id: %v", v.Rule)
+	}
+	// No level given: do not invent a requirement.
+	if v := ValidateEnhancement(base(), "Give me the menu.", "correct"); v != nil {
+		t.Errorf("level-less validation must not require translation_id: %v", v.Rule)
+	}
+}
+
+func TestEnhancementPromptRequestsTranslationsForBILearners(t *testing.T) {
+	for _, level := range []string{"Beginner", "Intermediate"} {
+		p := BuildEnhancementPrompt("casual chat with a friend", level, "casual")
+		if !strings.Contains(p, "translation_id") || !strings.Contains(p, "Indonesian") {
+			t.Errorf("%s prompt missing translation requirement", level)
+		}
+	}
+	advanced := BuildEnhancementPrompt("job interview", "Advanced", "formal")
+	if strings.Contains(advanced, "MUST include translation_id") {
+		t.Error("Advanced prompt must not require translation_id")
+	}
+}
+
+func TestValidatorRejectsNewEntityInAlternative(t *testing.T) {
+	cases := []struct {
+		name, original, alternative string
+	}{
+		{"new place", "I went to the market yesterday morning.", "Yesterday morning I went to Bandung."},
+		{"new number", "I have two brothers and one sister.", "I have three brothers and one sister."},
+		{"new name", "I talked to my manager about the schedule.", "I talked to Sarah about the schedule."},
+	}
+	for _, c := range cases {
+		e := &Enhancement{
+			NaturalnessScore: 3,
+			RegisterMatch:    true,
+			Alternatives:     []EnhancementAlternative{alt("neutral", c.alternative)},
+		}
+		v := ValidateEnhancementWithLevel(e, c.original, "correct", "Advanced")
+		if v == nil || v.Rule != RuleAlternativeNewEntity {
+			t.Errorf("%s: expected %q, got %v", c.name, RuleAlternativeNewEntity, v)
+		}
+	}
+}
+
+func TestValidatorAllowsEntitiesTheLearnerSaid(t *testing.T) {
+	e := &Enhancement{
+		NaturalnessScore: 3,
+		RegisterMatch:    true,
+		Alternatives: []EnhancementAlternative{
+			alt("neutral", "Yesterday morning I went to the market."),
+		},
+	}
+	if v := ValidateEnhancementWithLevel(e, "I went to the market yesterday morning.", "correct", "Advanced"); v != nil {
+		t.Fatalf("reused entity rejected: %v (%s)", v.Rule, v.Instruction)
+	}
+}
+
+func TestValidatorBoundsAlternativeLength(t *testing.T) {
+	original := "I want to discuss about my salary with the manager."
+	long := "I would really like to have a proper conversation about my salary and the whole compensation package with the hiring manager."
+	e := &Enhancement{
+		NaturalnessScore: 3,
+		RegisterMatch:    true,
+		Alternatives:     []EnhancementAlternative{alt("formal", long)},
+	}
+	v := ValidateEnhancementWithLevel(e, original, "correct", "Advanced")
+	if v == nil || v.Rule != RuleAlternativeTooLong {
+		t.Fatalf("expected %q, got %v", RuleAlternativeTooLong, v)
+	}
+
+	// A fragment may be completed into a full sentence: no ratio applies.
+	fragment := &Enhancement{
+		NaturalnessScore: 3,
+		RegisterMatch:    true,
+		Alternatives:     []EnhancementAlternative{alt("neutral", "I usually prefer mornings because it is quiet.")},
+	}
+	if v := ValidateEnhancementWithLevel(fragment, "mornings", "correct", "Advanced"); v != nil {
+		t.Fatalf("fragment completion rejected: %v", v)
+	}
+}
+
+func TestValidatorNumberEquivalence(t *testing.T) {
+	cases := []struct {
+		name, original, alternative string
+		wantRule                    EnhancementRule
+	}{
+		{"word for digit is same fact", "I have 20 years of experience.", "I have twenty years of experience.", ""},
+		{"digit for word is same fact", "I have two brothers.", "I have 2 brothers.", ""},
+		{"different number is new", "I have two brothers.", "I have three brothers.", RuleAlternativeNewEntity},
+	}
+	for _, c := range cases {
+		e := &Enhancement{
+			NaturalnessScore: 3, RegisterMatch: true,
+			Alternatives: []EnhancementAlternative{alt("neutral", c.alternative)},
+		}
+		v := ValidateEnhancementWithLevel(e, c.original, "correct", "Advanced")
+		if c.wantRule == "" {
+			if v != nil {
+				t.Errorf("%s: unexpected violation %v", c.name, v.Rule)
+			}
+			continue
+		}
+		if v == nil || v.Rule != c.wantRule {
+			t.Errorf("%s: got %v, want %q", c.name, v, c.wantRule)
+		}
+	}
+}

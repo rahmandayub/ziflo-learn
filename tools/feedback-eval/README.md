@@ -15,6 +15,8 @@ copy of the prompt to drift.
 | `corpus.jsonl` | yes | The synthetic corpus (68 items, see below) |
 | `metrics.py` | yes | **Single definition of every metric.** All other scripts import it |
 | `baseline-v1.json` | yes | Committed regression reference: v1 metrics only, no payloads |
+| `baseline-v2.json` | yes | Committed v2 gate snapshot + fixed thresholds (no payloads) |
+| `gate.py` | yes | CI gate: snapshot thresholds, or a fresh run with every threshold + regression tolerance |
 | `compare.py` | yes | Before/after table, with regression flags |
 | `compare_conditional.py` | yes | Conditional vs overall recall, the audit's core distinction |
 | `rescore.py` | yes | Recompute metrics from saved payloads (no quota) |
@@ -59,6 +61,9 @@ utterance can be scored in a job interview versus a chat with a friend.
 
 Gold labels live in the `gold` object: `has_error`, the expected `errors[]`
 (span, category, correction), and `should_suggest` for the enhancement layer.
+An item-level `acceptable[]` (same shape as `errors[]`) lists adjudicated second
+answers such as H204's `suggest you take` or H512's `was`/`were`; metrics count
+those as true positives rather than false positives.
 `register[]` lists acceptable alternative wordings for context items.
 
 **Bias disclosure.** The utterances and the gold labels were written by the same
@@ -109,6 +114,7 @@ From the repo root:
 make eval-metrics      # canonical metric dump for the latest v1 and v2 runs
 make eval-compare      # v2 vs the committed baseline, with regression flags
 make eval-report       # regenerate report.html from saved runs
+make eval-gate         # snapshot thresholds (no model calls; used by CI)
 ```
 
 Or call the scripts directly:

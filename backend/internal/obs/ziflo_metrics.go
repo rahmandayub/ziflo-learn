@@ -26,6 +26,7 @@ type ZifloMetrics struct {
 	enhValidator     Metric
 	enhUnavailable   Metric
 	registerFallback Metric
+	feedbackRetry    Metric
 	// rateLimitedAdmitted counts provider 429s that arrived while the
 	// per-key bucket still had room (the limiter believed admission was
 	// safe). A rising rate means the ceiling/safety estimates are wrong and
@@ -71,6 +72,7 @@ func NewZifloMetrics(r *Registry) *ZifloMetrics {
 		enhValidator:        r.NewCounter("ziflo_enhancement_validator_failure_total", "Enhancement payloads dropped after a failed repair, by rule."),
 		enhUnavailable:      r.NewCounter("ziflo_feedback_unavailable_total", "Turns that ended with no feedback verdict, by reason."),
 		registerFallback:    r.NewCounter("ziflo_register_fallback_used_total", "Turns where scenario/formality resolved to the permissive fallback (unknown topic)."),
+		feedbackRetry:       r.NewCounter("ziflo_feedback_retry_total", "Feedback retries by first-attempt class and outcome."),
 		rateLimitedAdmitted: r.NewCounter("ziflo_rate_limited_despite_admission_total", "Provider 429s that arrived while the per-key budget still had room."),
 	}
 }
@@ -249,6 +251,33 @@ func (m *ZifloMetrics) RateLimitedDespiteAdmission() {
 		return
 	}
 	m.rateLimitedAdmitted.Inc()
+}
+
+// feedbackRetryClasses is the closed set of first-attempt failure classes the
+// retry path covers. A new class must be added here, not passed ad hoc.
+var feedbackRetryClasses = map[string]struct{}{
+	"spoke_no_tool":  {},
+	"silent_no_tool": {},
+	"error":          {},
+	"other":          {},
+}
+
+// FeedbackRetryAttempt counts one retry by the class of the first attempt and
+// whether it recovered a verdict. This is the measurement the plan requires
+// before the retry path can leave its flag: per-class recovery, not a single
+// blended retry rate.
+func (m *ZifloMetrics) FeedbackRetryAttempt(class string, recovered bool) {
+	if m == nil {
+		return
+	}
+	if _, ok := feedbackRetryClasses[class]; !ok {
+		class = "other"
+	}
+	outcome := "failed"
+	if recovered {
+		outcome = "recovered"
+	}
+	m.feedbackRetry.Inc("class", class, "outcome", outcome)
 }
 
 // RegisterFallbackUsed counts a turn where scenario/formality resolved to

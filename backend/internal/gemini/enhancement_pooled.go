@@ -38,7 +38,7 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	setup := BidiSetupMessage{Setup: SetupConfig{
 		Model:             c.model,
 		Tools:             buildEnhancementTools(),
-		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level)}}},
+		SystemInstruction: &SystemInstruction{Parts: []Part{{Text: BuildEnhancementPrompt(req.Scenario, req.Level, req.Formality)}}},
 		GenerationConfig:  &GenerationConfig{ResponseModalities: []string{"AUDIO"}},
 	}}
 	if err := conn.WriteJSON(setup); err != nil {
@@ -57,7 +57,7 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 	}
 	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
-	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
+	if v := ValidateEnhancementWithLevel(enh, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v != nil {
 		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule, TotalTokens: tok}
 		repaired, repairTok, repairErr := c.repairEnhancementWithTokens(ctx, conn, v, req.Scenario, req.Formality)
 		res.TotalTokens += repairTok
@@ -66,7 +66,7 @@ func (c *Client) AnalyzeEnhancementWithConn(ctx context.Context, conn *websocket
 			res.ValidatorFailure = true
 			return res
 		}
-		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v2 != nil {
+		if v2 := ValidateEnhancementWithLevel(repaired, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v2 != nil {
 			res.ValidatorFailure = true
 			res.ValidatorRule = v2.Rule
 			return res

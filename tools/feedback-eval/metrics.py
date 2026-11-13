@@ -138,6 +138,14 @@ def analyse(rows, gold_by_id):
         "uncertain_error_items": 0,
         "uncertain_detected": 0,
         "uncertain_false_pos": 0,
+        # Spans the corpus adjudicates as acceptable even though they are not
+        # in gold.errors. They are true positives for precision and must not
+        # be counted as false positives on clean items.
+        "adjudicated_spans": 0,
+        "adjudicated_items": 0,
+        "translation_expected": 0,
+        "translation_covered": 0,
+        "translation_missing": 0,
     }
 
     # Denominators come from the corpus, not from the rows: a turn with no tool
@@ -189,11 +197,16 @@ def analyse(rows, gold_by_id):
         m["reported_spans"] += len(spans)
 
         gold = g["gold"]
+        # Gold errors plus adjudicated alternatives ("suggest you take",
+        # "was"/"were"). Both are valid findings; only gold.errors drives recall
+        # denominators.
+        acceptable = g.get("acceptable") or []
+        candidates = list(gold.get("errors", [])) + list(acceptable)
         is_uncertain = bool(gold.get("uncertain"))
         if gold.get("has_error"):
             m["error_items"] += 1
             m["by_group"][group]["error"] += 1
-            hit = any(overlaps(s, e["span"]) for s in spans for e in gold.get("errors", []))
+            hit = any(overlaps(s, e["span"]) for s in spans for e in candidates)
             if is_uncertain and hit:
                 m["uncertain_detected"] += 1
             if hit:
@@ -206,12 +219,23 @@ def analyse(rows, gold_by_id):
                 m["by_category"][cat] = m["by_category"].get(cat, 0) + 1
                 if not hit:
                     m["missed_by_category"][cat] = m["missed_by_category"].get(cat, 0) + 1
-            m["valid_spans"] += sum(
-                1 for s in spans if any(overlaps(s, e["span"]) for e in gold.get("errors", []))
+            valid = [s for s in spans if any(overlaps(s, e["span"]) for e in candidates)]
+            m["valid_spans"] += len(valid)
+            extra = sum(
+                1 for s in valid if not any(overlaps(s, e["span"]) for e in gold.get("errors", []))
             )
+            m["adjudicated_spans"] += extra
+            if extra:
+                m["adjudicated_items"] += 1
         else:
             m["clean_items"] += 1
-            if spans or r.get("status") == "corrected":
+            adjudicated = [s for s in spans if any(overlaps(s, e["span"]) for e in acceptable)]
+            unjustified = len(spans) - len(adjudicated)
+            m["valid_spans"] += len(adjudicated)
+            m["adjudicated_spans"] += len(adjudicated)
+            if adjudicated:
+                m["adjudicated_items"] += 1
+            if unjustified or (not spans and r.get("status") == "corrected"):
                 m["false_pos_items"] += 1
                 if is_uncertain:
                     m["uncertain_false_pos"] += 1
@@ -225,6 +249,15 @@ def analyse(rows, gold_by_id):
         if alts:
             m["alt_turns"] += 1
             m["alt_total"] += len(alts)
+            # Beginner/Intermediate alternatives must carry an Indonesian
+            # translation_id. Advanced learners are English-only by design.
+            level = (r.get("level") or g.get("level") or "").strip().lower()
+            if level in ("beginner", "intermediate"):
+                m["translation_expected"] += 1
+                missing = [a for a in alts if not str(a.get("translation_id") or "").strip()]
+                m["translation_missing"] += len(missing)
+                if not missing:
+                    m["translation_covered"] += 1
 
         # Alternative expectations: coverage when gold expects an alternative,
         # and false-trigger when gold says no alternative is needed (e.g. friends casual).
@@ -254,6 +287,8 @@ def analyse(rows, gold_by_id):
     recall = _pct(m["detected"], m["error_items"])
     precision = _pct(m["valid_spans"], m["reported_spans"])
     f1 = (2 * precision * recall / (precision + recall) / 100) if (precision + recall) else 0.0
+    certain_gold = m["gold_error_items"] - m["uncertain_error_items"]
+    certain_detected = m["detected"] - m["uncertain_detected"]
 
     return {
         "items": m["total"],
@@ -280,6 +315,12 @@ def analyse(rows, gold_by_id):
             "precision_pct": round(precision, 2),
             "f1": round(f1, 4),
             "overall_recall_pct": _pct(m["detected"], m["gold_error_items"]),
+            # The gate figure: dispute-prone gold labels are excluded from the
+            # denominator and numerator so an arguable label cannot move it.
+            "certain_overall_recall_pct": _pct(certain_detected, certain_gold),
+            "certain_gold_error_items": certain_gold,
+            "adjudicated_spans": m["adjudicated_spans"],
+            "adjudicated_items": m["adjudicated_items"],
             "missed_ids": m["missed_ids"],
         },
         "false_positives": {
@@ -309,6 +350,11 @@ def analyse(rows, gold_by_id):
             "alternative_false_trigger": m["alt_false_trigger"],
             "alternative_false_trigger_pct": _pct(m["alt_false_trigger"], m["alt_no_expected"]),
             "coverage_pct": _pct(m["reg_mismatch_ok"], m["reg_mismatch"]),
+            # B/I turns whose alternatives all carry an Indonesian translation.
+            "translation_turns": m["translation_expected"],
+            "translation_covered": m["translation_covered"],
+            "translation_coverage_pct": _pct(m["translation_covered"], m["translation_expected"]),
+            "translation_missing_alternatives": m["translation_missing"],
         },
         "reliability": {
             "retries": m["retries"],
@@ -374,8 +420,13 @@ def render_text(m):
         f"  error items              {det['error_items']} scored / {det['gold_error_items']} in corpus",
         f"  recall (conditional)     {det['detected']}/{det['error_items']} = {det['recall_pct']:.1f}%",
         f"  recall (overall)         {det['detected']}/{det['gold_error_items']} = {det['overall_recall_pct']:.1f}%",
+        # Gate figure. Raw overall recall stays above it, because disputed
+        # labels are reported but never averaged into the headline.
+        f"  recall (certain-only)    {det['detected'] - m['uncertain']['detected']}/{det['certain_gold_error_items']}"
+        f" = {det['certain_overall_recall_pct']:.1f}%",
         f"  reported spans           {det['reported_spans']}",
-        f"  precision                {det['valid_spans']}/{det['reported_spans']} = {det['precision_pct']:.1f}%",
+        f"  precision                {det['valid_spans']}/{det['reported_spans']} = {det['precision_pct']:.1f}%"
+        + (f"  ({det['adjudicated_spans']} adjudicated)" if det["adjudicated_spans"] else ""),
         f"  F1                       {det['f1']:.3f}",
         "",
         "FALSE POSITIVES",
@@ -387,6 +438,9 @@ def render_text(m):
         f"  scaffolding coverage     {m['suggestions']['covered']}/{m['suggestions']['needed']} = {m['suggestions']['coverage_pct']:.1f}%",
         f"  alternative coverage     {m['enhancement']['alternative_covered']}/{m['enhancement']['alternative_expected']} = {m['enhancement']['alternative_coverage_pct']:.1f}%",
         f"  alt false-trigger        {m['enhancement']['alternative_false_trigger']}/{m['enhancement']['alternative_not_expected']} = {m['enhancement']['alternative_false_trigger_pct']:.1f}%",
+        f"  translation coverage     {m['enhancement']['translation_covered']}/{m['enhancement']['translation_turns']} = {m['enhancement']['translation_coverage_pct']:.1f}%"
+        + (f"  ({m['enhancement']['translation_missing_alternatives']} alternatives missing translation_id)"
+           if m["enhancement"]["translation_missing_alternatives"] else ""),
         f"  turns w/ alternatives    {m['enhancement']['turns_with_alternatives']} ({m['enhancement']['alternatives_total']} total)",
         f"  register mismatches      {m['enhancement']['register_mismatch']} "
         f"({m['enhancement']['register_mismatch_without_alternative']} without alternative)",

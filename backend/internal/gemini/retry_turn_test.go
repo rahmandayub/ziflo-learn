@@ -82,29 +82,55 @@ func TestExecuteTurnWithV2Retry(t *testing.T) {
 		}
 	})
 
-	t.Run("NoRetryOnError", func(t *testing.T) {
+	t.Run("RetriesOnProviderError", func(t *testing.T) {
 		calls := 0
 		runner := func() TurnResult {
 			calls++
-			return TurnResult{ToolCalled: false, StopReason: "error", TotalTokens: 0}
+			if calls == 1 {
+				return TurnResult{ToolCalled: false, StopReason: "error", TotalTokens: 0}
+			}
+			return TurnResult{ToolCalled: true, StopReason: "tool_call", TotalTokens: 900}
 		}
 
-		_ = ExecuteTurnWithV2Retry(FeedbackProfileV2, runner, nil)
-		if calls != 1 {
-			t.Fatalf("expected 1 call on error, got %d", calls)
+		res := ExecuteTurnWithV2Retry(FeedbackProfileV2, runner, nil)
+		if calls != 2 {
+			t.Fatalf("expected 2 calls on provider error, got %d", calls)
+		}
+		if res.FirstStopReason != "error" {
+			t.Errorf("FirstStopReason = %q, want error", res.FirstStopReason)
+		}
+		if !res.ToolCalled {
+			t.Error("recovered attempt must report ToolCalled")
 		}
 	})
 
-	t.Run("NoRetryOnSilentNoTool", func(t *testing.T) {
+	t.Run("RetriesOnSilentNoTool", func(t *testing.T) {
 		calls := 0
 		runner := func() TurnResult {
 			calls++
-			return TurnResult{ToolCalled: false, StopReason: "silent_no_tool", TotalTokens: 100}
+			if calls == 1 {
+				return TurnResult{ToolCalled: false, StopReason: "silent_no_tool", TotalTokens: 100}
+			}
+			return TurnResult{ToolCalled: true, StopReason: "tool_call", TotalTokens: 800}
 		}
 
-		_ = ExecuteTurnWithV2Retry(FeedbackProfileV2, runner, nil)
-		if calls != 1 {
-			t.Fatalf("expected 1 call on silent_no_tool, got %d", calls)
+		res := ExecuteTurnWithV2Retry(FeedbackProfileV2, runner, nil)
+		if calls != 2 {
+			t.Fatalf("expected 2 calls on silent_no_tool, got %d", calls)
+		}
+		if res.FirstStopReason != "silent_no_tool" {
+			t.Errorf("FirstStopReason = %q, want silent_no_tool", res.FirstStopReason)
+		}
+	})
+
+	t.Run("NoRetryOnSuccessfulRetryableClassAfterV1", func(t *testing.T) {
+		calls := 0
+		runner := func() TurnResult {
+			calls++
+			return TurnResult{ToolCalled: false, StopReason: "silent_no_tool"}
+		}
+		if res := ExecuteTurnWithV2Retry("", runner, nil); res.RetryCount != 0 || calls != 1 {
+			t.Fatalf("v1 must not retry: calls=%d retry=%d", calls, res.RetryCount)
 		}
 	})
 

@@ -341,6 +341,11 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 			systemPrompt = systemPrompt[:i]
 		}
 		systemPrompt += BuildFeedbackRulesV2()
+		// Layer 1 gets the same derived formality as layer 2, so the two
+		// layers judge the same situation. v1 keeps its shipped prompt.
+		if formality := DefaultFormality(topic); formality != "" {
+			systemPrompt += "\nSituation formality: " + formality + "."
+		}
 	}
 	if c.nonBlockingCorrections() {
 		// The speak-first rule is load-bearing, not decorative: SILENT means

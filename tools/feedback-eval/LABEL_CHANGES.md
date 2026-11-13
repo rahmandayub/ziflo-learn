@@ -59,6 +59,7 @@ This log documents all gold label modifications, additions, and deduplications a
 ---
 
 ## 4. Item H406 Scenario Reconciliation: "I want you to send me the report."
+
 * **ID:** `H406`
 * **Context / Pair:** Counterpart to `H405` ("I want you to send me the report." in "email to a boss", partner: "boss", formality: "formal", should_suggest: true).
 * **Canonical Scenario:** `meeting with a team` (partner: `colleague`, formality: `neutral`).
@@ -78,3 +79,41 @@ This log documents all gold label modifications, additions, and deduplications a
   1. *Holmes & Stubbe ("Power and Politeness in the Workplace"):* Co-workers collaborating on equal footing frequently use direct task requests without politeness hedging when communicating within established workflows.
   2. Because perception of briskness depends on workplace culture and voice tone, it is correctly classified as `uncertain: true` with `should_suggest: false` (no mandatory stylistic alternative required).
 
+---
+
+## 5. Item S06: "He is best student in class."
+* **IDs:** `S06` (`corpus.jsonl`, `corpus-combined.jsonl`)
+* **Change:** added the second missing-article span `in class → in the class` alongside the existing `best → the best`.
+* **Reason:** the utterance has two independent article omissions. Gold previously rewarded only one, so a correct report of the second looked like an unlabelled extra rather than a true positive.
+* **Linguistic Evidence:** *Quirk et al. (§5.28)* — the definite article is required before a superlative and before a unique-in-context noun (*class* here is the shared class both speakers know).
+
+
+## 6. Item H104: "He explained me the rules but I don't understand it."
+* **ID:** `H104` (`corpus-hard.jsonl`, `corpus-combined.jsonl`)
+* **Change:** added `it → them` (`agreement`) as a second gold error; kept the item `uncertain: true`.
+* **Reason:** the pronoun must agree with plural *rules*. The old note defended *"don't understand it"* as *the rules viewed as a body of information*, which conflates the pronoun with the idiom. The dative error (`explained me` → `explained to me`) and the agreement error are separate findings, and both are now scored.
+* **Linguistic Evidence:** *Swan (Practical English Usage §174)* — singular *it* cannot refer back to plural *rules*.
+
+---
+
+## 7. Item H305: "…we discussed about it last week and nobody disagree."
+* **ID:** `H305` (`corpus-hard.jsonl`, `corpus-combined.jsonl`)
+* **Change:** added `discussed about → discussed` (`preposition`) as a second gold error, so the item now has 2 errors.
+* **Reason:** the deterministic ambiguity policy in the plan flags this preposition error (it is the same rule as H202/C03). Keeping it out of gold while another item in the same corpus flags the identical construction would double-count it in one place and tolerate it in another. Gold now matches the policy.
+* **Linguistic Evidence:** *Swan (§124)* — *discuss* is transitive and takes no *about*.
+
+---
+
+## 8. Adjudicated alternatives (`acceptable`)
+* **IDs:** `H204`, `H512`
+* **Change:** new optional item-level `acceptable` array, same shape as `gold.errors`. Metrics treat a reported span overlapping an `acceptable` entry as a true positive; on a clean item such a span is not a false positive.
+* **H204:** `suggest you take` added as the second valid answer beside gold `suggest that you take`.
+* **H512:** `was → were` added. Both forms are accepted with *neither*, so flagging either is defensible rather than a false positive.
+* **Reason:** the label sets always had two right answers; the metric layer only knew one, so a correct model answer scored as an error.
+
+---
+
+## 9. Item H304: "…the price is too expensive for me honestly."
+* **ID:** `H304` (`corpus-hard.jsonl`, `corpus-combined.jsonl`)
+* **Change:** `gold.has_error` is now `false`, `errors` is empty, and the item is kept as clean-with-note (`uncertain: true`).
+* **Reason:** the deterministic ambiguity policy in `correction_filter.go` tolerates `too expensive` about a price. Scoring it as a required correction while the server drops that correction would make the metric and the shipped behaviour disagree. An item-level `acceptable` entry for `too expensive` keeps a report of it from counting as a false positive.

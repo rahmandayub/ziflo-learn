@@ -1316,19 +1316,22 @@ func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
 		s.limiterFor().ReleaseEnhancement()
 		return
 	}
+	formality := gemini.DefaultFormality(s.topic)
+	trigger := gemini.ParseEnhancementTrigger(s.cfg.EnhancementTrigger)
 	req := gemini.EnhancementRequest{
-		Text:             strings.TrimSpace(data.Original),
+		Text:             enhancementText(trigger, data.Status, data.Original, data.CorrectedFull),
 		Scenario:         s.topic,
+		Formality:        formality,
 		Level:            s.userLevel,
 		CorrectionStatus: data.Status,
 	}
 	// Observability for free-text topics: count fallback usage so real
 	// production fraction can be measured. Production today sends
 	// Scenario=s.topic (free-text welcome-view topic, empty in surprise
-	// mode) and no Formality/Partner. Proposed (not implemented): pass
-	// explicit scenario, partner role and formality from the app's
-	// scenario/persona selection.
-	if gemini.IsFallbackScenario(s.topic, "") {
+	// mode) and derives Formality from that scenario. Proposed (not
+	// implemented): pass explicit scenario, partner role and formality from
+	// the app's scenario/persona selection.
+	if gemini.IsFallbackScenario(s.topic, formality) {
 		if s.metrics != nil {
 			s.metrics.RegisterFallbackUsed()
 		}
@@ -1523,9 +1526,11 @@ func (s *Session) handleTurnComplete() {
 	})
 }
 
-// maybeRetrySpokeNoTool executes a single retry for a turn where the model
-// spoke audio but omitted the report_learning_feedback tool call, gated behind
-// the v2 feedback profile. Tokens from the retry are counted in the per-key bucket.
+// maybeRetrySpokeNoTool executes a single retry for a turn that ended with no
+// report_learning_feedback verdict, gated behind the v2 feedback profile. Both
+// the G11 class (silent turn, no tool call) and the spoke-no-tool class are
+// covered; a turn with an empty user transcript is never retried. Tokens from
+// the retry are counted in the per-key bucket.
 func (s *Session) maybeRetrySpokeNoTool() {
 	if s.feedbackProfile != gemini.FeedbackProfileV2 {
 		return
@@ -1540,9 +1545,13 @@ func (s *Session) maybeRetrySpokeNoTool() {
 
 	s.tlMu.Lock()
 	tl := s.timeline
-	if tl == nil || !tl.hadAudio || tl.hadToolCall {
+	if tl == nil || tl.hadToolCall {
 		s.tlMu.Unlock()
 		return
+	}
+	initialClass := "silent_no_tool"
+	if tl.hadAudio {
+		initialClass = "spoke_no_tool"
 	}
 	s.tlMu.Unlock()
 
@@ -1561,16 +1570,16 @@ func (s *Session) maybeRetrySpokeNoTool() {
 	// here would stall the provider read loop (next turn's audio, barge-in
 	// frames), so it is dispatched like every other async correction path.
 	s.safeGo("session.feedback_retry", func() {
-		s.runSpokeNoToolRetry(turnID, transcript)
+		s.runSpokeNoToolRetry(turnID, transcript, initialClass)
 	}, nil)
 }
 
 // runSpokeNoToolRetry is the blocking half of maybeRetrySpokeNoTool. It always
 // runs off the provider read loop.
-func (s *Session) runSpokeNoToolRetry(turnID int, transcript string) {
+func (s *Session) runSpokeNoToolRetry(turnID int, transcript, initialClass string) {
 	initialResult := gemini.TurnResult{
 		ToolCalled:  false,
-		StopReason:  "spoke_no_tool",
+		StopReason:  initialClass,
 		TotalTokens: 0,
 	}
 
@@ -1593,6 +1602,21 @@ func (s *Session) runSpokeNoToolRetry(turnID int, transcript string) {
 			s.limiterFor().Record(s.keyHash, tokens, false)
 		}
 	})
+
+	// Per-class recovery measurement: this is what decides whether the retry
+	// classes beyond spoke_no_tool earn their extra provider call.
+	if s.metrics != nil {
+		s.metrics.FeedbackRetryAttempt(initialClass, res.ToolCalled)
+	}
+	if s.log != nil {
+		s.log.Info("feedback.retry",
+			"turn_id", turnID,
+			"first_stop_reason", initialClass,
+			"final_stop_reason", res.StopReason,
+			"recovered", res.ToolCalled,
+			"retry_count", res.RetryCount,
+		)
+	}
 
 	if res.ToolCalled && res.Args != nil {
 		data := gemini.ParseLearningFeedbackArgs(res.Args)
@@ -1808,4 +1832,20 @@ func (p ReconnectPolicy) DelayFor(attempt int) time.Duration {
 		attempt = len(p.Delays) - 1
 	}
 	return jitter(p.Delays[attempt], attempt+1)
+}
+
+// enhancementText picks the sentence layer 2 analyzes.
+//
+// Under the corrected-or-correct policy a corrected turn is rewritten from the
+// corrected sentence, not the original: the learner has already accepted the
+// grammar fix, and scoring the broken original as "unnatural" repeats the
+// correction instead of improving the fixed sentence. All other triggers keep
+// the original text, which is their shipped behavior.
+func enhancementText(trigger gemini.EnhancementTrigger, status, original, correctedFull string) string {
+	if trigger == gemini.EnhancementCorrectedOrCorrect && status == "corrected" {
+		if cf := strings.TrimSpace(correctedFull); cf != "" {
+			return cf
+		}
+	}
+	return strings.TrimSpace(original)
 }

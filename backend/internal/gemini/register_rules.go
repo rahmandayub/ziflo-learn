@@ -142,3 +142,31 @@ func IsRegisterAcceptable(detected, scenario, formality string) bool {
 	acceptable := AcceptableRegisters(scenario, formality)
 	return acceptable[d]
 }
+
+// DefaultFormality returns the canonical formality implied by a scenario when
+// the client has not sent one. The app supplies level and free-text topic only;
+// deriving formality here keeps the prompt and the register bucket reading the
+// same signal instead of guessing separately.
+//
+// Returns "" for free-text topics that match no bucket: that is exactly the
+// case IsFallbackScenario reports, and inventing a formality would hide it.
+func DefaultFormality(scenario string) string {
+	sc := strings.ToLower(strings.TrimSpace(scenario))
+	switch {
+	case strings.Contains(sc, "customer service"):
+		return "polite"
+	case strings.Contains(sc, "casual chat"):
+		return "casual"
+	case containsWord(sc, "friend"):
+		return "casual"
+	case containsWord(sc, "restaurant") || containsWord(sc, "cafe") || containsWord(sc, "ordering"):
+		return "polite"
+	case containsWord(sc, "stranger") || containsWord(sc, "directions"):
+		return "polite"
+	case containsWord(sc, "meeting") || containsWord(sc, "team") || containsWord(sc, "colleague"):
+		return "neutral"
+	case containsWord(sc, "boss") || containsWord(sc, "interview") || containsWord(sc, "formal"):
+		return "formal"
+	}
+	return ""
+}

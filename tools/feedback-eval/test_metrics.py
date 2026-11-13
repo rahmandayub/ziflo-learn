@@ -12,8 +12,9 @@ import unittest
 import metrics
 
 
-def gold_item(id_, has_error, spans=(), should_suggest=False, category="verb_form"):
-    return {
+def gold_item(id_, has_error, spans=(), should_suggest=False, category="verb_form",
+              uncertain=False, acceptable=(), level=None):
+    item = {
         "id": id_,
         "gold": {
             "has_error": has_error,
@@ -21,6 +22,15 @@ def gold_item(id_, has_error, spans=(), should_suggest=False, category="verb_for
             "should_suggest": should_suggest,
         },
     }
+    if uncertain:
+        item["gold"]["uncertain"] = True
+    if acceptable:
+        item["acceptable"] = [
+            {"span": s, "category": category, "correction": "x"} for s in acceptable
+        ]
+    if level:
+        item["level"] = level
+    return item
 
 
 def result(id_, payload=True, spans=(), latency=1000, **extra):
@@ -170,6 +180,67 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(m["enhancement"]["alternative_false_trigger_pct"], 50.0)
 
 
+class AdjudicatedSpanTests(unittest.TestCase):
+    """A label the corpus adjudicates as acceptable is a TP, not a FP."""
+
+    def test_acceptable_span_on_clean_item_is_not_a_false_positive(self):
+        # H512: "Neither ... was" -- flagging "was" is defensible.
+        gold = {"H512": gold_item("H512", False, acceptable=["was"], uncertain=True)}
+        rows = [result("H512", spans=["was->were"])]
+        m = metrics.analyse(rows, gold)
+        self.assertEqual(m["false_positives"]["items"], 0)
+        self.assertEqual(m["detection"]["valid_spans"], 1)
+        self.assertEqual(m["detection"]["adjudicated_spans"], 1)
+        self.assertEqual(m["detection"]["precision_pct"], 100.0)
+
+    def test_unadjudicated_span_on_clean_item_still_counts(self):
+        gold = {"P1": gold_item("P1", False, acceptable=["was"])}
+        rows = [result("P1", spans=["was->were", "menu->the menu"])]
+        m = metrics.analyse(rows, gold)
+        self.assertEqual(m["false_positives"]["items"], 1)
+        self.assertEqual(m["detection"]["valid_spans"], 1)
+        self.assertEqual(m["detection"]["reported_spans"], 2)
+
+    def test_second_valid_answer_counts_as_detection(self):
+        # H204: "suggest that you take" and "suggest you take" are both right.
+        gold = {"H204": gold_item("H204", True, ["suggest you to take"],
+                                  acceptable=["suggest you take"], uncertain=True)}
+        rows = [result("H204", spans=["suggest you take->suggest you take"])]
+        m = metrics.analyse(rows, gold)
+        self.assertEqual(m["detection"]["detected"], 1)
+        self.assertEqual(m["detection"]["valid_spans"], 1)
+
+    def test_certain_only_recall_excludes_uncertain_labels(self):
+        gold = {
+            "A1": gold_item("A1", True, ["go"]),
+            "A2": gold_item("A2", True, ["was"], uncertain=True),
+        }
+        rows = [result("A1", spans=["go->went"]), result("A2")]
+        m = metrics.analyse(rows, gold)
+        self.assertEqual(m["detection"]["overall_recall_pct"], 50.0)
+        self.assertEqual(m["detection"]["certain_overall_recall_pct"], 100.0)
+        self.assertEqual(m["detection"]["certain_gold_error_items"], 1)
+
+
+class TranslationCoverageTests(unittest.TestCase):
+    def test_beginner_alternatives_need_translation_ids(self):
+        gold = {"B1": gold_item("B1", False, level="Beginner"),
+                "I1": gold_item("I1", False, level="Intermediate"),
+                "A1": gold_item("A1", False, level="Advanced")}
+        rows = [
+            result("B1", alternatives=[{"text": "one", "translation_id": "satu"}]),
+            result("I1", alternatives=[{"text": "one", "translation_id": ""},
+                                       {"text": "two"}], level="Intermediate"),
+            result("A1", alternatives=[{"text": "one", "translation_id": ""}], level="Advanced"),
+        ]
+        m = metrics.analyse(rows, gold)
+        t = m["enhancement"]
+        self.assertEqual(t["translation_turns"], 2)
+        self.assertEqual(t["translation_covered"], 1)
+        self.assertEqual(t["translation_coverage_pct"], 50.0)
+        self.assertEqual(t["translation_missing_alternatives"], 2)
+
+
 class BaselineFileTests(unittest.TestCase):
     def test_committed_baseline_parses_and_has_required_keys(self):
         """The committed baseline is the regression reference; a broken file
@@ -227,3 +298,50 @@ class ProvenanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GateTests(unittest.TestCase):
+    def test_committed_v2_snapshot_passes_enforced_thresholds(self):
+        import contextlib
+        import io
+        import os
+
+        import gate
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "baseline-v2.json")
+        with contextlib.redirect_stdout(io.StringIO()):
+            failures = gate.validate_snapshot(path)
+        self.assertEqual(failures, [])
+
+    def test_gate_fails_when_enforced_threshold_is_missed(self):
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+
+        import gate
+
+        bad = {
+            "_meta": {},
+            "metrics": {
+                "uncertain_certain_recall_overall": 90.0,
+                "precision": 80.0,
+                "fp_rate": 5.0,
+                "alt_coverage": 100.0,
+                "translation_coverage": 100.0,
+                "tool_fire_pct": 99.9,
+            },
+            "thresholds": {
+                "uncertain_certain_recall_overall": {"kind": "min", "value": 98.0, "enforced": True},
+                "precision": {"kind": "min", "value": 98.0, "enforced": True},
+                "fp_rate": {"kind": "max", "value": 2.0, "enforced": True},
+            },
+        }
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "baseline.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(bad, f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                failures = gate.validate_snapshot(path)
+        self.assertEqual(len(failures), 3)

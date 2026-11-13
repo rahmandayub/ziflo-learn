@@ -128,10 +128,17 @@ eval-baseline: ## Rebuild baseline-v1.json from the saved v1 run (commit it if i
 eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
 	$(PY) -m unittest discover -s $(EVAL_DIR) -p 'test_*.py' -v
 
+eval-gate: ## Check the committed v2 snapshot against fixed thresholds (no model calls)
+	cd $(EVAL_DIR) && $(PY) gate.py
+
+eval-snapshot: ## Regenerate baseline-v2.json from a saved run; review before committing
+	cd $(EVAL_DIR) && $(PY) eval_report.py --corpus corpus-combined.jsonl --results runs/v2-full-live/results.jsonl --json
+	@echo "Write the first object, plus _meta/thresholds/tolerance, to $(EVAL_DIR)/baseline-v2.json"
+
 check-keys: ## Fail if key-shaped material appears in tracked files
 	./tools/check-no-keys.sh
 
 check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
 	./tools/check-no-models.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test check-keys check-models
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models

@@ -78,7 +78,7 @@ func TestFilterCorrections(t *testing.T) {
 		{
 			name: "low confidence dropped",
 			input: []ErrorDetail{{
-				SpanOriginal: "go", SpanCorrected: "went",
+				SpanOriginal: "went", SpanCorrected: "go",
 				Category: "verb_form", Confidence: 0.3,
 			}},
 			wantKept: 0,
@@ -168,5 +168,79 @@ func TestFilterCorrectionsDropsStutterEndToEnd(t *testing.T) {
 	}
 	if len(dropped) != 1 {
 		t.Fatalf("expected 1 dropped, got %d", len(dropped))
+	}
+}
+
+func TestAmbiguityPolicyFlagsKeepsLowConfidence(t *testing.T) {
+	// U07: simple present with "now" is routinely reported with low
+	// confidence. The policy is authoritative, so the correction survives.
+	kept, dropped := FilterCorrections([]ErrorDetail{{
+		SpanOriginal: "go", SpanCorrected: "am going",
+		Category: "verb_form", Confidence: 0.3,
+	}})
+	if len(kept) != 1 || len(dropped) != 0 {
+		t.Fatalf("policy flag must keep the correction: kept=%d dropped=%d", len(kept), len(dropped))
+	}
+}
+
+func TestAmbiguityPolicyToleratesDefensibleCollocation(t *testing.T) {
+	// H304: "price is too expensive" is tolerated, even at high confidence.
+	kept, dropped := FilterCorrections([]ErrorDetail{{
+		SpanOriginal: "too expensive", SpanCorrected: "too high",
+		Category: "collocation", Confidence: 0.95,
+	}})
+	if len(kept) != 0 || len(dropped) != 1 {
+		t.Fatalf("policy tolerate must drop the correction: kept=%d dropped=%d", len(kept), len(dropped))
+	}
+}
+
+func TestAmbiguityPolicyConditionalConfidence(t *testing.T) {
+	// H206: tolerated below 0.85, kept at or above it.
+	low := ErrorDetail{SpanOriginal: "boring", SpanCorrected: "bored", Category: "word_form", Confidence: 0.5}
+	high := ErrorDetail{SpanOriginal: "boring", SpanCorrected: "bored", Category: "word_form", Confidence: 0.9}
+	if d, _ := ambiguityDecisionFor(low); d != policyTolerate {
+		t.Errorf("boring at 0.5 = %v, want tolerate", d)
+	}
+	if d, _ := ambiguityDecisionFor(high); d != policyFlag {
+		t.Errorf("boring at 0.9 = %v, want flag", d)
+	}
+	kept, dropped := FilterCorrections([]ErrorDetail{low, high})
+	if len(kept) != 1 || len(dropped) != 1 {
+		t.Fatalf("conditional policy kept=%d dropped=%d, want 1/1", len(kept), len(dropped))
+	}
+}
+
+func TestAmbiguityPolicyIgnoresUnlistedCorrections(t *testing.T) {
+	for _, e := range []ErrorDetail{
+		{SpanOriginal: "about", SpanCorrected: "of", Category: "word_choice", Confidence: 0.9},
+		{SpanOriginal: "too expensive", SpanCorrected: "too high", Category: "word_choice", Confidence: 0.9},
+	} {
+		if d, _ := ambiguityDecisionFor(e); d != policyIgnore {
+			t.Errorf("%q/%q = %v, want ignore (category must match)", e.Category, e.OriginalText(), d)
+		}
+	}
+}
+
+func TestAmbiguityPolicyNormalizesSpan(t *testing.T) {
+	e := ErrorDetail{SpanOriginal: "  Have   been knowing. ", SpanCorrected: "have known", Category: "verb_form", Confidence: 0.4}
+	if d, _ := ambiguityDecisionFor(e); d != policyFlag {
+		t.Errorf("normalized span did not match table: %v", d)
+	}
+}
+
+func TestAmbiguityPolicyIsMirroredInV2Prompt(t *testing.T) {
+	prompt := BuildFeedbackRulesV2()
+	for _, want := range []string{
+		"AMBIGUITY POLICY",
+		"discuss about",
+		"the reason why is because",
+		"I go to sleep now",
+		"have been knowing",
+		"too expensive",
+		"boring",
+	} {
+		if !strings.Contains(strings.ToLower(prompt), strings.ToLower(want)) {
+			t.Errorf("v2 prompt missing policy mirror %q", want)
+		}
 	}
 }

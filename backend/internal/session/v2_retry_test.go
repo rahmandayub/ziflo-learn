@@ -205,3 +205,66 @@ func TestV1DoesNotTriggerRetryOnSpokeNoTool(t *testing.T) {
 		t.Fatalf("retry must NEVER trigger under v1 profile, got %d calls", retryCalls)
 	}
 }
+
+// (e) a silent turn with a user transcript (G11 class) also gets one retry under v2.
+func TestV2SilentNoToolTriggersSingleRetry(t *testing.T) {
+	cfg := &config.Config{FeedbackProfile: gemini.FeedbackProfileV2}
+	sess, received := newCaptureSession(t, cfg)
+	useFreshLimiter(t, sess)
+
+	sess.beginTurnTimeline(5)
+	sess.handleTranscription("user", "I am very tired so I go to sleep now.")
+
+	sess.tlMu.Lock()
+	sess.timeline.hadAudio = false
+	sess.timeline.hadToolCall = false
+	sess.tlMu.Unlock()
+
+	var retryCalls atomic.Int32
+	sess.feedbackRetryRunner = func(ctx context.Context, turnID int, text string) gemini.TurnResult {
+		retryCalls.Add(1)
+		return gemini.TurnResult{
+			ToolCalled:  true,
+			StopReason:  "tool_call",
+			TotalTokens: 900,
+			Args: map[string]any{
+				"status":         "corrected",
+				"original":       text,
+				"corrected_full": "I am very tired so I am going to sleep now.",
+			},
+		}
+	}
+
+	sess.handleTurnComplete()
+	msg := waitFrame(t, received, "learning_feedback")
+	if got := retryCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 retry for a silent turn, got %d", got)
+	}
+	if msg.Status != "corrected" {
+		t.Errorf("expected delivered status corrected, got %q", msg.Status)
+	}
+}
+
+// (f) a retry must not fire for a turn with no user transcript (mute input).
+func TestV2MuteTurnDoesNotRetry(t *testing.T) {
+	cfg := &config.Config{FeedbackProfile: gemini.FeedbackProfileV2}
+	sess, _ := newCaptureSession(t, cfg)
+	useFreshLimiter(t, sess)
+
+	sess.beginTurnTimeline(6)
+	sess.tlMu.Lock()
+	sess.timeline.hadAudio = false
+	sess.tlMu.Unlock()
+
+	var retryCalls atomic.Int32
+	sess.feedbackRetryRunner = func(ctx context.Context, turnID int, text string) gemini.TurnResult {
+		retryCalls.Add(1)
+		return gemini.TurnResult{ToolCalled: true, StopReason: "tool_call"}
+	}
+
+	sess.handleTurnComplete()
+	time.Sleep(20 * time.Millisecond)
+	if got := retryCalls.Load(); got != 0 {
+		t.Fatalf("mute turn must not retry, got %d calls", got)
+	}
+}
