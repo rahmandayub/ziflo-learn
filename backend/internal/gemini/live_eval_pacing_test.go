@@ -131,25 +131,3 @@ func TestIsRateLimitRecognisesQuotaErrors(t *testing.T) {
 		}
 	}
 }
-
-// A no-call turn must never be scored as a detection miss, at the harness
-// level. metrics.py enforces the same rule on the saved file.
-func TestNoToolCallIsNotScoredAsMiss(t *testing.T) {
-	res := evalResult{
-		Item:       evalItem{ID: "S01"},
-		ToolCalled: false,
-		StopReason: "rate_limited",
-	}
-	res.Item.Gold.HasError = true
-	score(&res)
-	if res.Detected {
-		t.Error("a turn with no tool call must not be recorded as detected")
-	}
-	if res.FalsePos {
-		t.Error("a turn with no tool call must not be recorded as a false positive")
-	}
-	// The reason must survive, so the report can attribute the failure.
-	if res.StopReason != "rate_limited" {
-		t.Errorf("StopReason = %q, want rate_limited", res.StopReason)
-	}
-}

@@ -2,51 +2,14 @@
 package session
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
-	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/gemini"
 )
 
 func TestSessionForwardsLearningFeedback(t *testing.T) {
-	// Create mock client WebSocket server
-	upgrader := websocket.Upgrader{}
-	receivedMsgs := make(chan gemini.ServerMessage, 5)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			t.Fatalf("Failed upgrade: %v", err)
-		}
-		defer conn.Close()
-
-		for {
-			_, msgBytes, err := conn.ReadMessage()
-			if err != nil {
-				break
-			}
-			var sm gemini.ServerMessage
-			if err := json.Unmarshal(msgBytes, &sm); err == nil {
-				receivedMsgs <- sm
-			}
-		}
-	}))
-	defer server.Close()
-
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	clientConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("Failed to dial test ws: %v", err)
-	}
-	defer clientConn.Close()
-
-	sess := NewSession(clientConn, &config.Config{}, "English", "Intermediate", "Aoede", "Kai", "")
+	sess, receivedMsgs := newSessionWithClient(t)
 
 	// Simulate learning feedback callback
 	sess.handleLearningFeedback(gemini.LearningFeedbackData{

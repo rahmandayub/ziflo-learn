@@ -1,30 +1,13 @@
+//go:build liveeval
+
 package gemini
 
 import (
-	"math"
 	"os"
-	"sort"
 	"testing"
 
 	"github.com/joho/godotenv"
 )
-
-func nearestRankPercentile(samples []int64, pct float64) int64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	sorted := make([]int64, len(samples))
-	copy(sorted, samples)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	idx := int(math.Ceil(pct/100.0*float64(len(sorted)))) - 1
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(sorted) {
-		idx = len(sorted) - 1
-	}
-	return sorted[idx]
-}
 
 func TestPairedInterleavedLatency(t *testing.T) {
 	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {
@@ -116,10 +99,10 @@ func TestPairedInterleavedLatency(t *testing.T) {
 			i+1, len(items), it.ID, len(it.Text), resV2.ErrorCount, resV1.LatencyMS, resV2.LatencyMS, latNoS)
 	}
 
-	p50V1 := nearestRankPercentile(v1Latencies, 50)
-	p95V1 := nearestRankPercentile(v1Latencies, 95)
-	p50V2 := nearestRankPercentile(v2Latencies, 50)
-	p95V2 := nearestRankPercentile(v2Latencies, 95)
+	p50V1 := nearestRankP(v1Latencies, 50)
+	p95V1 := nearestRankP(v1Latencies, 95)
+	p50V2 := nearestRankP(v2Latencies, 50)
+	p95V2 := nearestRankP(v2Latencies, 95)
 
 	gateRatio := float64(p95V2-p95V1) / float64(p95V1) * 100.0
 
@@ -135,8 +118,8 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	}
 
 	if len(v2NoScaffoldLatencies) >= 20 {
-		p50NoS := nearestRankPercentile(v2NoScaffoldLatencies, 50)
-		p95NoS := nearestRankPercentile(v2NoScaffoldLatencies, 95)
+		p50NoS := nearestRankP(v2NoScaffoldLatencies, 50)
+		p95NoS := nearestRankP(v2NoScaffoldLatencies, 95)
 		t.Logf("v2-no-scaffolding:  p50 = %4d ms | p95 = %4d ms (n=%d)", p50NoS, p95NoS, len(v2NoScaffoldLatencies))
 	}
 
@@ -156,13 +139,13 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	}
 	t.Logf("\n--- ATTRIBUTION: Latency vs Error Count (v2) ---")
 	if len(latZeroErr) >= 5 {
-		t.Logf("0 errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latZeroErr), nearestRankPercentile(latZeroErr, 50), mean(latZeroErr))
+		t.Logf("0 errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latZeroErr), nearestRankP(latZeroErr, 50), mean(latZeroErr))
 	}
 	if len(latOneErr) >= 5 {
-		t.Logf("1 error  (n=%d): p50 = %d ms, mean = %.0f ms", len(latOneErr), nearestRankPercentile(latOneErr, 50), mean(latOneErr))
+		t.Logf("1 error  (n=%d): p50 = %d ms, mean = %.0f ms", len(latOneErr), nearestRankP(latOneErr, 50), mean(latOneErr))
 	}
 	if len(latMultiErr) >= 5 {
-		t.Logf("2+ errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latMultiErr), nearestRankPercentile(latMultiErr, 50), mean(latMultiErr))
+		t.Logf("2+ errors (n=%d): p50 = %d ms, mean = %.0f ms", len(latMultiErr), nearestRankP(latMultiErr, 50), mean(latMultiErr))
 	}
 
 	// Attribution: Latency vs Sentence Length
@@ -180,13 +163,13 @@ func TestPairedInterleavedLatency(t *testing.T) {
 	}
 	t.Logf("\n--- ATTRIBUTION: Latency vs Sentence Length (v2) ---")
 	if len(shortLen) >= 5 {
-		t.Logf("<30 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(shortLen), nearestRankPercentile(shortLen, 50), mean(shortLen))
+		t.Logf("<30 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(shortLen), nearestRankP(shortLen, 50), mean(shortLen))
 	}
 	if len(medLen) >= 5 {
-		t.Logf("30-50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(medLen), nearestRankPercentile(medLen, 50), mean(medLen))
+		t.Logf("30-50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(medLen), nearestRankP(medLen, 50), mean(medLen))
 	}
 	if len(longLen) >= 5 {
-		t.Logf(">50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(longLen), nearestRankPercentile(longLen, 50), mean(longLen))
+		t.Logf(">50 chars (n=%d): p50 = %d ms, mean = %.0f ms", len(longLen), nearestRankP(longLen, 50), mean(longLen))
 	}
 }
 
@@ -284,12 +267,12 @@ func TestSchemaSlimmingPairedLatency(t *testing.T) {
 			i+1, len(items), it.ID, resV1.LatencyMS, resV2.LatencyMS, resV2Slim.LatencyMS)
 	}
 
-	p50V1 := nearestRankPercentile(latV1, 50)
-	p95V1 := nearestRankPercentile(latV1, 95)
-	p50V2 := nearestRankPercentile(latV2Current, 50)
-	p95V2 := nearestRankPercentile(latV2Current, 95)
-	p50Slim := nearestRankPercentile(latV2Slimmed, 50)
-	p95Slim := nearestRankPercentile(latV2Slimmed, 95)
+	p50V1 := nearestRankP(latV1, 50)
+	p95V1 := nearestRankP(latV1, 95)
+	p50V2 := nearestRankP(latV2Current, 50)
+	p95V2 := nearestRankP(latV2Current, 95)
+	p50Slim := nearestRankP(latV2Slimmed, 50)
+	p95Slim := nearestRankP(latV2Slimmed, 95)
 
 	t.Logf("\n=================== SCHEMA SLIMMING LATENCY RESULTS (n=%d) ===================", len(latV1))
 	t.Logf("v1 (monolith):        p50 = %4d ms | p95 = %4d ms (n=%d)", p50V1, p95V1, len(latV1))

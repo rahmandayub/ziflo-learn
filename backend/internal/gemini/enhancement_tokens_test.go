@@ -1,3 +1,5 @@
+//go:build liveeval
+
 package gemini
 
 import (
@@ -236,7 +238,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 
 		// Turn 2: send repair instruction on the same connection
 		repairInstruction := RepairInstruction(&EnhancementViolation{
-			Rule: RuleMismatchNeedsAlternative,
+			Rule:        RuleMismatchNeedsAlternative,
 			Instruction: "You set register.match=false but returned no alternatives. Give at least one alternative in the polite register.",
 		})
 		limiter.wait()

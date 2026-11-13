@@ -1,3 +1,5 @@
+//go:build liveeval
+
 package gemini
 
 // Full-corpus live policy comparison (item 2).

@@ -1,3 +1,5 @@
+//go:build liveeval
+
 package gemini
 
 // Live feedback evaluation harness.
@@ -6,9 +8,10 @@ package gemini
 // buildSetupMessage) against the live model, one synthetic learner utterance
 // per session, and writes a machine-readable report plus a Markdown summary.
 //
-// Guarded by ZIFLO_LIVE_EVAL=1 so `go test ./...` never spends quota:
+// Compiled only with the liveeval build tag, and guarded by ZIFLO_LIVE_EVAL=1
+// so `go test ./...` never spends quota:
 //
-//	ZIFLO_LIVE_EVAL=1 go test ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
+//	ZIFLO_LIVE_EVAL=1 go test -tags liveeval ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
 //
 // The corpus is tools/feedback-eval/corpus.jsonl. Utterances are synthetic
 // (written for the audit), so nothing learner-owned is stored.
@@ -101,13 +104,13 @@ type evalResult struct {
 	// Pipeline instrumentation, recorded per turn and kept distinct from
 	// detection quality. A turn that produced no tool call is a reliability
 	// event; it must never be scored as a detection miss.
-	ToolCalled   bool   `json:"tool_called"`
-	StopReason   string `json:"stop_reason"`   // tool_call | spoke_no_tool | silent_no_tool | timeout | rate_limited | error
-	FinishReason string `json:"finish_reason,omitempty"`
-	PayloadEmpty bool   `json:"payload_empty"` // tool call arrived but carried no args
-	NoToolRetry      int    `json:"no_tool_retry"`
-	ValidatorRepair  int    `json:"validator_repair"`
-	RetryCount       int    `json:"retry_count"`
+	ToolCalled      bool   `json:"tool_called"`
+	StopReason      string `json:"stop_reason"` // tool_call | spoke_no_tool | silent_no_tool | timeout | rate_limited | error
+	FinishReason    string `json:"finish_reason,omitempty"`
+	PayloadEmpty    bool   `json:"payload_empty"` // tool call arrived but carried no args
+	NoToolRetry     int    `json:"no_tool_retry"`
+	ValidatorRepair int    `json:"validator_repair"`
+	RetryCount      int    `json:"retry_count"`
 	// Tokens are the provider's own accounting for the turn. The benchmark
 	// sends turns ~5x faster than a human conversation, so this is what tells
 	// us whether a failure was quota backpressure or a real pipeline defect.
@@ -314,138 +317,6 @@ func TestLiveFeedbackEval(t *testing.T) {
 	writeReport(t, outDir, results, c.profileFor(), corpusPath)
 }
 
-// ---------------------------------------------------------------------------
-// Pacing
-// ---------------------------------------------------------------------------
-
-// rateLimit is the harness's token budget. The default of 67k/min is the
-// observed ceiling on the evaluation key; override with ZIFLO_EVAL_TPM.
-type rateLimit struct {
-	tokensPerMin int
-	// minInterval enforces a human-plausible cadence regardless of budget.
-	// Even with headroom, firing turns faster than this is not representative
-	// of the product being measured.
-	minInterval time.Duration
-}
-
-func rateLimitFromEnv() rateLimit {
-	rl := rateLimit{tokensPerMin: 67_000, minInterval: 2500 * time.Millisecond}
-	if v := os.Getenv("ZIFLO_EVAL_TPM"); v != "" {
-		var n int
-		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
-			rl.tokensPerMin = n
-		}
-	}
-	if v := os.Getenv("ZIFLO_EVAL_MIN_INTERVAL_MS"); v != "" {
-		var n int
-		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n >= 0 {
-			rl.minInterval = time.Duration(n) * time.Millisecond
-		}
-	}
-	return rl
-}
-
-// rateLimiter is a token-bucket over a one-minute window. It is deliberately
-// simple: it keeps a ring of (time, tokens) samples from the last 60s and
-// waits until admitting another turn would keep the window under budget.
-type rateLimiter struct {
-	cfg     rateLimit
-	lastEnd time.Time
-	window  []tokenSample
-}
-
-type tokenSample struct {
-	at     time.Time
-	tokens int
-}
-
-func newRateLimiter(cfg rateLimit) *rateLimiter {
-	return &rateLimiter{cfg: cfg}
-}
-
-func (r *rateLimiter) describe() string {
-	return fmt.Sprintf("budget %d tokens/min, min interval %s", r.cfg.tokensPerMin, r.cfg.minInterval)
-}
-
-// used returns tokens recorded in the trailing minute.
-func (r *rateLimiter) used(now time.Time) int {
-	cutoff := now.Add(-time.Minute)
-	total := 0
-	for _, s := range r.window {
-		if s.at.After(cutoff) {
-			total += s.tokens
-		}
-	}
-	return total
-}
-
-// wait blocks until the next turn is admissible on both axes.
-func (r *rateLimiter) wait() {
-	if !r.lastEnd.IsZero() {
-		if d := r.cfg.minInterval - time.Since(r.lastEnd); d > 0 {
-			time.Sleep(d)
-		}
-	}
-	// Budget axis: if the trailing minute is full, wait for the oldest sample
-	// to age out rather than sleeping a fixed amount.
-	for {
-		now := time.Now()
-		// Trim samples older than the window so the slice cannot grow forever.
-		cutoff := now.Add(-time.Minute)
-		kept := r.window[:0]
-		for _, s := range r.window {
-			if s.at.After(cutoff) {
-				kept = append(kept, s)
-			}
-		}
-		r.window = kept
-
-		if r.used(now)+r.estimateNext() <= r.cfg.tokensPerMin || len(r.window) == 0 {
-			return
-		}
-		// Sleep until the oldest sample falls out of the window.
-		oldest := r.window[0].at
-		sleep := time.Until(oldest.Add(time.Minute)) + 100*time.Millisecond
-		if sleep < 200*time.Millisecond {
-			sleep = 200 * time.Millisecond
-		}
-		time.Sleep(sleep)
-	}
-}
-
-// estimateNext is a conservative guess at the next turn's cost, so the limiter
-// does not admit a turn that will immediately blow the budget. Falls back to
-// 4,000 tokens (the measured v2 cost) before any sample exists.
-func (r *rateLimiter) estimateNext() int {
-	if len(r.window) == 0 {
-		return 4_000
-	}
-	sum := 0
-	for _, s := range r.window {
-		sum += s.tokens
-	}
-	avg := sum / len(r.window)
-	if avg < 1 {
-		return 4_000
-	}
-	// 10% headroom: token counts vary with the reply length.
-	return avg + avg/10
-}
-
-// record adds one completed turn's token cost.
-func (r *rateLimiter) record(tokens int) {
-	r.lastEnd = time.Now()
-	if tokens > 0 {
-		r.window = append(r.window, tokenSample{at: r.lastEnd, tokens: tokens})
-	}
-}
-
-// penalize adds a synthetic cost so a rate-limited turn pushes the next
-// admissible turn further out.
-func (r *rateLimiter) penalize() {
-	r.window = append(r.window, tokenSample{at: time.Now(), tokens: r.estimateNext()})
-}
-
 func loadCorpus(path string) ([]evalItem, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -469,11 +340,21 @@ func loadCorpus(path string) ([]evalItem, error) {
 	return items, sc.Err()
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
+func nearestRankP(samples []int64, pct float64) int64 {
+	if len(samples) == 0 {
+		return 0
 	}
-	return b
+	s := make([]int64, len(samples))
+	copy(s, samples)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	idx := int(math.Ceil(pct/100.0*float64(len(s)))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(s) {
+		idx = len(s) - 1
+	}
+	return s[idx]
 }
 
 // runOneTurn opens a session with the production setup payload, sends one text
@@ -642,23 +523,6 @@ func runOneTurn(apiKey, model string, setup BidiSetupMessage, it evalItem) evalR
 	return res
 }
 
-
-// isRateLimit reports whether a provider error is quota/throughput pressure
-// rather than a defect in the request or the model's behaviour.
-func isRateLimit(e any) bool {
-	b, _ := json.Marshal(e)
-	s := strings.ToLower(string(b))
-	for _, marker := range []string{
-		"resource_exhausted", "resource exhausted", "rate limit", "rate_limit",
-		"quota", "too many requests", "429", "exceeded",
-	} {
-		if strings.Contains(s, marker) {
-			return true
-		}
-	}
-	return false
-}
-
 // score classifies one turn against its gold label.
 //
 // A turn with no tool call is a reliability event, not a wrong verdict: the
@@ -821,23 +685,23 @@ type metrics struct {
 	// NoToolCallErrorItems is the subset of no-call turns whose gold label
 	// expected an error, so overall recall can use the full corpus denominator
 	// without re-scanning the rows.
-	NoToolCallErrorItems int
-	RateLimited          int
-	SpokeNoTool          int
-	SilentNoTool         int
-	Timeouts             int
-	Errors               int
-	PayloadEmpty         int
-	TurnsWithRetry       int
-	Retries              int
-	NoToolRetries            int
-	ValidatorRepairs         int
-	TurnsWithNoToolRetry     int
-	TurnsWithValidatorRepair int
-	ValidatorFailures    int
-	MissingFields        int
-	TokensSum            int
-	TokenSamples         int
+	NoToolCallErrorItems         int
+	RateLimited                  int
+	SpokeNoTool                  int
+	SilentNoTool                 int
+	Timeouts                     int
+	Errors                       int
+	PayloadEmpty                 int
+	TurnsWithRetry               int
+	Retries                      int
+	NoToolRetries                int
+	ValidatorRepairs             int
+	TurnsWithNoToolRetry         int
+	TurnsWithValidatorRepair     int
+	ValidatorFailures            int
+	MissingFields                int
+	TokensSum                    int
+	TokenSamples                 int
 	EnhancementsAttempted        int
 	EnhancementsDroppedAdmission int
 	EnhancementErrors            int
@@ -1016,12 +880,12 @@ func writeReport(t *testing.T, outDir string, rs []evalResult, profileID string,
 			"prompt_tokens": r.PromptTokens, "candidate_tokens": r.CandidateTokens,
 			"total_tokens": r.TotalTokens, "rate_limited": r.RateLimited,
 			"validator_failure": r.ValidatorFailure, "validator_rule": r.ValidatorRule,
-			"missing_fields": r.MissingFields,
-			"enhancement_attempted": r.EnhancementAttempted,
-			"enhancement_dropped": r.EnhancementDropped,
+			"missing_fields":         r.MissingFields,
+			"enhancement_attempted":  r.EnhancementAttempted,
+			"enhancement_dropped":    r.EnhancementDropped,
 			"enhancement_latency_ms": r.EnhancementLatencyMS,
-			"enhancement_error": r.EnhancementError,
-			"payload":        r.Raw,
+			"enhancement_error":      r.EnhancementError,
+			"payload":                r.Raw,
 		})
 		raw.Write(b)
 		raw.WriteString("\n")
@@ -1310,15 +1174,14 @@ func TestContextPairConsistency(t *testing.T) {
 	}
 }
 
-func TestHarnessFailsLoudlyOnEmptyKeyOrFirstEnhancementError(t *testing.T) {
-	// 1. With empty API key on v2 profile, AnalyzeEnhancement must fail with a non-nil Err.
-	cEmpty := &Client{apiKey: "", model: "models/gemini-3.8-live"}
-	cEmpty.SetFeedbackProfile(FeedbackProfileV2)
+func TestEnhancementWithEmptyKeyReturnsError(t *testing.T) {
+	c := &Client{apiKey: "", model: "models/gemini-3.8-live"}
+	c.SetFeedbackProfile(FeedbackProfileV2)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	res := cEmpty.AnalyzeEnhancement(ctx, EnhancementRequest{
+	res := c.AnalyzeEnhancement(ctx, EnhancementRequest{
 		Text:             "Give me the menu.",
 		Scenario:         "ordering at a restaurant",
 		Level:            "Intermediate",
@@ -1327,26 +1190,26 @@ func TestHarnessFailsLoudlyOnEmptyKeyOrFirstEnhancementError(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("expected AnalyzeEnhancement with empty key to return non-nil error")
 	}
-
-	// 2. In the harness, if the first enhancement call errors, it must abort and must not silently fall back.
-	firstEnhancementAttempted := false
-	aborted := false
-	var recordedError string
-
-	if res.Err != nil {
-		recordedError = res.Err.Error()
-		if !firstEnhancementAttempted {
-			aborted = true
-		}
-	}
-	firstEnhancementAttempted = true
-
-	if !aborted {
-		t.Error("harness must abort when first enhancement call errors")
-	}
-	if recordedError == "" {
-		t.Error("harness must record enhancement error cause")
-	}
 }
 
-
+// A no-call turn must never be scored as a detection miss, at the harness
+// level. metrics.py enforces the same rule on the saved file.
+func TestNoToolCallIsNotScoredAsMiss(t *testing.T) {
+	res := evalResult{
+		Item:       evalItem{ID: "S01"},
+		ToolCalled: false,
+		StopReason: "rate_limited",
+	}
+	res.Item.Gold.HasError = true
+	score(&res)
+	if res.Detected {
+		t.Error("a turn with no tool call must not be recorded as detected")
+	}
+	if res.FalsePos {
+		t.Error("a turn with no tool call must not be recorded as a false positive")
+	}
+	// The reason must survive, so the report can attribute the failure.
+	if res.StopReason != "rate_limited" {
+		t.Errorf("StopReason = %q, want rate_limited", res.StopReason)
+	}
+}

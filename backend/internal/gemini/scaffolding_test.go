@@ -1,13 +1,13 @@
+//go:build liveeval
+
 package gemini
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -15,23 +15,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/joho/godotenv"
 )
-
-func nearestRankP(samples []int64, pct float64) int64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	s := make([]int64, len(samples))
-	copy(s, samples)
-	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-	idx := int(math.Ceil(pct/100.0*float64(len(s)))) - 1
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(s) {
-		idx = len(s) - 1
-	}
-	return s[idx]
-}
 
 func TestScaffoldingRequiredVsOptional(t *testing.T) {
 	if os.Getenv("ZIFLO_LIVE_EVAL") != "1" {

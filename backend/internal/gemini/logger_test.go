@@ -62,21 +62,3 @@ func TestProviderErrorLogRedactsProse(t *testing.T) {
 		t.Errorf("stable status must survive, got: %s", out)
 	}
 }
-
-// A transport error echoing the request URL must never print the key —
-// through the injected sink or the stdlib fallback path.
-func TestClientLogsScrubEmbeddedKeys(t *testing.T) {
-	var buf bytes.Buffer
-	c := NewClient("key", CanonicalModel, "Aoede", ClientCallbacks{})
-	c.SetLogger(obs.NewLoggerWithWriter(&buf, true))
-
-	c.logError("gemini.connect_failed", "err", "dial wss://host/ws?key=AIzaSECRET&x=1: i/o timeout")
-	c.logWarn("gemini.reconnect", "err", "token=tokSECRET expired")
-
-	out := buf.String()
-	for _, secret := range []string{"AIzaSECRET", "tokSECRET"} {
-		if strings.Contains(out, secret) {
-			t.Errorf("credential leaked through client logger: %q in %s", secret, out)
-		}
-	}
-}

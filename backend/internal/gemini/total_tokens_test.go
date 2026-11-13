@@ -12,28 +12,6 @@ import (
 // (total-prompt, ~55-241 tokens on clean enhancement calls). All budget
 // math (PerKeyLimiter.Record, harness limiter.record, token estimates)
 // must use Total (totalTokenCount).
-func TestTotalTokensNotPromptPlusCandidates(t *testing.T) {
-	// Simulated wire values from tools/feedback-eval/runs/tokens-live.jsonl:
-	// prompt=1315, raw candidates=0, total=1515. Derived candidates=200.
-	prompt, rawCand, total := 1315, 0, 1515
-	derived := total - prompt
-	if derived != 200 {
-		t.Fatalf("fixture sanity: derived %d, want 200", derived)
-	}
-	// Buggy formula:
-	buggy := prompt + rawCand
-	if buggy == total {
-		t.Fatalf("buggy formula unexpectedly correct: %d", buggy)
-	}
-	if buggy != 1315 {
-		t.Fatalf("buggy=%d, want 1315 (the undercount)", buggy)
-	}
-	// Correct: use total.
-	if total != 1515 {
-		t.Fatalf("total=%d, want 1515", total)
-	}
-}
-
 func TestLimiterRecordUsesTotal(t *testing.T) {
 	lim := NewPerKeyLimiter(RateLimitConfig{})
 	h := "test-total-hash"

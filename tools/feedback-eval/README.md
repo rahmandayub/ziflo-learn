@@ -76,11 +76,11 @@ cd backend
 
 # v1 — the shipped default
 ZIFLO_LIVE_EVAL=1 ZIFLO_EVAL_OUT=../tools/feedback-eval/runs/baseline-v1 \
-  go test ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
+  go test -tags liveeval ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
 
 # v2 — the two-layer profile
 ZIFLO_FEEDBACK_PROFILE=v2 ZIFLO_EVAL_OUT=../tools/feedback-eval/runs/v2-final \
-  ZIFLO_LIVE_EVAL=1 go test ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
+  ZIFLO_LIVE_EVAL=1 go test -tags liveeval ./internal/gemini -run TestLiveFeedbackEval -v -timeout 40m
 ```
 
 Outputs land in the directory named by `ZIFLO_EVAL_OUT`:
@@ -88,8 +88,8 @@ Outputs land in the directory named by `ZIFLO_EVAL_OUT`:
 - `summary.md` — metrics table, recall by category, per-item verdicts
 - `results.jsonl` — one line per item, with the raw tool payload
 
-The test **skips** unless `ZIFLO_LIVE_EVAL=1`, so `go test ./...` never spends
-quota.
+The harness lives behind the `liveeval` build tag and **skips** unless
+`ZIFLO_LIVE_EVAL=1`, so `go test ./...` never compiles or spends quota on it.
 
 Useful knobs:
 

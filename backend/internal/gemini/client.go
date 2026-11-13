@@ -252,10 +252,6 @@ func (c *Client) Connect() error {
 	return nil
 }
 
-func (c *Client) SendSetup(targetLanguage, userLevel, customPrompt string) error {
-	return c.SendSetupWithResume(targetLanguage, userLevel, customPrompt, "", "", "")
-}
-
 func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic string) string {
 	tutorName := personaName
 	if tutorName == "" {
@@ -712,16 +708,6 @@ func (c *Client) SendToolResponses(responses []FunctionResponse) error {
 	_ = c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	defer c.conn.SetWriteDeadline(time.Time{})
 	return c.conn.WriteJSON(msg)
-}
-
-func (c *Client) SendToolResponse(id, name string, response map[string]interface{}) error {
-	return c.SendToolResponses([]FunctionResponse{
-		{
-			ID:       id,
-			Name:     name,
-			Response: response,
-		},
-	})
 }
 
 func (c *Client) readLoop() {

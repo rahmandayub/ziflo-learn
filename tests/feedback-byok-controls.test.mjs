@@ -42,6 +42,6 @@ test('style toggle defaults OFF, persists, and is sent as ?style=', () => {
 test('settings shows the cost note and defaults OFF', () => {
   const vue = popover()
   assert.match(vue, /Style suggestions/, 'settings has the toggle')
-  assert.match(vue, /1,000 extra tokens per turn/, 'cost note is shown')
+  assert.match(vue, /extra tokens\/turn/, 'cost note is shown')
   assert.match(vue, /defineModel<boolean>\('styleSuggestions', \{ default: false \}\)/, 'default is OFF')
 })

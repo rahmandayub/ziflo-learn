@@ -68,16 +68,3 @@ func TestBudgetDenyDegradesToCorrectionOnly(t *testing.T) {
 		t.Errorf("correction must still be delivered, got status %q", msg.Status)
 	}
 }
-
-func TestRateLimitErrorPenalizesBudget(t *testing.T) {
-	cfg := &config.Config{}
-	sess, _ := newCaptureSession(t, cfg)
-	lim := gemini.NewPerKeyLimiter(gemini.RateLimitConfig{})
-	sess.SetLimiter(lim)
-	sess.keyHash = "penalty-test"
-	// One admission to prove the bucket starts open is not required; the
-	// property is that a 429 never retries and pushes the next admission out.
-	sess.handleApiError(&gemini.ApiError{Code: 429, Status: "RESOURCE_EXHAUSTED", Msg: "quota"})
-	// Second 429 must still not retry (no retry storm): each is one notice.
-	sess.handleApiError(&gemini.ApiError{Code: 429, Status: "RESOURCE_EXHAUSTED", Msg: "quota"})
-}

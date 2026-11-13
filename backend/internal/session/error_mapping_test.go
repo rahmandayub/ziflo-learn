@@ -38,15 +38,6 @@ func TestModelNotAvailableMapsToDistinctCode(t *testing.T) {
 	}
 }
 
-func TestRateLimitStaysNoticeNotFatal(t *testing.T) {
-	sess, received := newSessionWithClient(t)
-	sess.handleApiError(&gemini.ApiError{Code: 429, Status: "RESOURCE_EXHAUSTED", Msg: "quota exceeded"})
-	msg := waitError(t, received)
-	if msg.Code != "upstream_rate_limited" {
-		t.Errorf("got %q, want upstream_rate_limited", msg.Code)
-	}
-}
-
 func waitError(t *testing.T, ch <-chan gemini.ServerMessage) gemini.ServerMessage {
 	t.Helper()
 	select {

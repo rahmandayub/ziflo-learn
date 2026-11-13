@@ -2,54 +2,13 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
-	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/gemini"
 )
-
-// newSessionWithClient returns a Session wired to a real (in-process) browser
-// socket and a channel of frames the "browser" received.
-func newSessionWithClient(t *testing.T) (*Session, <-chan gemini.ServerMessage) {
-	t.Helper()
-	upgrader := websocket.Upgrader{}
-	received := make(chan gemini.ServerMessage, 8)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		for {
-			_, msgBytes, err := conn.ReadMessage()
-			if err != nil {
-				return
-			}
-			var sm gemini.ServerMessage
-			if err := json.Unmarshal(msgBytes, &sm); err == nil {
-				received <- sm
-			}
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("Failed to dial test ws: %v", err)
-	}
-	t.Cleanup(func() { conn.Close() })
-
-	return NewSession(conn, &config.Config{}, "English", "Intermediate", "Aoede", "Kai", ""), received
-}
 
 // A provider error must never cross the wire verbatim: the client gets a stable
 // code and a user-safe sentence, while the detail stays in the server log.

@@ -1,3 +1,5 @@
+//go:build liveeval
+
 package gemini
 
 import (

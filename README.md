@@ -27,7 +27,7 @@ npm run dev
 
 ```bash
 cd backend && go test ./...
-node --test tests/
+npm test
 ```
 
 `nuxt build` (via `npm run build`) is the production frontend build.
