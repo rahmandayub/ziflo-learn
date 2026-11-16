@@ -128,18 +128,21 @@ saved_corrections(
   category text,
   extra jsonb not null default '{}' check (pg_column_size(extra) <= 2048),
   saved_at timestamptz not null default now(),
-  migrated boolean not null default false,   -- per-user one-shot migration marker lives on user_preferences
-  unique (user_id, sha256(original), sha256(corrected))  -- bounded hash columns, see below
+  original_hash bytea generated always as (sha256(convert_to(original, 'UTF8'))) stored,
+  corrected_hash bytea generated always as (sha256(convert_to(corrected, 'UTF8'))) stored,
+  unique (user_id, original_hash, corrected_hash)  -- hash columns, bounded btree entries
 )
--- The unique constraint uses generated columns:
---   original_hash bytea generated always as (digest(original, 'sha256')) stored,
---   corrected_hash bytea generated always as (digest(corrected, 'sha256')) stored,
---   unique (user_id, original_hash, corrected_hash)
--- so unbounded text can never exceed the btree index size limit.
-corrections_migrated(user_id uuid pk references users(id) on delete cascade) -- one-shot upload marker
+corrections_migrated(user_id uuid pk references users(id) on delete cascade) -- one-shot bulk-upload marker
+call_usage(
+  user_id uuid not null,
+  day date not null,                 -- UTC calendar day
+  calls int not null default 0,
+  call_seconds bigint not null default 0,
+  pk (user_id, day)
+)
 ```
 
-Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pgcrypto;` (pgcrypto supplies `gen_random_uuid` on PG15-and-below and the `digest()` used by the generated hash columns). The FE-only fields (`whyWrong`, `rule`, `sessionId`, `turnId`, the `sc_*` client id) live in `extra`. Bulk `PUT` caps at 200 items (matching `MAX_SAVED_CORRECTIONS` in the FE). Cookie value is a 256-bit `crypto/rand` token sent raw in the cookie; the DB stores only its SHA-256 hash, so a leaked `sessions` table yields no usable sessions. An hourly cleanup delete of expired `sessions` rows runs in a goroutine. Session lifetime 30 days sliding (refreshed on use after half-life) with a 90-day absolute maximum.
+Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext;` only — `sha256()` is core PostgreSQL since PG11, so the hash columns need no extension. `corrections_migrated` is the single one-shot marker for the localStorage bulk upload; single-item sync (`POST /me/corrections`) is always allowed and ignores the marker. FE-only fields (`whyWrong`, `rule`, `sessionId`, `turnId`, the `sc_*` client id) live in `extra`. Bulk `PUT` caps at 200 items (matching `MAX_SAVED_CORRECTIONS` in the FE). Cookie value is a 256-bit `crypto/rand` token sent raw in the cookie; the DB stores only its SHA-256 hash, so a leaked `sessions` table yields no usable sessions. An hourly cleanup delete of expired `sessions` rows runs in a goroutine. Session lifetime 30 days sliding (refreshed on use after half-life) with a 90-day absolute maximum.
 
 ## 7. API (REST, JSON, cookie session)
 
@@ -150,12 +153,13 @@ Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENS
 | `/auth/logout` | POST | session | Deletes session row + clears cookie. Active WS connections of that user are closed (see §8 revocation). |
 | `/auth/me` | GET | session | `{user, preferences, hasGoogle, correctionsMigrated}`; 401 when absent. |
 | `/auth/google/start` | GET | none | Redirects to Google's consent screen with state cookie (CSRF) + nonce. |
-| `/auth/google/callback` | GET | none | Validates state, exchanges code, verifies ID token (iss/aud/exp/nonce, `email_verified` required), upserts user by `google_sub`; **account-linking policy**: if a password-only account with the same email exists, the callback links it and clears its `password_hash` (the password holder can no longer log in by password — pre-hijacking via a squatted email is closed; the Google account is verified by Google as that email's owner). Sets session cookie, redirects `/`. |
+| `/auth/google/callback` | GET | none | Validates state, exchanges code, verifies ID token (iss/aud/exp/nonce — nonce stored in the same state cookie, `email_verified` required), upserts user by `google_sub`; **account-linking policy**: if a password-only account with the same email exists, the callback links it, clears its `password_hash`, **deletes every `sessions` row belonging to that user and closes its live WS connections** — an attacker who registered with a squatted email loses their existing session the moment the verified owner links. Sets session cookie, redirects `/`. |
 | `/me/preferences` | PUT | session | Upserts preferences; validates against the server's existing allowlists (`validVoice`/`validPersona`/level buckets in `session.go`), not the FE's config constants. |
 | `/me/corrections` | GET | session | All corrections for the user, newest first. |
-| `/me/corrections` | PUT | session | Bulk upsert `{items: [...]}` (max 200; `extra` ≤ 2KB). Idempotent on the hash columns. Accepts the whole local list only when `corrections_migrated` is unset for the user, then marks it — the one-shot marker stops deleted-then-reappeared corrections from a second device's stale cache. |
+| `/me/corrections` | PUT | session | Bulk upsert `{items: [...]}` (max 200; `extra` ≤ 2KB). Idempotent on the hash columns. Accepted **only** while `corrections_migrated` is unset for the user, then marks it — the one-shot bulk migration path; a second device's stale cache cannot resurrect deleted corrections. |
+| `/me/corrections` | POST | session | Upserts **one** correction (idempotent on the hash columns). This is the ongoing sync path and ignores the migration marker, so corrections saved after the first login always reach the server. Max 1 item; `extra` ≤ 2KB. |
 | `/me/corrections/{id}` | DELETE | session | Deletes one correction (forward-only; no tombstone sync in this phase). |
-| `/account` | DELETE | session | Password re-confirmation (or valid session) then deletes the user; cascades wipe sessions/preferences/corrections. PDPA-style self-service deletion. |
+| `/account` | DELETE | session | Deletes the user; cascades wipe sessions/preferences/corrections. Confirmation rule: valid session **plus** fresh login (session created < 10 min ago); password re-confirmation only when the account has a password (Google-only accounts skip it). PDPA-style self-service deletion. |
 
 Cookie: `__Host-ziflo_session` in prod (the `__Host-` prefix forces `Secure`,
 no `Domain`, `Path=/`; dev uses plain `ziflo_session` because `__Host-` is
@@ -167,18 +171,28 @@ JSON decode failure → 400. Unauthenticated → 401 JSON `{"code": "...",
 rejections are replaced on the authed routes by this JSON writer). Codes:
 `auth_required` (session missing/expired), `oauth_not_configured` (503 for
 `/auth/google/*` when env vars are unset), `validation_failed` (400),
-`quota_exceeded` (429, daily call cap below).
+`call_already_active` (429, one active call per user),
+`quota_exceeded` (429, daily call/minute cap below).
 
-**Per-user cost controls (mandatory-login completion).** Two guards sit in the
+**Per-user cost controls (mandatory-login completion).** Guards sit in the
 WS upgrade path, after session lookup:
-1. **One active call per user** — a `sessions_active` column/counter keyed by
-   `user_id`; a second concurrent call for the same user is rejected 429
+1. **One active call per user** — tracked in the in-memory live-session
+   registry (`defer`-released, so a panic or crashed process cannot leak a
+   lock and permanently lock the user out; single-instance target makes the
+   registry authoritative). A second concurrent call → 429
    `call_already_active`.
-2. **Daily call quota** — `ZIFLO_DAILY_CALLS_PER_USER` (default 50), counted in
-   a `call_usage(user_id, day)` table; exceeded → 429 `quota_exceeded`.
+2. **Daily call + duration quota** — `ZIFLO_DAILY_CALLS_PER_USER` (default 50)
+   and `ZIFLO_MAX_CALL_SECONDS` (default 900, enforced server-side by closing
+   the session at the cap) recorded in the `call_usage(user_id, day)` table
+   from migration 0001, plus `ZIFLO_DAILY_CALL_MINUTES` (default 240) summed
+   from `call_seconds`. Counted when the Gemini connection is actually
+   established (not at HTTP upgrade), incremented atomically via
+   `INSERT ... ON CONFLICT (user_id, day) DO UPDATE SET calls = calls + 1,
+   ... WHERE call_usage.calls < $limit` — the `WHERE` makes the check and
+   increment one statement. Days are UTC calendar days.
 The platform-key TPM limiter (existing, per-key) stays as the outer bound;
-these two make the key's cost attributable and bounded per person even for an
-account created with a throwaway email.
+these controls make the key's cost attributable and bounded per person even
+for an account created with a throwaway email.
 
 **CSRF**: all mutating `/auth/*` and `/me/*` routes require the
 `SameSite=Lax` cookie plus an `X-Requested-With: Ziflo` header check (Lax
@@ -192,12 +206,25 @@ state.
 
 **Auth endpoint hardening.** `/auth/register` and `/auth/login` are unauthenticated
 and argon2id is CPU/memory-hungry, so both sit behind: a per-IP rate limit
-(token bucket, 10/min) and a per-email rate limit (5/15min); a semaphore
-capping concurrent argon2id hash/verify calls (excess → 429, never queued
-unboundedly); password max length 128 (prevents DoS via megabyte passwords —
-argon2 hashes the preprocessed password internally but the JSON cap alone is
-not the intended contract). The verify path always runs one hash (dummy hash
-for unknown emails) so timing does not leak account existence.
+(token bucket, 10/min) and a per-(IP, email) rate limit (5/15min — the pair,
+not email alone, so an attacker cannot hard-lock a victim's login from their
+own IP; failed attempts only, never successful logins); a semaphore capping
+concurrent argon2id hash/verify calls at 4 (peak ≈ 4 × 64 MiB = 256 MiB; the
+Docker/compose memory budget must be ≥ this, noted in `docker-compose.dev.yml`),
+excess → 429, never queued unboundedly; password max length 128 (prevents DoS
+via megabyte passwords — argon2 hashes the preprocessed password internally but
+the JSON cap alone is not the intended contract). The verify path always runs
+one hash (dummy hash for unknown emails). Account-existence enumeration via
+the duplicate-email registration response is an **accepted trade-off** and is
+documented as such (§14): response difference and argon2 timing differ from
+success regardless of copy, and without email verification there is no
+stronger remedy.
+
+**Trusted proxy.** `clientIP` must only trust `X-Forwarded-For` when the
+request came from a configured trusted proxy (`ZIFLO_TRUSTED_PROXY_CIDR`,
+default: direct connections only). Without this rule a reverse proxy collapses
+every user onto one IP, breaking the per-IP limits and the existing per-IP
+admission caps.
 
 **Origin topology.** Dev (`make dev`) proxies `/auth/*`, `/me/*`, and
 `/ws/live` through the Nuxt dev server to `localhost:8080` (nitro `devProxy`,
@@ -217,7 +244,10 @@ this design.
   via `ZIFLO_DATABASE_URL` (new; `config.go` gains the field). `ZIFLO_ENV`
   has **no default**: unset or any value other than `dev` is treated as
   production (fail-closed). Production without `ZIFLO_DATABASE_URL` refuses to
-  start; dev without it warns and `/ready` reports `not-ready` with
+  start; production with `ZIFLO_COOKIE_SECURE != 1` also refuses to start (the
+  pairing rule: prod implies Secure cookies or no server). `make dev`,
+  `backend/.env.example`, and the CI workflow all set `ZIFLO_ENV=dev`
+  explicitly. Dev without the DB warns and `/ready` reports `not-ready` with
   `reason: missing_database` (mirrors the existing `missing_api_key`
   behavior). `/ready` requires a DB ping when the URL is set; `/health` stays
   DB-free.
@@ -258,10 +288,23 @@ this design.
   the user migrated; later logins never re-upload a stale local cache, so a
   correction deleted on device A cannot reappear from device B. The local
   copy is cleared after a 2xx response and replaced by the server list.
+  Ongoing saves go through `POST /me/corrections` (single item), which works
+  regardless of the marker — post-migration corrections always reach the
+  server.
 - **localStorage is namespaced per user** (`ziflo.savedCorrections.<userID>`,
-  preferences likewise). Guest/local-only state lives under a `guest` key and
-  is cleared on logout; a user's keys are only read when that user id matches
-  the logged-in user, so user B's login can never upload user A's data.
+  preferences likewise). Rules that prevent data loss:
+  - The legacy pre-auth key (`ziflo.savedCorrections`) is **claimed only by
+    the first login whose account is not yet migrated**: its contents upload
+    with the bulk PUT, and on 2xx the legacy key is cleared (into the user's
+    namespaced key).
+  - If the account is already migrated, the legacy key is **left untouched** —
+    never uploaded, never deleted.
+  - Guest/local-only state lives under the `guest` key and is cleared on
+    logout only when it was never claimed by a migration; a user's keys are
+    only read when that user id matches the logged-in user, so user B's login
+    can never upload user A's data.
+  - Documented consequence: on a shared browser, the first person to log in
+    with an unmigrated account claims the legacy data.
 - Preferences: after login, SettingsPopover binds to `useAuth` values from
   `/auth/me` (server wins); changes `PUT /me/preferences` and mirror to
   localStorage as per-user cache. On any request failure the existing
@@ -278,11 +321,12 @@ defaults below) with argon2id-hashed passwords read from env (`ZIFLO_SEED_PASSWO
 required — no password literal is committed, keeping the `check-no-keys.sh`
 anti-goal intact) and default preferences, plus 3 sample saved corrections
 each. Idempotent (upsert by email). For the Google-only seed user the seeder
-also inserts a session row and prints its raw cookie token, so tests and
-reviewers can open an authenticated session without a Google round-trip.
-`make seed` runs it against the dev DB. The seeder refuses to run unless
-`ZIFLO_ENV=dev` is **explicitly** set (fail-closed; the well-known dev
-password must never fire against a misconfigured prod).
+also inserts a session row and writes its raw cookie token to
+`backend/.seed-session` (gitignored; never stdout, so CI logs can never
+capture it) with a 24-hour expiry. `make seed` runs it against the dev DB.
+The seeder refuses to run unless `ZIFLO_ENV=dev` is **explicitly** set
+(fail-closed; the well-known dev password must never fire against a
+misconfigured prod).
 
 - `dev@ziflo.local` / password from `ZIFLO_SEED_PASSWORD` (password-only)
 - `dev.google@ziflo.local` (google_sub `local-dev-seed`, session token printed
@@ -297,24 +341,32 @@ password must never fire against a misconfigured prod).
   `db-migrate`, `seed`. `make dev` gains a `db-up` prerequisite so backend
   never starts against a missing DB. `backend/.env.example` gains the new
   vars (`ZIFLO_DATABASE_URL`, `ZIFLO_ENV`, `ZIFLO_COOKIE_SECURE`,
-  `ZIFLO_GOOGLE_*`, `ZIFLO_DAILY_CALLS_PER_USER`, `ZIFLO_SEED_PASSWORD`).
+  `ZIFLO_GOOGLE_*`, `ZIFLO_DAILY_CALLS_PER_USER`, `ZIFLO_MAX_CALL_SECONDS`,
+  `ZIFLO_DAILY_CALL_MINUTES`, `ZIFLO_TRUSTED_PROXY_CIDR`,
+  `ZIFLO_SEED_PASSWORD`).
 
 ## 12. Testing
 
 - Go: unit tests for hash/verify (argon2id params pinned: t=3, m=64MiB, p=2,
   PHC string format, password max 128), session store (hash-at-rest: the raw
-  token never appears in the DB), middleware (httptest against real Postgres —
+  token never appears in the DB; both cookie-name branches — `__Host-` in
+  prod, plain in dev — covered), middleware (httptest against real Postgres —
   one strategy: `ZIFLO_TEST_DATABASE_URL`; locally it points at the Docker dev
-  DB, CI supplies its service container; tests skip when unset), Google
-  callback state validation + `email_verified` rejection + password clearing
-  on link, WS upgrade rejection without session, one-active-call and
-  daily-quota enforcement, revocation closing a live WS, seeder idempotency +
-  env-only password. Existing admission and session tests move to an authed
-  fixture (create user + session row, attach cookie); no localhost bypass.
+  DB, CI supplies its service container; **unset URL fails the suite in CI and
+  skips only when `CI != true`**), Google callback state validation +
+  `email_verified` rejection + link clearing password, deleting sessions and
+  closing live WS, WS upgrade rejection without session, one-active-call
+  (registry release on disconnect/crash) and daily call/minute quota, revocation
+  closing a live WS, seeder idempotency + env-only password + token-to-file.
+  PKCE is used on the Google flow even though this is a confidential client
+  (Google recommends it universally; it is cheap). Existing admission and
+  session tests move to an authed fixture (create user + session row, attach
+  cookie); no localhost bypass.
 - FE: node:test cases for `useAuth` reducer, auth-screen state transitions,
   first-login migration (2xx before local clear; server-wins replacement;
-  one-shot via the migrated marker), per-user localStorage namespacing, logout
-  clearing state — following the existing pure-module test style.
+  one-shot via the migrated marker; legacy-key claim rules incl. the
+  already-migrated leave-untouched case), per-user localStorage namespacing,
+  logout clearing state — following the existing pure-module test style.
   The 289 existing tests keep passing; the affected ones (WS URL building,
   screen state) gain a `logged-in` fixture.
 - `make test` stays the one entry point; CI gains the Postgres service
@@ -325,9 +377,14 @@ password must never fire against a misconfigured prod).
 - Migration runner file ordering convention; the `pg_advisory_lock` around
   migration application is mandatory, not optional.
 - JSON error writer middleware shape and status-code mapping table.
-- Rate-limit token-bucket storage (in-memory is fine for one instance).
+- Rate-limit token-bucket storage (in-memory is fine for one instance) and
+  the trusted-proxy CIDR parsing for `clientIP`.
 - `sessions` cleanup goroutine cadence and shutdown wiring.
 - Exact copy for all `auth.*` i18n keys.
+- Daily-quota minute accounting on early disconnects (round up or down —
+  pick one, document it in code).
+- A nitro `devProxy` spike with `ws: true` is the first implementation task
+  (all dev gating depends on it).
 
 ## 14. Out of scope, explicitly deferred
 
