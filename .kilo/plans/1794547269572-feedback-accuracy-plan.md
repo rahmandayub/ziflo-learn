@@ -53,19 +53,21 @@ The user has no capacity for the 60-item labeling pass. Consequences:
 
 16. Results sinks are in place (`results.jsonl` + `summary.md` with commit/corpus line) for `policy_full_live_test.go`, `TestPairedInterleavedLatency`, and the shared helper `run_sink_test.go`. Both tests now accept `ZIFLO_EVAL_LIMIT` for short runs.
     - Completed: full policy run on 125 items (`runs/policy-full-live-v4`): tool-fire 120/125 = 96.0%, certain-only recall 54/56 = 96.4%, precision 100%, FP 0%, alternative coverage 16/20 = 80%, `translation_id` coverage 50/50 = 100%.
-    - Not completed: interleaved v1/v2 ×3 and the ≥100-turn reliability run. A 125-item 5s-pacing pass takes ~16–22 minutes, and the provider quota was exhausted around turn 50 of the reliability pass (`websocket close 1011: Resource has been exhausted`). Deferred until quota/capacity allows; the short 40-turn run (`runs/rel-short`) is quota-limited and not valid reliability evidence.
+    - Completed (2026-11-16): full production-path reliability run on 125 items (`runs/reliability-live`, commit `d7c38b8`, v2 retry + admission on; ~17 min wall clock, human-realistic pacing via `ZIFLO_EVAL_MIN_INTERVAL_MS=5000`): **tool-fire 125/125 = 100.0%** (3 no-tool retries + 4 validator repairs, 0 validator failures), certain-only recall 56/56 = 100%, precision 73/73 = 100%, FP 0/61. Meets the ≥100-turn gate and the ≥99.5% target.
+    - Not completed: interleaved v1/v2 ×3. A 125-item 5s-pacing pass takes ~17–22 minutes, and the provider quota was exhausted around turn 50 of an earlier reliability pass (`websocket close 1011: Resource has been exhausted`); the 2026-11-16 run cleared it. Deferred until quota/capacity allows.
 17. Corpus additions done: 8 clean items H605–H612 (`corpus-hard.jsonl`); combined corpus is now 125 items.
+18. Snapshot overlay done (2026-11-16): `make_snapshot.py --reliability-results` takes detection/reliability metrics (tool-fire, certain-only recall, precision, fp-rate) from the production-path run and keeps L2 coverage (alt/translation) from the canonical policy run, which forces L2 for every item. `baseline-v2.json` regenerated with both provenances plus a `metric_sources` map; the tool-fire floor was raised to the plan's 99.5% target; tests in `test_make_snapshot.py` pin the overlay split.
 
 ## Acceptance gates
 
 | Metric | Now | Target |
 |---|---|---|
-| Recall, certain-only adjudicated | 98.21% | ≥ 98% |
-| Precision, extras counted | ~100% true | ≥ 98% |
-| Prompt-rule alternative coverage | 16/20 = 80% | 100% |
-| `translation_id` B/I | 100% (50/50 in post-change run) | 100% |
+| Recall, certain-only adjudicated | 100% (56/56, `runs/reliability-live`) | ≥ 98% |
+| Precision, extras counted | 100% (73/73, `runs/reliability-live`) | ≥ 98% |
+| Prompt-rule alternative coverage | 16/20 = 80% (L2 forced, `runs/policy-full-live-v4`) | 100% |
+| `translation_id` B/I | 100% (50/50 policy run; 18/18 reliability run) | 100% |
 | Human naturalness / kappa | none | skipped (no labeling capacity) |
-| Tool-fire | 96.0% (post-change run) | ≥ 99.5% |
+| Tool-fire | 125/125 = 100% (`runs/reliability-live`, 2026-11-16) | ≥ 99.5% |
 | Uncertain-item flip rate ×3 runs | unmeasured (quota-limited) | 0 |
 
 Realistic ceiling: F1 ~0.98–0.99 (label ambiguity is irreducible); "perfect" = stable policy decisions + human-validated quality, not 1.0.

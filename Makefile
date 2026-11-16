@@ -114,6 +114,7 @@ EVAL_DIR    := tools/feedback-eval
 EVAL_CORPUS := $(EVAL_DIR)/corpus.jsonl
 PY          ?= python3
 EVAL_RESULTS ?=
+EVAL_RELIABILITY_RESULTS ?=
 
 eval-metrics: ## Print canonical metrics for the saved v1 and v2 runs
 	cd $(EVAL_DIR) && $(PY) metrics.py --corpus corpus.jsonl --results runs/baseline-v1/results.jsonl
@@ -140,9 +141,10 @@ eval-test: ## Unit-test the eval metric scripts (no model calls, no quota)
 eval-gate: ## Check the committed v2 snapshot against fixed thresholds (no model calls)
 	cd $(EVAL_DIR) && $(PY) gate.py
 
-eval-snapshot: ## Regenerate baseline-v2.json from EVAL_RESULTS (required; review before committing)
-	@test -n "$(EVAL_RESULTS)" || { echo "set EVAL_RESULTS=<results.jsonl> (the run to snapshot)"; exit 1; }
-	cd $(EVAL_DIR) && $(PY) make_snapshot.py --results $(EVAL_RESULTS) --pending ""
+eval-snapshot: ## Regenerate baseline-v2.json from saved runs (canonical + reliability; review before committing)
+	@test -n "$(EVAL_RESULTS)" || { echo "set EVAL_RESULTS=<results.jsonl> (the canonical policy run)"; exit 1; }
+	@test -n "$(EVAL_RELIABILITY_RESULTS)" || { echo "set EVAL_RELIABILITY_RESULTS=<results.jsonl> (the production-path run)"; exit 1; }
+	cd $(EVAL_DIR) && $(PY) make_snapshot.py --results "$(EVAL_RESULTS)" --reliability-results "$(EVAL_RELIABILITY_RESULTS)" --pending ""
 
 check-keys: ## Fail if key-shaped material appears in tracked files
 	./tools/check-no-keys.sh

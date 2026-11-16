@@ -5,14 +5,14 @@ The snapshot (`baseline-v2.json`) is generated from a real run and committed;
 raw `runs/` stays gitignored. CI therefore never spends quota: it validates the
 snapshot's shape and the thresholds recorded in it.
 
-Locally (or in a job that does have a run), pass `--results` to recompute the
-same numbers from a fresh run and enforce every threshold, including the ones
-still marked `enforced: false` in the snapshot because no post-change live run
-has happened yet.
+Locally (or in a job that does have runs), pass `--results` (the canonical
+policy run) plus `--reliability-results` (the production-path run) to recompute
+the same split the snapshot was generated with and enforce every threshold,
+including the ones still marked `enforced: false` in the snapshot.
 
     python3 gate.py                          # snapshot + enforced thresholds
-    python3 gate.py --results runs/x/results.jsonl \
-                    --corpus corpus-combined.jsonl   # fresh-run gate
+    python3 gate.py --results runs/policy-full-live-v4/results.jsonl \
+                    --reliability-results runs/reliability-live/results.jsonl
 """
 import argparse
 import json
@@ -82,10 +82,27 @@ def validate_snapshot(path):
     return failures
 
 
-def validate_run(baseline, corpus, results):
+RELIABILITY_KEYS = ("tool_fire_pct", "uncertain_certain_recall_overall", "precision", "fp_rate")
+
+
+def validate_run(baseline, corpus, results, reliability_results=None):
+    """Gate one fresh run against the snapshot thresholds.
+
+    With reliability_results, detection/reliability metrics come from that
+    production-path run and the remaining (L2 coverage) metrics come from
+    `results` — the same split the snapshot was generated with, so a mixed
+    snapshot stays gateable.
+    """
     failures = []
     m = eval_report.analyse_run(corpus, results)
-    print(f"run: {results} (rows={m['n_rows']}) corpus={corpus}")
+    if reliability_results:
+        rm = eval_report.analyse_run(corpus, reliability_results)
+        for key in RELIABILITY_KEYS:
+            if key in rm:
+                m[key] = rm[key]
+        print(f"run: {results} (rows={m['n_rows']}) + reliability: {reliability_results} corpus={corpus}")
+    else:
+        print(f"run: {results} (rows={m['n_rows']}) corpus={corpus}")
     for name, rule in baseline["thresholds"].items():
         if name not in m:
             failures.append(f"run has no metric {name!r}")
@@ -115,11 +132,14 @@ def main():
     ap.add_argument("--baseline", default=DEFAULT_BASELINE)
     ap.add_argument("--corpus", default=DEFAULT_CORPUS)
     ap.add_argument("--results", default=None)
+    ap.add_argument("--reliability-results", default=None,
+                    help="production-path run supplying detection/reliability metrics")
     a = ap.parse_args()
 
     failures = validate_snapshot(a.baseline)
     if a.results:
-        failures += validate_run(load_baseline(a.baseline), a.corpus, a.results)
+        failures += validate_run(load_baseline(a.baseline), a.corpus, a.results,
+                                 reliability_results=a.reliability_results)
 
     if failures:
         print(f"\n{len(failures)} failure(s):")

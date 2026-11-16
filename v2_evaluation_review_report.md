@@ -223,8 +223,11 @@ Single model Live only. Never printed/committed key. Defaults unchanged.
 
 Still blocked, with reason:
 
-- **§2 policy full run**: `policy_full_live_test.go` writes only `t.Logf`; producing numbers needs ~230 billed live turns and a results-file sink. Not started.
-- **§8 interleaved x3**: `TestPairedInterleavedLatency` also logs only; one sequential same-corpus pair is measured above, variance is not.
-- **§9 scaffolding n>=60**: corpus has 52 clean items; n>=60 requires adding >=8 clean items (corpus change).
-- **§7 reliability n>=100**: needs fresh live production-path turns; not executed.
-- **Committed raw logs**: `tools/feedback-eval/.gitignore:9` ignores `runs/` deliberately (raw model payloads). Provenance must be carried by `summary.md` commit + local sha256, not by committing run files.
+- **§8 interleaved x3**: `TestPairedInterleavedLatency` logs only; one sequential same-corpus pair is measured above, variance is not.
+- **Committed raw logs**: `tools/feedback-eval/.gitignore:9` ignores `runs/` deliberately (raw model payloads). Provenance is carried by `summary.md` commit + local sha256, not by committing run files.
+
+Resolved since round 3 (2026-11-16):
+
+- **§7 reliability n>=100**: DONE — `runs/reliability-live` (125 items, commit `d7c38b8`, v2 retry + admission on, `ZIFLO_EVAL_MIN_INTERVAL_MS=5000` pacing, ~17 min wall clock): tool-fire 125/125 = 100.0%, 3 no-tool retries + 4 validator repairs recovered in-run, 0 validator failures. The ≥99.5% target is met and now enforced by `baseline-v2.json` (with `metric_sources` recording which run supplied each metric).
+- **§2 policy full run**: superseded by `runs/policy-full-live-v4` (125 items, commit `189f273`) with results-file sink.
+- **Snapshot**: `make_snapshot.py --reliability-results` overlays detection metrics from the production-path run onto the canonical policy run; `baseline-v2.json` regenerated with both provenances (tool-fire 100%, certain-only recall 100%, precision 100%, fp 0%, alt coverage 80%, translation 100%; 6/6 thresholds enforced).

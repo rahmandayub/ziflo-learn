@@ -345,3 +345,41 @@ class GateTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 failures = gate.validate_snapshot(path)
         self.assertEqual(len(failures), 3)
+
+    def test_fresh_run_gate_uses_reliability_run_for_detection_metrics(self):
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+
+        import gate
+
+        baseline = {
+            "metrics": {"tool_fire_pct": 100.0, "alt_coverage": 80.0},
+            "thresholds": {
+                "tool_fire_pct": {"kind": "min", "value": 99.5, "enforced": True},
+                "alt_coverage": {"kind": "min", "value": 80.0, "enforced": True},
+            },
+            "tolerance": {},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            corpus = os.path.join(d, "corpus.jsonl")
+            with open(corpus, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "A1", "gold": {"has_error": False, "errors": []},
+                                    "register": ["polite"]}) + "\n")
+            policy = os.path.join(d, "policy.jsonl")
+            with open(policy, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "A1", "payload": '{"status":"not_applicable"}',
+                                    "tool_called": True, "latency_ms": 100,
+                                    "alternatives": [{"register": "polite", "text": "x"}]}) + "\n")
+            rel = os.path.join(d, "rel.jsonl")
+            with open(rel, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "A1", "payload": '{"status":"not_applicable"}',
+                                    "tool_called": True, "latency_ms": 100,
+                                    "alternatives": []}) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                failures = gate.validate_run(baseline, corpus, policy, reliability_results=rel)
+        # The production run did not pass L2, so alt coverage there is 0; the
+        # gate must take it from the policy run, not fail on the split.
+        self.assertEqual(failures, [])
