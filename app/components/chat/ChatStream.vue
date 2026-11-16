@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ChatMsg } from '~/composables/useLiveSession'
 import { splitFullCorrection, categoryLabel } from '~/utils/analysisValidator'
+import { formatChatText } from '~/utils/chatFormat'
 import { correctionCountLabel } from '~/utils/correctionStore'
 import { t } from '~/utils/i18n'
 
@@ -70,6 +71,10 @@ const correctionCount = (msg: ChatMsg): number => {
 
 const isHighlighted = (msg: ChatMsg): boolean =>
   props.highlightId !== null && props.highlightId !== undefined && props.highlightId === msg.id
+
+// Kai's answer is model output, so it can carry light Markdown and real line
+// breaks. Parse it into lines/runs instead of printing the markers literally.
+const getChatLines = (text: string) => formatChatText(text)
 
 const PIN_THRESHOLD_PX = 80
 
@@ -152,7 +157,25 @@ onMounted(() => {
                 class="bg-white text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] rounded-tl-[8px] max-w-[88%] sm:max-w-[85%] font-ui text-[17px] sm:text-lg leading-relaxed font-medium shadow-md border border-ink/10 transition-all duration-300 break-words relative"
                 :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
               >
-                <span>{{ msg.text }}</span>
+                <div class="chat-formatted">
+                  <template v-for="(line, lIdx) in getChatLines(msg.text)" :key="lIdx">
+                    <div v-if="line.kind === 'blank'" class="h-2" aria-hidden="true"></div>
+                    <div
+                      v-else
+                      class="chat-line flex gap-1.5"
+                      :class="line.kind === 'paragraph' ? '' : 'pl-1'"
+                    >
+                      <span v-if="line.marker" class="shrink-0 tabular-nums">{{ line.marker }}</span>
+                      <span class="min-w-0 break-words">
+                        <template v-for="(run, rIdx) in line.inline" :key="rIdx">
+                          <strong v-if="run.bold" class="font-semibold">{{ run.text }}</strong>
+                          <em v-else-if="run.italic">{{ run.text }}</em>
+                          <span v-else>{{ run.text }}</span>
+                        </template>
+                      </span>
+                    </div>
+                  </template>
+                </div>
               </div>
               <!-- Cut marker: the bubble was interrupted and the restart
                    continued here, so the "…" seam reads as one turn. -->

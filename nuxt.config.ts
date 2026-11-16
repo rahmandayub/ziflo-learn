@@ -1,14 +1,35 @@
+import { createRequire } from 'node:module'
+
 /** Opt-in flag: anything other than an explicit truthy value stays quiet. */
 function isTruthyEnv(value: string | undefined): boolean {
   const v = (value || '').trim().toLowerCase()
   return v === '1' || v === 'true' || v === 'yes' || v === 'on'
 }
 
+// Nuxt 4 imports PostCSS plugin names as ESM, but `tailwindcss/nesting` is a
+// directory without an `exports` map, so Node rejects it with
+// ERR_UNSUPPORTED_DIR_IMPORT and drops the plugin (NUXT_B7027). Swapping the
+// bare specifier for its resolved file keeps the same plugin, same options.
+const require = createRequire(import.meta.url)
+const tailwindNestingPath = require.resolve('tailwindcss/nesting')
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: false },
-  modules: ['@nuxtjs/tailwindcss'],
+  modules: [
+    '@nuxtjs/tailwindcss',
+    // Runs after @nuxtjs/tailwindcss registers its `modules:done` hook, which
+    // is where the bare `tailwindcss/nesting` key is added.
+    function tailwindNestingEsmFix(_options, nuxt) {
+      nuxt.hook('modules:done', () => {
+        const plugins = nuxt.options.postcss?.plugins as Record<string, unknown> | undefined
+        if (!plugins || !('tailwindcss/nesting' in plugins)) return
+        plugins[tailwindNestingPath] = plugins['tailwindcss/nesting'] ?? {}
+        delete plugins['tailwindcss/nesting']
+      })
+    },
+  ],
   app: {
     head: {
       title: 'Ziflo',

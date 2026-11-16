@@ -7,7 +7,6 @@ import {
   parseEnhancement,
   type TurnAnalysis,
   type TurnEnhancement,
-  type EnhancementAlternative,
 } from '~/utils/analysisValidator'
 import {
   decideCorrection,
@@ -180,9 +179,6 @@ export type ChatMsg = {
   // turn is resolved without one.
   enhancementPending?: boolean
 }
-
-/** One register-specific rewrite of the learner's own sentence. */
-export type { EnhancementAlternative }
 
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
   {
@@ -867,18 +863,41 @@ function createLiveSession() {
     }
   }
 
+  // Resolve a turn that has no verdict to report. Never leaves a spinner
+  // behind, and never invents success: silence means we do not know, not that
+  // the sentence was correct (the old "Looks good" fallback was a false
+  // reassurance the eval flagged).
+  const resolveMissingVerdict = (turnId: number) => {
+    const msg = findTurnMessage(turnId)
+    if (!msg || msg.feedbackStatus !== 'pending') return
+    msg.transcriptFinal = true
+    if (isMetaUtterance(msg.text)) {
+      msg.feedbackStatus = 'not_applicable'
+      delete msg.correction
+      delete msg.turnCorrection
+      delete msg.feedback
+      delete msg.analysis
+      return
+    }
+    applyUnavailableToTurn(turnId, 'no_feedback_in_window')
+  }
+
   // The transcript has stopped moving: apply anything parked for this turn and
   // close the "Checking…" window.
   const markTranscriptFinal = (turnId: number) => {
     clearTurnTimer(settleTimers, turnId)
-    clearTurnTimer(correctionWindows, turnId)
     const msg = findTurnMessage(turnId)
     if (!msg) {
+      clearTurnTimer(correctionWindows, turnId)
       pendingFeedback.delete(turnId)
       return
     }
+    // Typed input is final on send: the quiet period says nothing about its
+    // verdict, so keep the bounded checking window armed instead of closing
+    // it here. Otherwise the turn waits forever for a frame that never comes.
     if (msg.transcriptFinal) return
     msg.transcriptFinal = true
+    clearTurnTimer(correctionWindows, turnId)
     const parked = pendingFeedback.get(turnId)
     if (parked !== undefined) {
       pendingFeedback.delete(turnId)
@@ -888,19 +907,7 @@ function createLiveSession() {
       if (findTurnMessage(turnId)?.feedbackStatus === 'pending') armTranscriptSettle(turnId)
       return
     }
-    // No feedback arrived inside the window. Never leave a spinner behind,
-    // but do not invent a verdict either: silence means we do not know, not
-    // that the sentence was correct. The old behaviour resolved to "Looks
-    // good", which is exactly the false reassurance the eval flagged.
-    if (msg.feedbackStatus === 'pending') {
-      if (isMetaUtterance(msg.text)) {
-        msg.feedbackStatus = 'not_applicable'
-        delete msg.correction
-        delete msg.turnCorrection
-        delete msg.feedback
-        delete msg.analysis
-      } else applyUnavailableToTurn(turnId, 'no_feedback_in_window')
-    }
+    resolveMissingVerdict(turnId)
   }
 
   // Arm the settle timer: the turn's transcript is final once no new words
@@ -920,8 +927,7 @@ function createLiveSession() {
         turnId,
         setTimeout(() => {
           correctionWindows.delete(turnId)
-          const msg = findTurnMessage(turnId)
-          if (msg && msg.feedbackStatus === 'pending') markTranscriptFinal(turnId)
+          resolveMissingVerdict(turnId)
         }, CORRECTION_WINDOW_MS)
       )
     }
@@ -971,7 +977,14 @@ function createLiveSession() {
             delete m.feedback
             delete m.analysis
           } else if (m.turnId !== undefined) {
-            applyUnavailableToTurn(m.turnId, 'kai_replied_without_feedback')
+            // The verdict can still be in flight: Kai answers before the
+            // learning_feedback frame lands, and a typed bubble is non-streaming
+            // from the start, so this used to mark typed turns unavailable on
+            // Kai's first word. Leave it to the bounded checking window, which
+            // still resolves a genuinely missing verdict.
+            if (!correctionWindows.has(m.turnId)) {
+              applyUnavailableToTurn(m.turnId, 'kai_replied_without_feedback')
+            }
           } else {
             m.feedbackStatus = 'unavailable'
             delete m.turnCorrection
@@ -2265,6 +2278,10 @@ function createLiveSession() {
       transcriptFinal: true,
       feedbackStatus: 'pending',
     })
+    // The words are final, the verdict is not. Arm the bounded checking window
+    // now so a verdict that never arrives still resolves the bubble; the
+    // quiet-period settle is a no-op for an already-final transcript.
+    armTranscriptSettle(turnSeq)
     syncTranscript()
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(

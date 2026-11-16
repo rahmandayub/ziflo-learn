@@ -427,6 +427,16 @@ func (s *Session) markActivityEnd(turn int) {
 	s.turnMu.Unlock()
 }
 
+// noteTypedTurn records a typed turn as the most recently closed one. Typed
+// input has no mic activity to end, so it never passes through markActivityEnd;
+// without this stamp, feedback for a typed turn that follows voice turns names
+// the previous voice turn and the browser cannot attach it.
+func (s *Session) noteTypedTurn(turn int) {
+	s.turnMu.Lock()
+	s.lastEndTurn = turn
+	s.turnMu.Unlock()
+}
+
 // msSinceActivityStart reports how long the current activity has been open.
 func (s *Session) msSinceActivityStart() int64 {
 	s.turnMu.Lock()
@@ -1110,11 +1120,11 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 		// Typed input is a fresh turn: never let a stale abort
 		// suppression swallow its answer.
 		s.setDiscardResponse(false)
-		// A typed turn has no activityStart to carry its id, so adopt it here;
-		// otherwise grammar feedback for this turn would be stamped with the
-		// previous (voice) turn and land on the wrong bubble.
+		// A typed turn has no activityStart/activityEnd to carry its id, so
+		// adopt and close it here; otherwise grammar feedback for this turn is
+		// stamped with the previous (voice) turn and lands on the wrong bubble.
 		if clientMsg.TurnID > 0 {
-			s.adoptTurnID(clientMsg.TurnID)
+			s.noteTypedTurn(s.adoptTurnID(clientMsg.TurnID))
 		}
 		if text, ok := clientMsg.Data["text"].(string); ok && text != "" {
 			if len(text) > s.cfg.MaxTextLen {

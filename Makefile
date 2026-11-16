@@ -9,9 +9,16 @@ BIN_DIR     := $(BACKEND_DIR)/bin
 BIN         := $(BIN_DIR)/server
 
 # ── Ports (override: `make dev PORT=8080 FRONTEND_PORT=3000`) ──
-PORT          ?= 8080
+# Backend port resolution order: command line/env PORT > backend/.env PORT > 8080.
+BACKEND_ENV   := $(BACKEND_DIR)/.env
+PORT_FROM_ENV := $(shell sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}PORT[[:space:]]*=[[:space:]]*//p' $(BACKEND_ENV) 2>/dev/null | tail -n 1 | sed -e 's/[[:space:]]*#.*//' -e 's/["'\'']//g' | tr -d '[:space:]')
+PORT          ?= $(if $(PORT_FROM_ENV),$(PORT_FROM_ENV),8080)
 FRONTEND_PORT ?= 3000
 export PORT
+
+# Browser talks to the Go backend directly in dev (see resolveWsUrl), so the
+# frontend must be told where it listens; Nuxt bakes this at process start.
+WS_URL ?= ws://localhost:$(PORT)/ws/live
 
 # ───────────────────────────────────────────────────────────────
 # Help (default)
@@ -50,17 +57,18 @@ build-frontend: ## Build frontend only (nuxt build)
 # Dev (development server)
 # ───────────────────────────────────────────────────────────────
 dev: ## Run backend + frontend together (Ctrl+C to stop)
+	@echo "backend: :$(PORT)  frontend: http://localhost:$(FRONTEND_PORT)  ws: $(WS_URL)"
 	@$(MAKE) -j2 dev-backend dev-frontend
 
-dev-backend: ## Run backend only (go run, port $$PORT default 8080)
-	@if [ ! -f $(BACKEND_DIR)/.env ]; then \
-		echo "WARNING: $(BACKEND_DIR)/.env not found. Copy from the example:"; \
-		echo "  cp $(BACKEND_DIR)/.env.example $(BACKEND_DIR)/.env"; \
+dev-backend: ## Run backend only (go run, port from PORT / backend/.env, default 8080)
+	@if [ ! -f $(BACKEND_ENV) ]; then \
+		echo "WARNING: $(BACKEND_ENV) not found. Copy from the example:"; \
+		echo "  cp $(BACKEND_DIR)/.env.example $(BACKEND_ENV)"; \
 	fi
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/server
 
 dev-frontend: ## Run frontend only (nuxt dev, port 3000)
-	$(NPM) run dev -- --port $(FRONTEND_PORT) --host
+	NUXT_PUBLIC_WS_URL=$(WS_URL) $(NPM) run dev -- --port $(FRONTEND_PORT) --host
 
 # ───────────────────────────────────────────────────────────────
 # Production run / preview

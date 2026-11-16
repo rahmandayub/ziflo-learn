@@ -62,6 +62,41 @@ func TestLateFeedbackStaysOnTheClosedTurn(t *testing.T) {
 	}
 }
 
+// Typed input has no activityEnd, so it must record its own completion. Without
+// that, feedback for a typed turn that follows voice turns names the previous
+// voice turn and the browser attaches the correction to the wrong bubble.
+func TestTypedFeedbackCarriesItsOwnTurnID(t *testing.T) {
+	sess, received := newSessionWithClient(t)
+
+	// A voice turn closes first and sets the last completed turn to 1.
+	sess.handleClientMessage(turnMsg(t, "turn_start", 1), time.Now())
+	sess.handleClientMessage(turnMsg(t, "turn_complete", 1), time.Now())
+
+	typed := clientMsg(t, "text_chunk")
+	typed.TurnID = 2
+	typed.Data = map[string]any{"text": "I goes home"}
+	sess.cfg.MaxTextLen = 200
+	sess.handleClientMessage(typed, time.Now())
+
+	sess.handleLearningFeedback(gemini.LearningFeedbackData{
+		Status:        "corrected",
+		Original:      "I goes home",
+		CorrectedFull: "I go home",
+	})
+
+	select {
+	case msg := <-received:
+		if msg.Type != "learning_feedback" {
+			t.Fatalf("expected learning_feedback, got %q", msg.Type)
+		}
+		if msg.TurnID != 2 {
+			t.Errorf("typed feedback must carry its own turn, got %d want 2", msg.TurnID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for learning_feedback")
+	}
+}
+
 // Transcriptions must carry the turn id too, so the browser appends late words
 // to the turn that produced them rather than to the newest bubble.
 func TestTranscriptionCarriesTurnID(t *testing.T) {
