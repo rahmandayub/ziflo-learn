@@ -89,6 +89,15 @@ Nuxt (useAuth) --HTTPS/HTTP--> Go std router
 
 ## 6. Schema (migration 0001)
 
+**Spike result (2026-11-16, Postgres 16-alpine in Docker).** The originally
+drafted generated column `sha256(convert_to(original,'UTF8'))` is rejected:
+`ERROR: generation expression is not immutable` (`convert_to` and `textsend`
+are both STABLE; only `sha256(bytea)`/`md5` are IMMUTABLE). Migration 0001
+therefore does **not** use generated hash columns. The application computes
+`sha256` over the UTF-8 bytes in Go and writes the hash columns explicitly —
+no extension, no immutability dependency, and the upsert still has a bounded
+unique key.
+
 ```sql
 users(
   id uuid pk default gen_random_uuid(),
@@ -104,6 +113,7 @@ sessions(
   token_hash bytea unique not null,        -- SHA-256 of the cookie token; raw token never stored
   user_id uuid not null references users(id) on delete cascade,
   created_at timestamptz not null default now(),
+  authenticated_at timestamptz not null default now(), -- set by password login, register, and Google callback; never refreshed by sliding
   expires_at timestamptz not null,
   absolute_expires_at timestamptz not null, -- 90-day hard cap, never refreshed
   index on (expires_at),
@@ -126,11 +136,11 @@ saved_corrections(
   explanation text not null default '' check (length(explanation) <= 2000),
   explanation_id text,
   category text,
+  original_hash bytea not null,      -- sha256(original) computed by the app
+  corrected_hash bytea not null,     -- sha256(corrected) computed by the app
   extra jsonb not null default '{}' check (pg_column_size(extra) <= 2048),
   saved_at timestamptz not null default now(),
-  original_hash bytea generated always as (sha256(convert_to(original, 'UTF8'))) stored,
-  corrected_hash bytea generated always as (sha256(convert_to(corrected, 'UTF8'))) stored,
-  unique (user_id, original_hash, corrected_hash)  -- hash columns, bounded btree entries
+  unique (user_id, original_hash, corrected_hash)  -- bounded btree entries
 )
 corrections_migrated(user_id uuid pk references users(id) on delete cascade) -- one-shot bulk-upload marker
 call_usage(
@@ -142,7 +152,7 @@ call_usage(
 )
 ```
 
-Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext;` only — `sha256()` is core PostgreSQL since PG11, so the hash columns need no extension. `corrections_migrated` is the single one-shot marker for the localStorage bulk upload; single-item sync (`POST /me/corrections`) is always allowed and ignores the marker. FE-only fields (`whyWrong`, `rule`, `sessionId`, `turnId`, the `sc_*` client id) live in `extra`. Bulk `PUT` caps at 200 items (matching `MAX_SAVED_CORRECTIONS` in the FE). Cookie value is a 256-bit `crypto/rand` token sent raw in the cookie; the DB stores only its SHA-256 hash, so a leaked `sessions` table yields no usable sessions. An hourly cleanup delete of expired `sessions` rows runs in a goroutine. Session lifetime 30 days sliding (refreshed on use after half-life) with a 90-day absolute maximum.
+Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext;` only. `gen_random_uuid()` is core on PG16+ and provided by pgcrypto on older servers — the compose/CI image is PG16, so no pgcrypto. `corrections_migrated` is the single one-shot marker for the localStorage bulk upload; single-item sync (`POST /me/corrections`) is always allowed and ignores the marker. Hash columns are app-computed (see the spike result above). FE-only fields (`whyWrong`, `rule`, `sessionId`, `turnId`, the `sc_*` client id) live in `extra`. Bulk `PUT` caps at 200 items (matching `MAX_SAVED_CORRECTIONS` in the FE). Cookie value is a 256-bit `crypto/rand` token sent raw in the cookie; the DB stores only its SHA-256 hash, so a leaked `sessions` table yields no usable sessions. An hourly cleanup delete of expired `sessions` rows runs in a goroutine. Session lifetime 30 days sliding (refreshed on use after half-life) with a 90-day absolute maximum; `authenticated_at` is never refreshed, so `DELETE /account` can require a fresh login.
 
 ## 7. API (REST, JSON, cookie session)
 
@@ -153,13 +163,13 @@ Notes: migration 0001 runs `CREATE EXTENSION IF NOT EXISTS citext;` only — `sh
 | `/auth/logout` | POST | session | Deletes session row + clears cookie. Active WS connections of that user are closed (see §8 revocation). |
 | `/auth/me` | GET | session | `{user, preferences, hasGoogle, correctionsMigrated}`; 401 when absent. |
 | `/auth/google/start` | GET | none | Redirects to Google's consent screen with state cookie (CSRF) + nonce. |
-| `/auth/google/callback` | GET | none | Validates state, exchanges code, verifies ID token (iss/aud/exp/nonce — nonce stored in the same state cookie, `email_verified` required), upserts user by `google_sub`; **account-linking policy**: if a password-only account with the same email exists, the callback links it, clears its `password_hash`, **deletes every `sessions` row belonging to that user and closes its live WS connections** — an attacker who registered with a squatted email loses their existing session the moment the verified owner links. Sets session cookie, redirects `/`. |
+| `/auth/google/callback` | GET | none | Validates state, exchanges code, verifies ID token (iss/aud/exp/nonce — nonce stored in the same state cookie, `email_verified` required), upserts user by `google_sub`; **account-linking policy**: if a password-only account with the same email exists, the callback links it, clears its `password_hash`, **deletes every `sessions` row belonging to that user and closes its live WS connections** — an attacker who registered with a squatted email loses their existing session the moment the verified owner links. The redirect carries `linked_password_cleared=1` so the FE shows the consequence notice (§9). Sets session cookie (`authenticated_at` = now), redirects `/`. |
 | `/me/preferences` | PUT | session | Upserts preferences; validates against the server's existing allowlists (`validVoice`/`validPersona`/level buckets in `session.go`), not the FE's config constants. |
 | `/me/corrections` | GET | session | All corrections for the user, newest first. |
 | `/me/corrections` | PUT | session | Bulk upsert `{items: [...]}` (max 200; `extra` ≤ 2KB). Idempotent on the hash columns. Accepted **only** while `corrections_migrated` is unset for the user, then marks it — the one-shot bulk migration path; a second device's stale cache cannot resurrect deleted corrections. |
 | `/me/corrections` | POST | session | Upserts **one** correction (idempotent on the hash columns). This is the ongoing sync path and ignores the migration marker, so corrections saved after the first login always reach the server. Max 1 item; `extra` ≤ 2KB. |
 | `/me/corrections/{id}` | DELETE | session | Deletes one correction (forward-only; no tombstone sync in this phase). |
-| `/account` | DELETE | session | Deletes the user; cascades wipe sessions/preferences/corrections. Confirmation rule: valid session **plus** fresh login (session created < 10 min ago); password re-confirmation only when the account has a password (Google-only accounts skip it). PDPA-style self-service deletion. |
+| `/account` | DELETE | session | Deletes the user; cascades wipe sessions/preferences/corrections. Confirmation rule: `sessions.authenticated_at` within the last 10 minutes (never refreshed by sliding expiry; a stale session must re-login); password re-confirmation is requested only when the account has a password (Google-only accounts rely on the fresh-login check). PDPA-style self-service deletion. |
 
 Cookie: `__Host-ziflo_session` in prod (the `__Host-` prefix forces `Secure`,
 no `Domain`, `Path=/`; dev uses plain `ziflo_session` because `__Host-` is
@@ -173,7 +183,6 @@ rejections are replaced on the authed routes by this JSON writer). Codes:
 `/auth/google/*` when env vars are unset), `validation_failed` (400),
 `call_already_active` (429, one active call per user),
 `quota_exceeded` (429, daily call/minute cap below).
-
 **Per-user cost controls (mandatory-login completion).** Guards sit in the
 WS upgrade path, after session lookup:
 1. **One active call per user** — tracked in the in-memory live-session
@@ -190,6 +199,14 @@ WS upgrade path, after session lookup:
    `INSERT ... ON CONFLICT (user_id, day) DO UPDATE SET calls = calls + 1,
    ... WHERE call_usage.calls < $limit` — the `WHERE` makes the check and
    increment one statement. Days are UTC calendar days.
+   **Duration accounting is incremental, not end-of-call**: while a call is
+   live the session writes one `call_seconds += 60` heartbeat per minute, and
+   closes with the final partial minute; a crash or restart loses at most the
+   current partial minute, so quota cannot be bypassed by killing the server.
+   At `ZIFLO_MAX_CALL_SECONDS - 60` the server sends a non-fatal
+   `call_time_limit` frame (`{remaining_seconds}`) so the FE can warn the
+   learner before the call closes (a hard close with no warning reads as an
+   error).
 The platform-key TPM limiter (existing, per-key) stays as the outer bound;
 these controls make the key's cost attributable and bounded per person even
 for an account created with a throwaway email.
@@ -283,11 +300,14 @@ this design.
   `ERROR_MESSAGES` map gains `auth_required` for any late 401.
 - First-login migration: on `/auth/me` success, if localStorage holds saved
   corrections **and** the server reports `correctionsMigrated == false`, the
-  local list is uploaded via `PUT /me/corrections` (FE-only fields go in the
-  `extra` object; `sc_*` ids are replaced by server uuids). The server marks
-  the user migrated; later logins never re-upload a stale local cache, so a
-  correction deleted on device A cannot reappear from device B. The local
-  copy is cleared after a 2xx response and replaced by the server list.
+  FE asks **"Import corrections from this browser?"** before claiming the
+  legacy key. Only on confirm does it `PUT /me/corrections` (FE-only fields go
+  in the `extra` object; `sc_*` ids are replaced by server uuids). Declining
+  leaves the legacy key untouched and the marker unset (a later login can
+  accept). The server marks the user migrated; later logins never re-upload a
+  stale local cache, so a correction deleted on device A cannot reappear from
+  device B. The local copy is cleared only after a 2xx response and replaced
+  by the server list.
   Ongoing saves go through `POST /me/corrections` (single item), which works
   regardless of the marker — post-migration corrections always reach the
   server.
@@ -304,7 +324,16 @@ this design.
     only read when that user id matches the logged-in user, so user B's login
     can never upload user A's data.
   - Documented consequence: on a shared browser, the first person to log in
-    with an unmigrated account claims the legacy data.
+    with an unmigrated account claims the legacy data — mitigated by the
+    explicit import prompt above, so nobody claims it silently.
+- **Linking notice**: when the Google redirect carries
+  `linked_password_cleared=1`, the FE shows a one-time notice: "Password login
+  for this email was disabled because the account was linked to Google. Use
+  Continue with Google from now on." This is an accepted trade-off (there is
+  no password-reset email in this phase), documented in §14.
+- **Call time limit**: the `call_time_limit` frame renders as a non-blocking
+  notice ("Kai's call ends in about a minute") and the session ends with the
+  normal summary, not an error card.
 - Preferences: after login, SettingsPopover binds to `useAuth` values from
   `/auth/me` (server wins); changes `PUT /me/preferences` and mirror to
   localStorage as per-user cache. On any request failure the existing
@@ -381,16 +410,22 @@ misconfigured prod).
   the trusted-proxy CIDR parsing for `clientIP`.
 - `sessions` cleanup goroutine cadence and shutdown wiring.
 - Exact copy for all `auth.*` i18n keys.
-- Daily-quota minute accounting on early disconnects (round up or down —
-  pick one, document it in code).
+- Heartbeat cadence for `call_seconds` (one write per minute is the spec; the
+  exact tick offset and final partial-minute rounding are implementation
+  details — document the rounding in code).
 - A nitro `devProxy` spike with `ws: true` is the first implementation task
-  (all dev gating depends on it).
+  (all dev gating depends on it). The PG16 generated-column spike is **done**
+  (see §6), so migration 0001 no longer carries that risk.
 
 ## 14. Out of scope, explicitly deferred
 
 - BYOK per-user keys and the per-user limiter tier work.
 - Email verification / reset flows (register-time account enumeration via a
   duplicate-email message is an accepted, documented trade-off until then).
+- Password recovery after a Google link clears `password_hash`: accepted
+  trade-off — the verified Google account is the remaining way in, and there is
+  no reset email in this phase. The FE notice (§9) makes the consequence
+  visible at the moment it happens.
 - Two-way corrections sync with tombstones across devices.
 - Anonymous guest sessions.
 - Rate limiting beyond the per-IP/per-email auth limits and the existing
