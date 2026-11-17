@@ -3,7 +3,7 @@
 | Attribute    | Value                                        |
 | ------------ | -------------------------------------------- |
 | Status       | Normative (v1.0)                             |
-| Last Updated | 2026-11-01                                   |
+| Last Updated | 2026-11-17                                   |
 | Applies to   | `backend/` (Go), `app/` (Nuxt), `tests/`     |
 | Parent Docs  | `docs/SPEC.md`, `docs/DESIGN.md`             |
 
@@ -596,6 +596,20 @@ self-explaining.
 
 **OBS-8 (MUST).** Every readiness failure logs `config.not_ready` at `warn`
 once per transition, not on every probe.
+
+#### Auth/session ops notes
+
+- `/ready` returns 503 with a machine-readable `reason`: `not_ready` (missing
+  Gemini key/model), `missing_database` (no `ZIFLO_DATABASE_URL`), or
+  `database_unavailable` (DB ping failed). `/health` stays DB-free. Auth
+  handlers refuse with 503 when no session store is configured.
+- Session cookie is `ziflo_session` in dev and `__Host-ziflo_session` in
+  production (`ZIFLO_COOKIE_SECURE=1`); the OAuth state cookie is
+  `ziflo_oauth_state` / `__Host-ziflo_oauth_state`. A cookie missing `Secure`
+  is ignored by a production server.
+- Dev seeder is `backend/cmd/seed` (`make seed`). It refuses unless
+  `ZIFLO_ENV=dev`, `CI != true`, and `ZIFLO_SEED_PASSWORD` is set, then writes
+  a 24-hour session token to `backend/.seed-session` (mode 0600, never stdout).
 
 ### 6.4 Dashboards & alerts
 

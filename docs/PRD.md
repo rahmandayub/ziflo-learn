@@ -5,7 +5,7 @@
 | Project Name | Ziflo (Real-time AI Language Learning Companion)   |
 | Status       | Draft / Active                                     |
 | Author       | Pair Programming (User & Antigravity)              |
-| Last Updated | 2026-10-29                                         |
+| Last Updated | 2026-11-17                                         |
 
 ## Table of Contents
 
@@ -68,12 +68,15 @@ To prevent uncontrolled scope creep, development is split into three measured ph
 | P0 | Minimalist Voice Call UI | Connect/Disconnect buttons (Call/Hang Up), session status indicators (`idle`, `connecting`, `listening`, `speaking`), and a simple volume-level visualizer. |
 | P0 | Single-user `.env` Configuration | Gemini API key stored in the Go backend `.env` for faster development. |
 
-### 3.2. Phase 2 — User Onboarding, Auth & BYOK (Next)
+### 3.2. Phase 2 — User Onboarding, Auth & BYOK (In progress)
 
-- **P1 – BYOK (Bring Your Own Key)** — Input form for the user's Google AI Studio API key.
-- **P1 – Explicit Privacy & Data Consent** — Education modal and consent notice that the free Google AI Studio tier uses conversation data to train Google models.
-- **P1 – User Authentication** — Simple authentication (JWT/OAuth) to store user profiles and language preferences.
-- **P1 – Key Storage Security** — API key storage on the client (`localStorage`) or AES-256 encrypted in the database.
+> Status: authentication, sessions and Postgres persistence are **done**.
+> BYOK, the privacy/consent modal and encrypted key storage remain **deferred**.
+
+- **P1 – BYOK (Bring Your Own Key)** — ⬜ Deferred. Input form for the user's Google AI Studio API key.
+- **P1 – Explicit Privacy & Data Consent** — ⬜ Deferred. Education modal and consent notice that the free Google AI Studio tier uses conversation data to train Google models.
+- **P1 – User Authentication** — ✅ Done. Email+password and optional Google OAuth, cookie-backed sessions in Postgres (`__Host-ziflo_session` in production), per-user preferences and corrections, account deletion, and mandatory login before a call.
+- **P1 – Key Storage Security** — ⬜ Deferred. API key storage on the client (`localStorage`) or AES-256 encrypted in the database.
 
 ### 3.3. Phase 3 — Multimodal & Smart Learning HUD (Future)
 

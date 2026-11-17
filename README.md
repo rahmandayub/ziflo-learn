@@ -15,22 +15,66 @@ A "sidecar" second-model experiment was prototyped and rejected by product const
 
 ## Run
 
-```bash
-# Backend (needs GEMINI_API_KEY in backend/.env; see backend/.env.example)
-cd backend && go run ./cmd/server
+Login is mandatory: a call cannot start without an authenticated session cookie.
+The backend needs Postgres and `GEMINI_API_KEY` in `backend/.env` (copy from
+`backend/.env.example`).
 
-# Frontend
-npm run dev
+```bash
+cp backend/.env.example backend/.env   # then set GEMINI_API_KEY and ZIFLO_SEED_PASSWORD
+make db-up                             # start dev Postgres (docker compose) and wait for readiness
+make db-migrate                        # apply backend/migrations/*.sql to the dev DB
+make seed                              # create dev users (needs ZIFLO_SEED_PASSWORD; refuses CI)
+make dev                               # backend (:8080) + frontend (:3000)
 ```
+
+`make db-migrate` is a dev convenience; the Go server also applies migrations
+at startup. Migrations are in `backend/migrations/`.
+
+### Auth/session environment variables
+
+On top of `GEMINI_API_KEY`, the auth/session layer adds (all documented in
+`backend/.env.example`):
+
+- `ZIFLO_DATABASE_URL` — Postgres DSN (dev default
+  `postgres://ziflo:ziflo_dev_pw@localhost:5432/ziflo?sslmode=disable`).
+- `ZIFLO_ENV` — must be `dev` locally; anything else is production and
+  fail-closes at startup.
+- `ZIFLO_ALLOWED_ORIGINS` — canonical frontend origin allowlist (required
+  non-empty in production).
+- `ZIFLO_COOKIE_SECURE` — `1` in production; the secure session cookie uses
+  the `__Host-` prefix.
+- `ZIFLO_GOOGLE_CLIENT_ID`, `ZIFLO_GOOGLE_CLIENT_SECRET`,
+  `ZIFLO_GOOGLE_REDIRECT_URL` — optional Google OAuth. Unset means
+  `/auth/google/*` returns 503 and email+password still works.
+- `ZIFLO_SEED_PASSWORD` — password for the seeded dev users (required by
+  `make seed`; never committed).
+- Cost controls: `ZIFLO_DAILY_CALLS_PER_USER`, `ZIFLO_MAX_CALL_SECONDS`,
+  `ZIFLO_DAILY_CALL_MINUTES`, `ZIFLO_DAILY_CALLS_GLOBAL`.
+- `ZIFLO_REGISTER_PER_IP_PER_HOUR`, `ZIFLO_TRUSTED_PROXY_CIDR`,
+  `ZIFLO_ALLOW_NO_ORIGIN` — rate limiting / proxy / test-escape controls.
+
+### Seeded dev users
+
+`make seed` idempotently creates:
+
+- `dev@ziflo.local` — password login (password = `ZIFLO_SEED_PASSWORD`).
+- `dev.google@ziflo.local` — Google-only account; a fresh 24-hour session
+  token is written to `backend/.seed-session` (mode 0600, never stdout).
+
+Both get default preferences and three sample corrections.
 
 ## Tests
 
 ```bash
-cd backend && go test ./...
-npm test
+make test              # backend (race) + frontend
+npm run typecheck
+npm run build          # nuxt production build
+make check-keys && make check-models
+python3 tools/feedback-eval/gate.py
 ```
 
-`nuxt build` (via `npm run build`) is the production frontend build.
+Backend tests that touch the DB require `ZIFLO_TEST_DATABASE_URL` pointing at
+a migrated Postgres (they skip off-CI when it is unset).
 
 ## Benchmark fixtures
 
