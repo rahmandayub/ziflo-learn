@@ -11,10 +11,17 @@ nitro: {
   devProxy: {
     '/auth': { target: 'http://localhost:8080/auth', changeOrigin: true },
     '/me': { target: 'http://localhost:8080/me', changeOrigin: true },
-    '/ws/live': { target: 'ws://localhost:8080/ws/live', ws: true },
+    '/ws': { target: 'http://localhost:8080/ws', ws: true },
   },
 },
 ```
+
+> **Fix (follow-up, same day).** The committed spike first used key `/ws/live`
+> with target `ws://localhost:8080/ws/live`. The bare path worked, but any
+> query string 404'd (see Caveat below for the mechanism). The key was widened
+> to `/ws` → `http://localhost:8080/ws` so the stripped remainder (`/live?...`)
+> re-joins to the exact Go route. All rows in the table below were re-verified
+> against this final config.
 
 `Makefile` `dev-backend` exports `ZIFLO_ENV=dev` and
 `ZIFLO_ALLOWED_ORIGINS=http://localhost:3000`. The Go backend does not read the
@@ -35,15 +42,15 @@ yet) plus temporary upgrade logging were used, then **deleted before commit**
 |---|---|---|
 | 1 | `curl -i http://localhost:3000/auth/dev-cookie` | `200`, body `{"ok":true}`, `set-cookie: ziflo_session=spike-test-value; Path=/; HttpOnly; SameSite=Lax` — identical headers to direct `:8080` call; Go's security headers present, so the response came through the proxy from Go |
 | 2 | `curl -i http://localhost:3000/me/usage` | `404` with Go's `Cross-Origin-Resource-Policy: same-origin` headers — routed to Go (no `/me` routes exist yet), not answered by Nuxt |
-| 3 | node `ws` client → `ws://localhost:3000/ws/live`, `Origin: http://localhost:3000`, `Cookie: ziflo_session=spike-test-value` | `open` → `close 1000`; backend logged `[SERVER] New client connected` **and** `[SPIKE] ws upgrade cookie ziflo_session present=true len=16` — handshake reaches Go with the cookie intact, `ws: true` works |
+| 3 | node `ws` client → `ws://localhost:3000/ws/live?lang=English&level=Intermediate`, `Origin: http://localhost:3000`, `Cookie: ziflo_session=spike-test-value` | `open` → `close 1000`; backend logged `[SPIKE] … present=true len=16 query="lang=English&level=Intermediate"` **and** `[SERVER] New client connected … (lang: English, level: Intermediate …)` — handshake reaches Go with cookie **and** query params intact, `ws: true` works for the real app URL shape |
+| 3b | same client → bare `ws://localhost:3000/ws/live` | `open` → `close 1000`; no regression on the query-less shape |
 | 4 | `npm run build` | passes (`Build complete`); `devProxy` absent from `.output/server` (only pre-existing client-side `localhost:8080` WS fallback strings remain) |
 
-## Caveat for later tasks: WS URLs *with* a query string 404 through this proxy
+## Caveat (resolved): WS URLs *with* a query string 404'd under the first config
 
-`ws://localhost:3000/ws/live?lang=English&level=Intermediate` (the shape the
-app actually dials — `main.go` reads `lang/level/voice/persona/topic/style`
-from the query) returns `Unexpected server response: 404` and never reaches
-the Go handler (no server log line, no Gemini dial).
+The original key `/ws/live` → target `ws://localhost:8080/ws/live` passed the
+bare path but returned `Unexpected server response: 404` for
+`/ws/live?lang=English&level=Intermediate`, never reaching the Go handler.
 
 Root cause, read in `node_modules` (`nitropack@2.13.6` → `httpxy`): nitro
 strips the `/ws/live` prefix from `req.url` before proxying, then httpxy's
@@ -54,8 +61,9 @@ rejects. The bare path works because `joinURL` returns the base unchanged when
 the remainder is exactly `/`. HTTP entries are unaffected (`/auth/dev-cookie`
 → strip → `/dev-cookie` → join → `/auth/dev-cookie` — identity).
 
-This is out of scope for the spike (brief mandates the verbatim config and its
-verification used the bare path, which passes), but **every later FE/WS task
-must decide one**: e.g. backend trailing-slash-tolerant `/ws/live/` route, FE
-connecting without query params, or a proxy `rewrite` once Nitro supports one
-for upgrades. Do not silently assume `?lang=…` works through `:3000`.
+**Resolution (follow-up, same day):** key widened to `/ws` → target
+`http://localhost:8080/ws` (row 3 above re-verified against the final config).
+The remainder after stripping is `/live?...`, which re-joins to exactly
+`/ws/live?...`. No backend or FE change needed; no residual concern — the proxy
+now handles both the bare and query-string shapes the app dials
+(`app/composables/useLiveSession.ts` builds same-origin `/ws/live?params`).

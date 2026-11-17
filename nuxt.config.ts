@@ -67,7 +67,7 @@ export default defineNuxtConfig({
     devProxy: {
       '/auth': { target: 'http://localhost:8080/auth', changeOrigin: true },
       '/me': { target: 'http://localhost:8080/me', changeOrigin: true },
-      '/ws/live': { target: 'ws://localhost:8080/ws/live', ws: true },
+      '/ws': { target: 'http://localhost:8080/ws', ws: true },
     },
   },
 })
