@@ -82,7 +82,7 @@ Nuxt (useAuth) --HTTPS/HTTP--> Go std router
    Postgres (Docker container)
 ```
 
-- Go driver: `github.com/jackc/pgx/v5` (pool). Password hash: `golang.org/x/crypto/argon2` (argon2id, PHC string format). Google: `github.com/coreos/go-oidc/v3` + `golang.org/x/oauth2` — authorization code flow with `state`, `nonce`, and PKCE S256 (`oauth2.S256ChallengeOption` / `VerifierOption`; Google recommends PKCE even for confidential clients). The PKCE verifier and nonce live in the same signed state cookie, so there is one round-trip artifact to validate. The ID token is checked for `iss`, `aud`, `exp`, `nonce`, and `email_verified == true` before any email-based account linking.
+- Go driver: `github.com/jackc/pgx/v5` (pool). Password hash: `golang.org/x/crypto/argon2` (argon2id, PHC string format). Google: `github.com/coreos/go-oidc/v3` + `golang.org/x/oauth2` — authorization code flow with `state`, `nonce`, and PKCE S256 (`oauth2.S256ChallengeOption` / `VerifierOption`; Google recommends PKCE even for confidential clients). The PKCE verifier, nonce, and requested post-login view live in a **server-side one-time state store** (keyed by a random `state`, TTL 10 minutes); the cookie carries only `state` (prefix `__Host-` in prod), so the verifier never leaves the server and no signing key is needed. The ID token is checked for `iss`, `aud`, `exp`, `nonce`, and `email_verified == true` before any email-based account linking.
 - Migrations: plain `.sql` files under `backend/migrations/`, sequential,
   tracked in a `schema_migrations` table, applied by a small Go runner invoked
   from `main.go` at startup and from a `make db-migrate` target. No external
