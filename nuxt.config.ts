@@ -67,6 +67,10 @@ export default defineNuxtConfig({
     devProxy: {
       '/auth': { target: 'http://localhost:8080/auth', changeOrigin: true },
       '/me': { target: 'http://localhost:8080/me', changeOrigin: true },
+      // Key is '/ws', not '/ws/live': nitro strips the matched prefix and
+      // re-joins the remainder onto the target path, so a '/ws/live' key turns
+      // '/ws/live?lang=…' into upstream '/ws/live/?…' (trailing slash), which
+      // Go's exact '/ws/live' route rejects with 404. Do not narrow this key.
       '/ws': { target: 'http://localhost:8080/ws', ws: true },
     },
   },
