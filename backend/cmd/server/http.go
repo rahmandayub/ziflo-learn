@@ -41,6 +41,10 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
 	mux.Handle("GET /me/preferences", d.requireSession(d.handleGetPreferences))
 	mux.Handle("PUT /me/preferences", csrfGuard(d.requireSession(d.handlePutPreferences)))
+	mux.Handle("GET /me/corrections", d.requireSession(d.handleListCorrections))
+	mux.Handle("PUT /me/corrections", csrfGuard(d.requireSession(d.handlePutCorrections)))
+	mux.Handle("POST /me/corrections", csrfGuard(d.requireSession(d.handlePostCorrection)))
+	mux.Handle("DELETE /me/corrections/{id}", csrfGuard(d.requireSession(d.handleDeleteCorrection)))
 	// Google OAuth start/callback are top-level GET navigations (no
 	// X-Requested-With header possible); the cookie/query state binding is
 	// the CSRF control, so no csrfGuard here.
