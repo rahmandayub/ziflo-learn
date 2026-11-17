@@ -12,6 +12,7 @@ import {
   DISMISS_BASE,
   PREFERENCES_BASE,
   userKey,
+  userIDFromAuth,
   readLegacy,
   clearLegacy,
   readUserCorrections,
@@ -50,6 +51,20 @@ test('userKey namespaces every per-user key', () => {
   assert.equal(userKey(DISMISS_BASE, 'u1'), 'ziflo.correctionsImportDismissed.u1')
   assert.equal(userKey(PREFERENCES_BASE, 'u1'), 'ziflo.preferences.u1')
   assert.notEqual(userKey(CORRECTIONS_BASE, 'u1'), userKey(CORRECTIONS_BASE, 'u2'))
+})
+
+test('namespacing prefers the stable id over email when both are present', () => {
+  const user = {
+    id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+    email: 'learner@example.com',
+    name: 'Learner',
+  }
+  const key = userIDFromAuth(user)
+  assert.equal(key, user.id, 'the immutable UUID must win, so an email change cannot cross-wire caches')
+  assert.equal(userKey(CORRECTIONS_BASE, key), `ziflo.savedCorrections.${user.id}`)
+
+  // Email is only a fallback for caches written by earlier builds.
+  assert.equal(userIDFromAuth({ email: 'old@example.com' }), 'old@example.com')
 })
 
 test('readLegacy returns null when absent and items when present', () => {

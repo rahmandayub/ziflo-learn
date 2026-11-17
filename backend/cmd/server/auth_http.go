@@ -107,6 +107,7 @@ func validEmail(email string) bool {
 }
 
 type meUserJSON struct {
+	ID        string `json:"id"`
 	Email     string `json:"email"`
 	Name      string `json:"name"`
 	AvatarURL string `json:"avatar_url"`
@@ -145,6 +146,7 @@ func (d *appDeps) mePayload(ctx context.Context, user *auth.User) (*meResponse, 
 		HasPassword:         user.HasPassword,
 		CorrectionsMigrated: migrated,
 	}
+	out.User.ID = user.ID.String()
 	out.User.Email = user.Email
 	out.User.Name = user.Name
 	out.User.AvatarURL = user.AvatarURL

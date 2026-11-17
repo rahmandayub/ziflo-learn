@@ -51,8 +51,14 @@ export function userKey(base: string, userID: string): string {
 }
 
 /**
- * Stable per-account identifier for namespacing. /auth/me currently exposes
- * email (unique per account); a real id is preferred if the backend adds one.
+ * Stable per-account identifier for localStorage namespacing.
+ *
+ * `/auth/me` returns `user.id` (the account's immutable UUID); it MUST win so
+ * that changing the email can neither orphan the cache nor cross-wire one
+ * account's corrections into another's. `email` is kept ONLY as the final
+ * fallback for data already stored under an email key by earlier builds —
+ * every new key is written under the id once present. The `user_id`/`userID`
+ * aliases are tolerated for compatibility with other identity payloads.
  */
 export function userIDFromAuth(user: unknown): string {
   if (!user || typeof user !== 'object') return ''

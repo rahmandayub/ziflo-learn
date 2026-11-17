@@ -178,6 +178,45 @@ func TestRegisterLoginLogout(t *testing.T) {
 	}
 }
 
+// The FE namespaces its localStorage by user.id. /auth/me must expose the
+// stable UUID (not just email) so an email change cannot orphan or cross-wire
+// cached corrections.
+func TestMeReturnsStableUserID(t *testing.T) {
+	store, h := authTestSetup(t)
+
+	rr := doAuthRequest(t, h, http.MethodPost, "/auth/register",
+		`{"email":"stable-id@example.com","password":"correct horse battery staple"}`, nil, true)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("register = %d, want 201 (body %q)", rr.Code, rr.Body.String())
+	}
+	cookie := sessionCookieFrom(t, rr)
+
+	want, err := store.GetUserByEmail(context.Background(), "stable-id@example.com")
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+
+	rr = doAuthRequest(t, h, http.MethodGet, "/auth/me", "", cookie, false)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("me = %d, want 200 (body %q)", rr.Code, rr.Body.String())
+	}
+	var me struct {
+		User struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+		} `json:"user"`
+	}
+	if err := json.NewDecoder(rr.Body).Decode(&me); err != nil {
+		t.Fatalf("me body: %v", err)
+	}
+	if me.User.ID != want.ID.String() {
+		t.Fatalf("me user.id = %q, want stable UUID %q", me.User.ID, want.ID.String())
+	}
+	if me.User.Email != "stable-id@example.com" {
+		t.Fatalf("me user.email = %q, want stable-id@example.com", me.User.Email)
+	}
+}
+
 func TestRegisterDuplicateIsGeneric(t *testing.T) {
 	_, h := authTestSetup(t)
 
