@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 
 	"ziflo/backend/internal/auth"
@@ -16,11 +17,16 @@ import (
 
 // appDeps carries the handler dependencies. store is nil only in unit tests
 // that never touch auth; production startup always sets it (Task 13 owns the
-// fail-closed refusal, until then main.go warns and continues).
+// fail-closed refusal, until then main.go warns and continues). limiter, sem
+// and trusted are always set by newHandler; the nil guards in the handlers
+// only protect hypothetical direct appDeps constructions in tests.
 type appDeps struct {
 	cfg     *config.Config
 	store   *auth.Store
 	metrics *obs.ZifloMetrics
+	limiter *auth.Limiter
+	sem     auth.Semaphore
+	trusted []*net.IPNet
 }
 
 // routes registers the session-auth endpoints. Called from newHandler after
@@ -38,6 +44,13 @@ func httpError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+}
+
+// rateLimited writes the 429 JSON error for exhausted auth rate-limit
+// buckets and a full argon2 semaphore. Same {"code","message"} shape as
+// every other API error; the copy stays generic on purpose.
+func rateLimited(w http.ResponseWriter) {
+	httpError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 }
 
 // decodeJSON reads at most bodyCapBytes+1 bytes and unmarshals into dst.

@@ -20,6 +20,11 @@ func testCfg() *config.Config {
 		WSIdleTimeout:    5 * time.Second,
 		MaxSessionsPerIP: 8,
 		MaxTotalSessions: 8,
+		// Handler tests exercise validation/concurrency, not rate limits:
+		// the race test alone registers 8 times from one IP. The limits
+		// themselves are covered by the auth unit tests and the dedicated
+		// 429 tests below with their own low-limit configs.
+		RegisterPerIPPerHour: 1000,
 	}
 }
 

@@ -164,6 +164,28 @@ func (d *appDeps) handleRegister(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
 		return
 	}
+	// Rate limits run before any body work: per-IP 10/min over all attempts,
+	// then the per-IP register N/hour bucket. Both consume on every call.
+	ip := auth.ClientIP(r, d.trusted)
+	if d.limiter != nil {
+		if !d.limiter.Allow(ip) {
+			rateLimited(w)
+			return
+		}
+		if !d.limiter.AllowRegister(ip) {
+			rateLimited(w)
+			return
+		}
+	}
+	// Argon2id is CPU/memory-hungry: at most 4 concurrent hash calls,
+	// excess demand is 429, never an unbounded queue.
+	if d.sem != nil {
+		if err := d.sem.Acquire(r.Context()); err != nil {
+			rateLimited(w)
+			return
+		}
+		defer d.sem.Release()
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -215,6 +237,12 @@ func (d *appDeps) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
 		return
 	}
+	// Per-IP 10/min over all attempts, checked before any body work.
+	ip := auth.ClientIP(r, d.trusted)
+	if d.limiter != nil && !d.limiter.Allow(ip) {
+		rateLimited(w)
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -226,6 +254,23 @@ func (d *appDeps) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !validEmail(email) || req.Password == "" {
 		httpError(w, http.StatusBadRequest, "validation_failed", "invalid email or password")
 		return
+	}
+	// Per-(IP,email) 5/15min over FAILED logins only: checked before the
+	// argon2 pass so a locked pair is rejected without burning CPU. The slot
+	// is consumed optimistically and cleared by RecordLoginSuccess below, so
+	// net effect counts failures, never successes.
+	if d.limiter != nil && !d.limiter.AllowLogin(ip, email) {
+		rateLimited(w)
+		return
+	}
+	// Argon2id is CPU/memory-hungry (including the dummy pass for unknown
+	// emails): at most 4 concurrent verifies, excess demand is 429.
+	if d.sem != nil {
+		if err := d.sem.Acquire(r.Context()); err != nil {
+			rateLimited(w)
+			return
+		}
+		defer d.sem.Release()
 	}
 	const invalid = "invalid email or password"
 	user, err := d.store.GetUserByEmail(r.Context(), email)
@@ -255,6 +300,11 @@ func (d *appDeps) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !auth.VerifyPassword(hash, req.Password) {
 		httpError(w, http.StatusUnauthorized, "invalid_credentials", invalid)
 		return
+	}
+	// Proven login: wipe the pair's failure history so successes never
+	// accumulate toward a lockout.
+	if d.limiter != nil {
+		d.limiter.RecordLoginSuccess(ip, email)
 	}
 	d.finishAuth(w, r, user, http.StatusOK)
 }

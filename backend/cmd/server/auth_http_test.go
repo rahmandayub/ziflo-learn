@@ -194,7 +194,12 @@ func TestRegisterDuplicateIsGeneric(t *testing.T) {
 		t.Fatalf("second register code = %q, want validation_failed", got)
 	}
 
-	// Concurrent duplicates must converge on 201-once/rest-400, never 500.
+	// Concurrent duplicates must converge on 201-once, never 500. Losers read
+	// 400 validation_failed (unique-violation mapped generic, Task 5) or 429
+	// rate_limited when the 6 racers exceed the argon2 semaphore cap of 4
+	// (Task 6 backpressure: excess demand is rejected, never queued). The
+	// 429-vs-400 split is timing-dependent, so only the 201-once invariant,
+	// the code-per-status pairing, and never-500 are pinned.
 	// Workers never touch testing.T: each posts its outcome to a buffered
 	// channel and every assertion runs on the test goroutine after wg.Wait.
 	const racers = 6
@@ -211,7 +216,7 @@ func TestRegisterDuplicateIsGeneric(t *testing.T) {
 			defer wg.Done()
 			rr := serveAuthRequest(h, http.MethodPost, "/auth/register", raceBody, nil, true)
 			res := raceResult{status: rr.Code}
-			if rr.Code == http.StatusBadRequest {
+			if rr.Code == http.StatusBadRequest || rr.Code == http.StatusTooManyRequests {
 				var payload map[string]any
 				if err := json.NewDecoder(rr.Body).Decode(&payload); err == nil {
 					res.code, _ = payload["code"].(string)
@@ -222,7 +227,7 @@ func TestRegisterDuplicateIsGeneric(t *testing.T) {
 	}
 	wg.Wait()
 	close(results)
-	var created, rejected int
+	var created, rejected, throttled int
 	for res := range results {
 		switch res.status {
 		case http.StatusCreated:
@@ -232,12 +237,18 @@ func TestRegisterDuplicateIsGeneric(t *testing.T) {
 			if res.code != "validation_failed" {
 				t.Errorf("concurrent register code = %q, want validation_failed", res.code)
 			}
+		case http.StatusTooManyRequests:
+			throttled++
+			if res.code != "rate_limited" {
+				t.Errorf("concurrent register code = %q, want rate_limited", res.code)
+			}
 		default:
-			t.Errorf("concurrent register = %d, want only 201 or 400 (never 500)", res.status)
+			t.Errorf("concurrent register = %d, want only 201, 400 or 429 (never 500)", res.status)
 		}
 	}
-	if created != 1 || rejected != racers-1 {
-		t.Fatalf("concurrent register: %d created + %d rejected, want 1 + %d", created, rejected, racers-1)
+	if created != 1 || rejected+throttled != racers-1 {
+		t.Fatalf("concurrent register: %d created + %d rejected + %d throttled, want 1 + %d",
+			created, rejected, throttled, racers-1)
 	}
 }
 
@@ -277,5 +288,91 @@ func TestCSRFHeaderRequired(t *testing.T) {
 	rr = doAuthRequest(t, h, http.MethodPost, "/auth/logout", "", cookie, true)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("logout with X-Requested-With = %d, want 204", rr.Code)
+	}
+}
+
+// The register bucket is enforced through the handler: with a limit of 1
+// per hour the second registration from the same IP is 429 rate_limited
+// (generic copy, JSON shape), not a validation or server error.
+func TestRegisterRateLimited(t *testing.T) {
+	store, _ := authTestSetup(t)
+	cfg := testCfg()
+	cfg.RegisterPerIPPerHour = 1
+	h := newHandler(cfg, nil, store)
+
+	first := `{"email":"rl1@example.com","password":"correct horse battery staple"}`
+	if rr := doAuthRequest(t, h, http.MethodPost, "/auth/register", first, nil, true); rr.Code != http.StatusCreated {
+		t.Fatalf("first register = %d, want 201 (body %q)", rr.Code, rr.Body.String())
+	}
+	second := `{"email":"rl2@example.com","password":"correct horse battery staple"}`
+	rr := doAuthRequest(t, h, http.MethodPost, "/auth/register", second, nil, true)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("second register = %d, want 429 (body %q)", rr.Code, rr.Body.String())
+	}
+	if got := errorCode(t, rr); got != "rate_limited" {
+		t.Fatalf("register 429 code = %q, want rate_limited", got)
+	}
+}
+
+// The per-(IP,email) failure bucket is enforced through the handler: 5
+// failed logins read 401 invalid_credentials (copy unchanged), the 6th is
+// 429 rate_limited without ever reaching the password check.
+func TestLoginFailureLockout(t *testing.T) {
+	store, _ := authTestSetup(t)
+	h := newHandler(testCfg(), nil, store)
+
+	reg := `{"email":"lock@example.com","password":"correct horse battery staple"}`
+	if rr := doAuthRequest(t, h, http.MethodPost, "/auth/register", reg, nil, true); rr.Code != http.StatusCreated {
+		t.Fatalf("register = %d, want 201 (body %q)", rr.Code, rr.Body.String())
+	}
+	bad := `{"email":"lock@example.com","password":"wrong password wrong!!"}`
+	for i := 0; i < 5; i++ {
+		rr := doAuthRequest(t, h, http.MethodPost, "/auth/login", bad, nil, true)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d = %d, want 401", i+1, rr.Code)
+		}
+		if got := errorCode(t, rr); got != "invalid_credentials" {
+			t.Fatalf("failure %d code = %q, want invalid_credentials", i+1, got)
+		}
+	}
+	rr := doAuthRequest(t, h, http.MethodPost, "/auth/login", bad, nil, true)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th failure = %d, want 429", rr.Code)
+	}
+	if got := errorCode(t, rr); got != "rate_limited" {
+		t.Fatalf("lockout code = %q, want rate_limited", got)
+	}
+}
+
+// A successful login clears the pair's failure history through the handler:
+// 3 failures, a success, then 4 more failures are all answered (401/200)
+// instead of locking at 5 cumulative.
+func TestLoginSuccessResetsFailures(t *testing.T) {
+	store, _ := authTestSetup(t)
+	h := newHandler(testCfg(), nil, store)
+
+	const good = `{"email":"reset@example.com","password":"correct horse battery staple"}`
+	if rr := doAuthRequest(t, h, http.MethodPost, "/auth/register", good, nil, true); rr.Code != http.StatusCreated {
+		t.Fatalf("register = %d, want 201 (body %q)", rr.Code, rr.Body.String())
+	}
+	const bad = `{"email":"reset@example.com","password":"wrong password wrong!!"}`
+	for i := 0; i < 3; i++ {
+		if rr := doAuthRequest(t, h, http.MethodPost, "/auth/login", bad, nil, true); rr.Code != http.StatusUnauthorized {
+			t.Fatalf("pre-success failure %d = %d, want 401", i+1, rr.Code)
+		}
+	}
+	if rr := doAuthRequest(t, h, http.MethodPost, "/auth/login", good, nil, true); rr.Code != http.StatusOK {
+		t.Fatalf("correct login = %d, want 200 (body %q)", rr.Code, rr.Body.String())
+	}
+	// Four post-success failures must all read 401: without the reset the
+	// 6th cumulative failure would already be 429.
+	for i := 0; i < 4; i++ {
+		rr := doAuthRequest(t, h, http.MethodPost, "/auth/login", bad, nil, true)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("post-success failure %d = %d, want 401 (reset broken?)", i+1, rr.Code)
+		}
+		if got := errorCode(t, rr); got != "invalid_credentials" {
+			t.Fatalf("post-success failure %d code = %q, want invalid_credentials", i+1, got)
+		}
 	}
 }

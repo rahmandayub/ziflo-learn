@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -238,6 +240,36 @@ func LoadConfig() *Config {
 		AllowNoOrigin:        boolEnv("ZIFLO_ALLOW_NO_ORIGIN"),
 		SeedPassword:         os.Getenv("ZIFLO_SEED_PASSWORD"),
 	}
+}
+
+// ParseTrustedProxyCIDR parses ZIFLO_TRUSTED_PROXY_CIDR into the networks
+// allowed to supply X-Forwarded-For for clientIP. Empty means direct
+// connections only (no proxy trusted). A comma-separated list is accepted.
+// ANY unparsable entry is an error: startup must halt fail-closed (wired in
+// main by Task 13), never silently fall back to direct-peer mode.
+func ParseTrustedProxyCIDR(raw string) ([]*net.IPNet, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var out []*net.IPNet
+	for _, part := range strings.Split(trimmed, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		_, ipNet, err := net.ParseCIDR(p)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", p, err)
+		}
+		out = append(out, ipNet)
+	}
+	return out, nil
+}
+
+// TrustedProxies parses c.TrustedProxyCIDR (see ParseTrustedProxyCIDR).
+func (c *Config) TrustedProxies() ([]*net.IPNet, error) {
+	return ParseTrustedProxyCIDR(c.TrustedProxyCIDR)
 }
 
 // splitOrigins splits a comma-separated origin list.

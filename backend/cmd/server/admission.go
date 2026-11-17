@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/obs"
 )
@@ -34,6 +35,7 @@ const (
 type admission struct {
 	cfg      *config.Config
 	upgrader websocket.Upgrader
+	trusted  []*net.IPNet
 
 	mu    sync.Mutex
 	perIP map[string]int
@@ -41,7 +43,15 @@ type admission struct {
 }
 
 func newAdmission(cfg *config.Config) *admission {
-	a := &admission{cfg: cfg, perIP: make(map[string]int)}
+	// An unparsable CIDR must halt startup fail-closed; that refusal belongs
+	// to Task 13. Until it lands, log loudly and ignore X-Forwarded-For
+	// (direct-peer mode) rather than failing open.
+	trusted, err := cfg.TrustedProxies()
+	if err != nil {
+		log.Printf("[SERVER] invalid ZIFLO_TRUSTED_PROXY_CIDR: %v; ignoring X-Forwarded-For until configured", err)
+		trusted = nil
+	}
+	a := &admission{cfg: cfg, perIP: make(map[string]int), trusted: trusted}
 	a.upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
 			origin := r.Header.Get("Origin")
@@ -69,7 +79,7 @@ func (a *admission) admit(w http.ResponseWriter, r *http.Request) (*websocket.Co
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil, nil, false
 	}
-	ip := clientIP(r)
+	ip := a.clientIP(r)
 	if !a.reserve(ip) {
 		http.Error(w, "too many sessions", http.StatusTooManyRequests)
 		return nil, nil, false
@@ -134,15 +144,12 @@ func (a *admission) release(ip string) {
 	}
 }
 
-// clientIP uses the transport peer address. Forwarded headers are deliberately
-// ignored: trusting them without a known proxy chain would let one peer claim
-// unlimited identities.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+// clientIP resolves the peer address through the trusted-proxy chain when
+// one is configured. Without it a reverse proxy collapses every user onto
+// one IP, breaking the per-IP admission caps (and the auth rate limits,
+// which use the same rule via appDeps). See auth.ClientIP.
+func (a *admission) clientIP(r *http.Request) string {
+	return auth.ClientIP(r, a.trusted)
 }
 
 // clientTokenOK enforces the optional shared client token. Empty means the

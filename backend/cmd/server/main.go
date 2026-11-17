@@ -27,7 +27,22 @@ import (
 // Task 13 fail-closed checks land — until then a missing URL only warns).
 func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
 	adm := newAdmission(cfg)
-	deps := &appDeps{cfg: cfg, store: store, metrics: metrics}
+	// An unparsable trusted-proxy CIDR must halt startup fail-closed; that
+	// refusal belongs to Task 13. Until it lands, log loudly and ignore
+	// X-Forwarded-For (direct-peer mode) rather than failing open.
+	trusted, err := cfg.TrustedProxies()
+	if err != nil {
+		log.Printf("[SERVER] invalid ZIFLO_TRUSTED_PROXY_CIDR: %v; ignoring X-Forwarded-For until configured", err)
+		trusted = nil
+	}
+	deps := &appDeps{
+		cfg:     cfg,
+		store:   store,
+		metrics: metrics,
+		limiter: auth.NewLimiter(cfg.RegisterPerIPPerHour),
+		sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
+		trusted: trusted,
+	}
 	mux := http.NewServeMux()
 
 	// Prometheus scrape. Behind an optional bearer token; still best mounted
