@@ -43,6 +43,14 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
 		trusted: trusted,
 	}
+	// Google OAuth shares the store, the per-IP limiter bucket family, and
+	// the trusted-proxy nets. Its state store is per-process (in-memory,
+	// design §7); provider calls stay lazy so handler construction never
+	// touches the network.
+	deps.oauth = auth.NewOAuth(store, auth.NewStateStore(),
+		cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL, cfg.CookieSecure)
+	deps.oauth.Limiter = deps.limiter
+	deps.oauth.Trusted = deps.trusted
 	mux := http.NewServeMux()
 
 	// Prometheus scrape. Behind an optional bearer token; still best mounted

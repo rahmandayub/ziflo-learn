@@ -26,14 +26,11 @@ const authBodyCapBytes = 16 * 1024
 // path with a counting stub.
 var dummyVerify = auth.DummyVerify
 
-// sessionCookieName returns the session cookie name: the __Host- prefix in
-// production (CookieSecure), which forces Secure, no Domain, and Path=/,
-// and the plain name in dev where __Host- is rejected on http://localhost.
+// sessionCookieName is the single server-side reader of the session cookie
+// name rule; auth.SessionCookieName is the source of truth shared with the
+// OAuth callback, which must set the same cookie or the login breaks.
 func sessionCookieName(cfg *config.Config) string {
-	if cfg.CookieSecure {
-		return "__Host-ziflo_session"
-	}
-	return "ziflo_session"
+	return auth.SessionCookieName(cfg.CookieSecure)
 }
 
 // setSessionCookie writes the session cookie: HttpOnly, SameSite=Lax
@@ -360,4 +357,26 @@ func (d *appDeps) handleMe(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// handleGoogleStart delegates to the OAuth handler: server-side one-time
+// state, PKCE S256, state-only cookie, redirect to Google. Unconfigured
+// Google env vars answer 503 oauth_not_configured (email+password unaffected).
+func (d *appDeps) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
+	if d.oauth == nil {
+		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
+		return
+	}
+	d.oauth.Start(w, r)
+}
+
+// handleGoogleCallback delegates to the OAuth handler: cookie/query state
+// binding, one-time consume, code exchange, ID-token verification, and
+// account create/link with a session redirect to /.
+func (d *appDeps) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if d.oauth == nil {
+		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
+		return
+	}
+	d.oauth.Callback(w, r)
 }

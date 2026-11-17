@@ -19,7 +19,9 @@ import (
 // that never touch auth; production startup always sets it (Task 13 owns the
 // fail-closed refusal, until then main.go warns and continues). limiter, sem
 // and trusted are always set by newHandler; the nil guards in the handlers
-// only protect hypothetical direct appDeps constructions in tests.
+// only protect hypothetical direct appDeps constructions in tests. oauth is
+// always set by newHandler (sharing the limiter and trusted nets); its own
+// nil guard answers 503.
 type appDeps struct {
 	cfg     *config.Config
 	store   *auth.Store
@@ -27,6 +29,7 @@ type appDeps struct {
 	limiter *auth.Limiter
 	sem     auth.Semaphore
 	trusted []*net.IPNet
+	oauth   *auth.OAuth
 }
 
 // routes registers the session-auth endpoints. Called from newHandler after
@@ -36,6 +39,11 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("POST /auth/login", csrfGuard(http.HandlerFunc(d.handleLogin)))
 	mux.Handle("POST /auth/logout", csrfGuard(d.requireSession(d.handleLogout)))
 	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
+	// Google OAuth start/callback are top-level GET navigations (no
+	// X-Requested-With header possible); the cookie/query state binding is
+	// the CSRF control, so no csrfGuard here.
+	mux.Handle("GET /auth/google/start", http.HandlerFunc(d.handleGoogleStart))
+	mux.Handle("GET /auth/google/callback", http.HandlerFunc(d.handleGoogleCallback))
 }
 
 // httpError writes the JSON error shape. code is the machine-readable token

@@ -291,6 +291,22 @@ func TestCSRFHeaderRequired(t *testing.T) {
 	}
 }
 
+// Unconfigured Google env vars answer 503 oauth_not_configured through the
+// full handler (testCfg sets no ZIFLO_GOOGLE_*); email+password is unaffected.
+func TestGoogleRoutesUnconfiguredThroughHandler(t *testing.T) {
+	_, h := authTestSetup(t)
+
+	for _, path := range []string{"/auth/google/start", "/auth/google/callback?state=x&code=y"} {
+		rr := doAuthRequest(t, h, http.MethodGet, path, "", nil, false)
+		if rr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("GET %s = %d, want 503 (body %q)", path, rr.Code, rr.Body.String())
+		}
+		if got := errorCode(t, rr); got != "oauth_not_configured" {
+			t.Fatalf("GET %s code = %q, want oauth_not_configured", path, got)
+		}
+	}
+}
+
 // The register bucket is enforced through the handler: with a limit of 1
 // per hour the second registration from the same IP is 429 rate_limited
 // (generic copy, JSON shape), not a validation or server error.
