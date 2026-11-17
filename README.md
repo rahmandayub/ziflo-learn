@@ -36,7 +36,9 @@ On top of `GEMINI_API_KEY`, the auth/session layer adds (all documented in
 `backend/.env.example`):
 
 - `ZIFLO_DATABASE_URL` — Postgres DSN (dev default
-  `postgres://ziflo:ziflo_dev_pw@localhost:5432/ziflo?sslmode=disable`).
+  `postgres://ziflo:ziflo_dev_pw@localhost:5433/ziflo?sslmode=disable`; the
+  compose file publishes on host port 5433 so it does not collide with a
+  Postgres already listening on 5432).
 - `ZIFLO_ENV` — must be `dev` locally; anything else is production and
   fail-closes at startup.
 - `ZIFLO_ALLOWED_ORIGINS` — canonical frontend origin allowlist (required

@@ -6,8 +6,11 @@
 services:
   db:
     image: postgres:16-alpine
+    # Host port 5433: 5432 is commonly taken by another local Postgres
+    # instance. Container-internal port stays 5432; only the host mapping
+    # changes, so keep ZIFLO_DATABASE_URL in sync (see backend/.env.example).
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_DB: ziflo
       POSTGRES_USER: ziflo
