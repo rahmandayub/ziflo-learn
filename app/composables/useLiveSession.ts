@@ -241,6 +241,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   config_missing_key: 'The tutor service is not configured. Please contact support.',
   session_max_lifetime: 'Session time limit reached. Please start a new call.',
   internal: 'Something went wrong. Please restart the call.',
+  auth_required: 'Please sign in to continue.',
+  invalid_credentials: 'That email or password is incorrect.',
 }
 
 /** Resolve a server error code to user-safe copy. */

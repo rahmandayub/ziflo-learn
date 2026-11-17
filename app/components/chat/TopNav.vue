@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, toRef } from 'vue'
 import type { ConversationState } from '~/composables/useLiveSession'
+import { useLiveSession } from '~/composables/useLiveSession'
+import { useAuth } from '~/composables/useAuth'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { useScreenState } from '~/composables/useScreenState'
 import { phaseLabel, phaseDot, type SessionPhase } from '~/utils/sessionPhase'
@@ -79,10 +81,23 @@ const confirmEnd = () => {
 const cancelEnd = () => {
   showConfirmEnd.value = false
 }
+
+const auth = useAuth()
+const { endCall, clearMessages } = useLiveSession()
+
+const onLogout = async () => {
+  showConfirmEnd.value = false
+  endCall()
+  clearMessages()
+  await auth.logout()
+}
 </script>
 
 <template>
-  <header class="w-full shrink-0 z-40 bg-canvas px-4 py-3 sm:px-10 sm:py-5 border-b border-border/40 select-none pt-[max(0.75rem,env(safe-area-inset-top))]">
+  <header
+    v-if="auth.state.value === 'ready'"
+    class="w-full shrink-0 z-40 bg-canvas px-4 py-3 sm:px-10 sm:py-5 border-b border-border/40 select-none pt-[max(0.75rem,env(safe-area-inset-top))]"
+  >
     <div class="w-full flex items-center justify-between gap-2">
       <!-- Left Zone: Brand Logo (desktop) + Kai Avatar Identity + Status -->
       <div class="flex items-center space-x-2 sm:space-x-3 min-w-0 flex-1">
@@ -115,6 +130,21 @@ const cancelEnd = () => {
 
       <!-- Right Zone: Saved Corrections & End / Exit Pill Button -->
       <div class="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
+        <button
+          id="logoutBtn"
+          type="button"
+          class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
+          title="Sign out"
+          aria-label="Sign out"
+          @click="onLogout"
+        >
+          <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+        </button>
+
         <button
           id="topSavedBtn"
           type="button"

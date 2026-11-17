@@ -93,6 +93,34 @@ const en: Messages = {
   'error.backToStart': 'Back to Start',
   'error.details': 'Details',
   'error.offline.retryHint': 'Retry now, or stay — we reconnect when you are back online.',
+
+  // --- Auth (login / register / Google) -----------------------------------
+  'auth.loginTab': 'Sign in',
+  'auth.registerTab': 'Create account',
+  'auth.nameLabel': 'Name (optional)',
+  'auth.emailLabel': 'Email',
+  'auth.passwordLabel': 'Password',
+  'auth.loginSubmit': 'Sign in',
+  'auth.registerSubmit': 'Create account',
+  'auth.googleButton': 'Continue with Google',
+  'auth.googleDivider': 'or',
+  'auth.switchToRegister': "New here? Create an account",
+  'auth.switchToLogin': 'Already have an account? Sign in',
+  'auth.privacyHint': 'Your practice stays private to your account.',
+  'authRequired': 'Please sign in to continue.',
+  'invalid_credentials': 'That email or password is incorrect.',
+  'auth.loginFailed': 'Could not sign in. Please try again.',
+  'auth.registerFailed': 'Could not create your account. Please try again.',
+  'auth.preferencesFailed': 'Could not save your preferences. Please try again.',
+  'auth.invalidEmail': 'Please enter a valid email address.',
+  'auth.invalidPassword': 'Password must be between 10 and 128 characters.',
+  'auth.dismissNotice': 'Dismiss notice',
+  'auth.working': 'Please wait…',
+  // One-time notices driven by query hints on the Google redirect.
+  'auth.linkedPasswordCleared':
+    'Password login for this email was disabled because the account was linked to Google. Use Continue with Google from now on.',
+  'auth.reauthMismatch':
+    'That confirmation was started by a different account. Sign in again to continue.',
 }
 
 const catalogues: Record<string, Messages> = { en }

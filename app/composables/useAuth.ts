@@ -1,0 +1,239 @@
+import { ref, type Ref } from 'vue'
+import { t } from '../utils/i18n.ts'
+
+export type AuthState = 'loading' | 'loggedOut' | 'ready'
+
+export interface AuthUser {
+  email?: string
+  name?: string
+  avatar_url?: string
+  [key: string]: unknown
+}
+
+export interface AuthPreferences {
+  target_language?: string
+  level?: string
+  voice?: string
+  persona?: string
+  style_suggestions?: boolean
+  [key: string]: unknown
+}
+
+export interface AuthFetchResponse {
+  ok: boolean
+  status: number
+  json(): Promise<unknown>
+}
+
+export type AuthFetch = (url: string, init?: RequestInit) => Promise<AuthFetchResponse>
+
+export interface AuthControllerDeps {
+  fetchFn?: AuthFetch
+  location?: { search?: string; pathname?: string; assign?: (url: string) => void }
+  history?: { replaceState: (data: unknown, unused: string, url: string) => void }
+  autoBoot?: boolean
+}
+
+export interface AuthHints {
+  linkedPasswordCleared: boolean
+  reauthMismatch: boolean
+  cleanedSearch: string
+}
+
+const AUTH_HEADERS: Record<string, string> = {
+  'X-Requested-With': 'Ziflo',
+  Accept: 'application/json',
+  'Content-Type': 'application/json',
+}
+
+export function consumeAuthHints(
+  search: string,
+  onClean?: (cleanedSearch: string) => void
+): AuthHints {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  const linkedPasswordCleared = params.get('linked_password_cleared') === '1'
+  const reauthMismatch = params.get('reauth_mismatch') === '1'
+  if (!linkedPasswordCleared && !reauthMismatch) {
+    return { linkedPasswordCleared, reauthMismatch, cleanedSearch: search }
+  }
+  params.delete('linked_password_cleared')
+  params.delete('reauth_mismatch')
+  const rest = params.toString()
+  const cleanedSearch = rest ? `?${rest}` : ''
+  if (onClean) onClean(cleanedSearch)
+  return { linkedPasswordCleared, reauthMismatch, cleanedSearch }
+}
+
+export function createAuthController(deps: AuthControllerDeps = {}) {
+  const fetchFn: AuthFetch =
+    deps.fetchFn ??
+    ((url, init) => globalThis.fetch(url, init) as unknown as Promise<AuthFetchResponse>)
+  const loc = deps.location ?? (typeof window !== 'undefined' ? window.location : undefined)
+
+  const state: Ref<AuthState> = ref<AuthState>('loading')
+  const user: Ref<AuthUser | null> = ref<AuthUser | null>(null)
+  const preferences: Ref<AuthPreferences> = ref<AuthPreferences>({})
+  const error = ref('')
+  const notice = ref('')
+  const hasGoogle = ref(false)
+  const hasPassword = ref(false)
+  const correctionsMigrated = ref(false)
+
+  const request = async (
+    url: string,
+    init?: RequestInit
+  ): Promise<{ res: AuthFetchResponse; payload: Record<string, unknown> | null }> => {
+    try {
+      const res = await fetchFn(url, {
+        ...init,
+        headers: { ...AUTH_HEADERS, ...(init?.headers ?? {}) },
+      })
+      let payload: Record<string, unknown> | null = null
+      try {
+        payload = (await res.json()) as Record<string, unknown> | null
+      } catch {
+        payload = null
+      }
+      return { res, payload }
+    } catch {
+      return {
+        res: { ok: false, status: 0, json: async () => null },
+        payload: null,
+      }
+    }
+  }
+
+  const clearIdentity = () => {
+    user.value = null
+    preferences.value = {}
+    hasGoogle.value = false
+    hasPassword.value = false
+    correctionsMigrated.value = false
+  }
+
+  const refresh = async (): Promise<boolean> => {
+    const { res, payload } = await request('/auth/me', { method: 'GET' })
+    if (res.ok) {
+      user.value = (payload?.user as AuthUser) ?? null
+      preferences.value = (payload?.preferences as AuthPreferences) ?? {}
+      hasGoogle.value = payload?.hasGoogle === true
+      hasPassword.value = payload?.hasPassword === true
+      correctionsMigrated.value = payload?.correctionsMigrated === true
+      state.value = 'ready'
+      error.value = ''
+      return true
+    }
+    state.value = 'loggedOut'
+    clearIdentity()
+    error.value = res.status === 401 ? t('authRequired') : ''
+    return false
+  }
+
+  const login = async (email: string, password: string): Promise<boolean> => {
+    error.value = ''
+    const { res, payload } = await request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    })
+    if (!res.ok) {
+      error.value =
+        payload?.code === 'invalid_credentials' ? t('invalid_credentials') : t('auth.loginFailed')
+      return false
+    }
+    return refresh()
+  }
+
+  const register = async (name: string, email: string, password: string): Promise<boolean> => {
+    error.value = ''
+    const { res } = await request('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, ...(name ? { name } : {}) }),
+    })
+    if (!res.ok) {
+      error.value = t('auth.registerFailed')
+      return false
+    }
+    return refresh()
+  }
+
+  const loginWithGoogle = (returnView?: 'delete-account') => {
+    const url = `/auth/google/start${returnView ? `?return=${encodeURIComponent(returnView)}` : ''}`
+    if (loc && typeof loc.assign === 'function') {
+      loc.assign(url)
+      return
+    }
+    if (typeof window !== 'undefined') window.location.assign(url)
+  }
+
+  const logout = async (): Promise<void> => {
+    await request('/auth/logout', { method: 'POST' })
+    state.value = 'loggedOut'
+    clearIdentity()
+    error.value = ''
+  }
+
+  const updatePreferences = async (patch: AuthPreferences): Promise<boolean> => {
+    const { res, payload } = await request('/me/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    })
+    if (!res.ok) {
+      error.value = t('auth.preferencesFailed')
+      return false
+    }
+    preferences.value = (payload?.preferences as AuthPreferences) ?? {
+      ...preferences.value,
+      ...patch,
+    }
+    return true
+  }
+
+  const clearNotice = () => {
+    notice.value = ''
+  }
+
+  const hints = consumeAuthHints(loc?.search ?? '', (cleaned) => {
+    const hist = deps.history ?? (typeof window !== 'undefined' ? window.history : undefined)
+    if (hist && typeof hist.replaceState === 'function') {
+      hist.replaceState(null, '', `${loc?.pathname || '/'}${cleaned}`)
+    }
+  })
+  if (hints.linkedPasswordCleared) notice.value = t('auth.linkedPasswordCleared')
+  else if (hints.reauthMismatch) notice.value = t('auth.reauthMismatch')
+
+  const booted = deps.autoBoot === false ? Promise.resolve(false) : refresh()
+
+  return {
+    state,
+    user,
+    preferences,
+    error,
+    notice,
+    hasGoogle,
+    hasPassword,
+    correctionsMigrated,
+    register,
+    login,
+    loginWithGoogle,
+    logout,
+    refresh,
+    updatePreferences,
+    clearNotice,
+    booted,
+  }
+}
+
+let sharedAuth: ReturnType<typeof createAuthController> | null = null
+
+export function useAuth() {
+  if (!sharedAuth) {
+    const browser = typeof window !== 'undefined'
+    sharedAuth = createAuthController({
+      fetchFn: (url, init) => globalThis.fetch(url, init) as unknown as Promise<AuthFetchResponse>,
+      location: browser ? window.location : undefined,
+      history: browser ? window.history : undefined,
+      autoBoot: browser,
+    })
+  }
+  return sharedAuth
+}

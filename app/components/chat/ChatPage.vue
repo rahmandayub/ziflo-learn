@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import WelcomeView from './WelcomeView.vue'
+import AuthView from './AuthView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
 import DesktopSidePanel from './DesktopSidePanel.vue'
 import HelpSuggestionsBar from './HelpSuggestionsBar.vue'
 import ErrorState from './ErrorState.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
+import { useAuth } from '~/composables/useAuth'
 import { useHelpSuggestions } from '~/composables/useHelpSuggestions'
 import { useScreenState } from '~/composables/useScreenState'
 import { useOnlineStatus } from '~/composables/useOnlineStatus'
@@ -27,6 +29,22 @@ const emit = defineEmits<{
 const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, endCall, targetLanguage, userLevel } =
   useLiveSession()
 
+const auth = useAuth()
+
+watch(
+  () => [auth.state.value, auth.preferences.value] as const,
+  ([authState, prefs]) => {
+    if (authState !== 'ready' || !prefs) return
+    if (typeof prefs.target_language === 'string' && prefs.target_language) {
+      targetLanguage.value = prefs.target_language
+    }
+    if (typeof prefs.level === 'string' && prefs.level) {
+      userLevel.value = prefs.level
+    }
+  },
+  { immediate: true }
+)
+
 const { isOnline } = useOnlineStatus()
 
 // Stable per-error correlation id for the Details disclosure (support triage).
@@ -42,6 +60,11 @@ watch(status, (s) => {
 
 const isRetrying = computed(() => status.value === 'connecting' || status.value === 'reconnecting')
 
+const startIfReady = (topic?: string) => {
+  if (auth.state.value !== 'ready') return
+  startCall(topic)
+}
+
 const onRetry = () => {
   if (isRetrying.value) return
   if (!isOnline.value) {
@@ -49,7 +72,7 @@ const onRetry = () => {
     return
   }
   info('error.retry_clicked', { error_id: errorId.value || undefined })
-  startCall()
+  startIfReady()
 }
 
 const onBackToStart = () => {
@@ -66,7 +89,7 @@ watch(isOnline, (online) => {
   if (now - onlineRetryAt < 1000) return
   onlineRetryAt = now
   info('error.auto_retry', { error_id: errorId.value || undefined })
-  startCall()
+  startIfReady()
 })
 
 const {
@@ -100,7 +123,7 @@ const {
 // a topic-aware prompt. No arg (avatar tap / Surprise me) = surprise mode;
 // retry reuses the stored topic inside startCall.
 const onStart = (topic?: string) => {
-  startCall(topic)
+  startIfReady(topic)
 }
 
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
@@ -289,6 +312,40 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
   <main
     class="w-full flex-1 flex flex-col overflow-hidden h-full"
   >
+    <div
+      v-if="auth.state.value === 'loading'"
+      class="w-full flex-1 h-full flex flex-col items-center justify-center gap-3"
+      role="status"
+      aria-live="polite"
+    >
+      <span
+        class="animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral"
+        aria-hidden="true"
+      ></span>
+      <p class="text-sm text-ink-muted">Loading…</p>
+    </div>
+
+    <AuthView v-else-if="auth.state.value === 'loggedOut'" />
+
+    <template v-else>
+    <div
+      v-if="auth.notice.value"
+      role="status"
+      class="w-full shrink-0 mx-auto max-w-[720px] px-4 sm:px-6 pt-2"
+    >
+      <div class="w-full px-4 py-3 rounded-xl bg-surface border border-border text-ink text-xs flex items-center gap-2.5 shadow-2xs">
+        <p class="flex-1 leading-relaxed">{{ auth.notice.value }}</p>
+        <button
+          type="button"
+          class="shrink-0 text-coral hover:text-ink text-base font-bold px-1 focus:outline-none focus:ring-2 focus:ring-coral/40 rounded-full"
+          :aria-label="t('auth.dismissNotice')"
+          @click="auth.clearNotice()"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+
     <!-- Offline at startup: full takeover, history not yet started -->
     <ErrorState
       v-if="isInitialWelcome && !isOnline"
@@ -469,6 +526,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           </div>
         </div>
       </div>
+    </template>
     </template>
   </main>
 </template>
