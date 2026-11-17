@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import TopNav from '~/components/chat/TopNav.vue';
 import ChatPage from '~/components/chat/ChatPage.vue';
 import SettingsPopover from '~/components/chat/SettingsPopover.vue';
@@ -8,6 +8,14 @@ import FocusMode from '~/components/chat/FocusMode.vue';
 import SavedCorrectionsDrawer from '~/components/chat/SavedCorrectionsDrawer.vue';
 import SessionSummaryModal from '~/components/chat/SessionSummaryModal.vue';
 import { useLiveSession, type ChatMsg } from '~/composables/useLiveSession';
+import { useAuth } from '~/composables/useAuth';
+import { useAuthRouteGuard } from '~/composables/useAuthRouteGuard';
+import { t } from '~/utils/i18n';
+
+// Private page: hold the shell until the session is known, and send a
+// signed-out visitor to /signin. The shell never reaches a signed-out visitor.
+const { pending } = useAuthRouteGuard('ready');
+const auth = useAuth();
 
 const {
     status,
@@ -88,6 +96,18 @@ watch(status, (s, prev) => {
     if (s === 'idle' || s === 'error') stopTimer();
 });
 
+// The live session owns no lifecycle hook: when auth stops being ready (logout,
+// expired session, delete-account) the guard moves us to /signin and the shell
+// unmounts, but the WebSocket and the microphone stream would stay open. Hang
+// up exactly when the session that justified the call is gone.
+watch(() => auth.state.value, (s, prev) => {
+    if (prev === 'ready' && s !== 'ready') endCall();
+});
+
+onBeforeUnmount(() => {
+    endCall();
+});
+
 // Reset confirm: end the live call, clear history back to the idle system
 // greeting, zero the timer, close Focus + the modal. No auto-restart.
 const confirmReset = () => {
@@ -159,7 +179,22 @@ onUnmounted(() => {
 </script>
 
 <template>
+    <!-- Same full-height frame as the shell, so resolving auth does not jump. -->
     <div
+        v-if="pending"
+        class="bg-canvas text-ink h-screen flex flex-col items-center justify-center gap-3"
+        role="status"
+        aria-live="polite"
+    >
+        <span
+            class="animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral"
+            aria-hidden="true"
+        ></span>
+        <p class="text-sm text-ink-muted">{{ t('auth.loading') }}</p>
+    </div>
+
+    <div
+        v-else
         class="bg-canvas text-ink h-screen flex flex-col justify-between selection:bg-coral/20 overflow-hidden"
     >
         <!-- Top Nav: Rendered only during active sessions -->

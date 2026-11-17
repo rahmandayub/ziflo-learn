@@ -15,14 +15,16 @@ test('AuthView renders login/register tabs and the Google button', () => {
   assert.doesNotMatch(code, /defineEmits/, 'AuthView emits nothing')
 })
 
-test('ChatPage blocks startCall until auth state is ready', () => {
-  const code = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
-  assert.match(code, /useAuth/, 'ChatPage must read the auth state')
-  assert.match(code, /AuthView/, 'ChatPage must render AuthView when logged out')
-  assert.match(code, /state\.value !== 'ready'/, 'startCall must be guarded by the ready state')
-  assert.match(code, /animate-spin|spinner|Loading/i, 'a spinner must show while auth is loading')
-  assert.match(code, /v-if="auth\.state\.value === 'loading'"/, 'loading gate must render the spinner')
-  assert.match(code, /v-else-if="auth\.state\.value === 'loggedOut'"/, 'loggedOut gate must render AuthView')
+test('auth is gated by routes, not by ChatPage', () => {
+  const chatPage = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
+  assert.doesNotMatch(chatPage, /AuthView/, 'ChatPage must not render the auth form any more')
+  assert.match(chatPage, /state\.value !== 'ready'/, 'startCall must stay guarded by the ready state')
+  assert.match(chatPage, /loginRequired/, 'a 401 pre-flight must still raise the login signal')
+  const appPage = readFileSync('app/pages/app.vue', 'utf8')
+  assert.match(appPage, /ChatPage/, 'the app page must render ChatPage')
+  assert.match(appPage, /useAuthRouteGuard\('ready'\)/, 'the app page must require a session')
+  const signin = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(signin, /useAuthRouteGuard\('loggedOut'\)/, 'the signin page must bounce signed-in users to /app')
 })
 
 test('linked_password_cleared=1 shows the notice once and strips the query', async () => {

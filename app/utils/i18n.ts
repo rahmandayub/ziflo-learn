@@ -116,6 +116,7 @@ const en: Messages = {
   'auth.invalidPassword': 'Password must be between 10 and 128 characters.',
   'auth.dismissNotice': 'Dismiss notice',
   'auth.working': 'Please wait…',
+  'auth.loading': 'Loading…',
   // One-time notices driven by query hints on the Google redirect.
   'auth.linkedPasswordCleared':
     'Password login for this email was disabled because the account was linked to Google. Use Continue with Google from now on.',
