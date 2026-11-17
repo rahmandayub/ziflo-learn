@@ -38,10 +38,42 @@ func TestProductionRequiresCookieSecure(t *testing.T) {
 }
 
 func TestProductionRequiresAllowedOrigins(t *testing.T) {
-	prodEnv(t)
+	t.Run("empty canonical", func(t *testing.T) {
+		prodEnv(t)
+		t.Setenv("ZIFLO_ALLOWED_ORIGINS", "")
+		if err := LoadConfig().Validate(); err == nil {
+			t.Fatal("production with empty ZIFLO_ALLOWED_ORIGINS must refuse startup")
+		}
+	})
+	t.Run("legacy only rejected", func(t *testing.T) {
+		prodEnv(t)
+		t.Setenv("ZIFLO_ALLOWED_ORIGINS", "")
+		t.Setenv("ALLOWED_ORIGINS", "https://example.com")
+		if err := LoadConfig().Validate(); err == nil {
+			t.Fatal("production with only legacy ALLOWED_ORIGINS must refuse startup")
+		}
+	})
+	t.Run("canonical accepted", func(t *testing.T) {
+		prodEnv(t)
+		t.Setenv("ZIFLO_ALLOWED_ORIGINS", "https://example.com")
+		t.Setenv("ALLOWED_ORIGINS", "")
+		if err := LoadConfig().Validate(); err != nil {
+			t.Fatalf("production with ZIFLO_ALLOWED_ORIGINS must start: %v", err)
+		}
+	})
+}
+
+// The legacy variable remains a dev-only fallback for backward compatibility.
+func TestDevLegacyOriginsFallback(t *testing.T) {
+	t.Setenv("ZIFLO_ENV", "dev")
 	t.Setenv("ZIFLO_ALLOWED_ORIGINS", "")
-	if err := LoadConfig().Validate(); err == nil {
-		t.Fatal("production with empty ZIFLO_ALLOWED_ORIGINS must refuse startup")
+	t.Setenv("ALLOWED_ORIGINS", "https://legacy.example.com")
+	cfg := LoadConfig()
+	if !OriginAllowed(cfg.AllowedOrigins, "https://legacy.example.com") {
+		t.Fatalf("dev legacy origins not applied: %v", cfg.AllowedOrigins)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("dev must accept the legacy origins fallback: %v", err)
 	}
 }
 

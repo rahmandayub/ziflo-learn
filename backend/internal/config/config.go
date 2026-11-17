@@ -15,6 +15,15 @@ import (
 	"ziflo/backend/internal/obs"
 )
 
+// originsSource identifies which variable supplied the effective origin list.
+type originsSource uint8
+
+const (
+	originsDefault   originsSource = iota // localhost defaults, nothing configured
+	originsLegacy                         // legacy ALLOWED_ORIGINS (dev-only)
+	originsCanonical                      // ZIFLO_ALLOWED_ORIGINS
+)
+
 type Config struct {
 	Port           string
 	GeminiAPIKey   string
@@ -24,9 +33,10 @@ type Config struct {
 	// cookieSecureRaw is the literal ZIFLO_COOKIE_SECURE value. Production
 	// requires exactly "1"; the truthy CookieSecure above drives cookie flags.
 	cookieSecureRaw string
-	// originsExplicitlySet records whether an origin list came from the
-	// environment (rather than the localhost default). Production requires it.
-	originsExplicitlySet bool
+	// originsSrc records which variable supplied the effective origin list.
+	// Production only accepts originsCanonical; the legacy variable is a
+	// dev-only fallback.
+	originsSrc originsSource
 	// originsKey is the env var the effective list came from, used only so
 	// diagnostics name the variable the operator actually set.
 	originsKey     string
@@ -185,9 +195,11 @@ func LoadConfig() *Config {
 	// ZIFLO_ALLOWED_ORIGINS (exported by `make dev-backend`) takes
 	// precedence; ALLOWED_ORIGINS is the legacy fallback.
 	originsKey := "ZIFLO_ALLOWED_ORIGINS"
+	originsSrc := originsCanonical
 	originsRaw := strings.TrimSpace(os.Getenv("ZIFLO_ALLOWED_ORIGINS"))
 	if originsRaw == "" {
 		originsKey = "ALLOWED_ORIGINS"
+		originsSrc = originsLegacy
 		originsRaw = strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
 	}
 	allowedOrigins := normalizeOrigins([]string{"http://localhost:3000", "http://127.0.0.1:3000"})
@@ -203,6 +215,7 @@ func LoadConfig() *Config {
 		}
 	}
 	if usingDefaultOrigins {
+		originsSrc = originsDefault
 		// Deploy safety: localhost-only defaults reject every prod browser Origin.
 		// Fail-open for local dev, but warn loudly so copy-paste deploys set
 		// the origin variable that is actually in effect.
@@ -210,14 +223,14 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
-		Port:                 port,
-		GeminiAPIKey:         os.Getenv("GEMINI_API_KEY"),
-		GeminiModel:          geminiModel,
-		VoiceName:            voiceName,
-		AllowedOrigins:       allowedOrigins,
-		cookieSecureRaw:      os.Getenv("ZIFLO_COOKIE_SECURE"),
-		originsExplicitlySet: !usingDefaultOrigins,
-		originsKey:           originsKey,
+		Port:            port,
+		GeminiAPIKey:    os.Getenv("GEMINI_API_KEY"),
+		GeminiModel:     geminiModel,
+		VoiceName:       voiceName,
+		AllowedOrigins:  allowedOrigins,
+		cookieSecureRaw: os.Getenv("ZIFLO_COOKIE_SECURE"),
+		originsSrc:      originsSrc,
+		originsKey:      originsKey,
 		// Guardrails for unauthenticated LAN/dev proxy: prevent quota burn.
 		MaxTextLen:           500,
 		MaxAudioBytes:        65536,
@@ -311,8 +324,10 @@ func (c *Config) Validate() error {
 	if c.AllowNoOrigin {
 		return fmt.Errorf("config: ZIFLO_ALLOW_NO_ORIGIN must not be set outside dev")
 	}
-	if !c.originsExplicitlySet || len(c.AllowedOrigins) == 0 {
-		return fmt.Errorf("config: %s must be a non-empty origin list outside dev", c.originsKey)
+	if c.originsSrc != originsCanonical || len(c.AllowedOrigins) == 0 {
+		// Legacy/empty/default all produce the same refusal: only the canonical
+		// ZIFLO_ALLOWED_ORIGINS can satisfy the production gate.
+		return fmt.Errorf("config: ZIFLO_ALLOWED_ORIGINS must be a non-empty origin list outside dev")
 	}
 	return nil
 }
