@@ -124,6 +124,8 @@ const en: Messages = {
   'auth.reauthRequired': 'Please sign in again to confirm this action.',
   'auth.deleteFailed': "Could not delete the account. Please try again.",
   'auth.deleteAccount': 'Delete account',
+  'auth.passwordRequired': 'Enter your password to confirm account deletion.',
+  'auth.deletePasswordHint': 'Required to confirm deletion of a password account.',
   'auth.deleteConfirmTitle': 'Delete your account?',
   'auth.deleteConfirmBody':
     'This permanently deletes your account, preferences, saved corrections and usage history. This cannot be undone.',

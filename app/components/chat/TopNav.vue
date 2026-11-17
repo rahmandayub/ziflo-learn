@@ -97,10 +97,12 @@ const onLogout = async () => {
 // same view is opened by the post-Google-callback `view=delete-account` hint,
 // so a re-auth flow resumes exactly here.
 const deleting = ref(false)
+const deletePassword = ref('')
 const confirmDelete = async () => {
   if (deleting.value) return
   deleting.value = true
-  await auth.deleteAccount()
+  await auth.deleteAccount(deletePassword.value)
+  deletePassword.value = ''
   deleting.value = false
 }
 const cancelDelete = () => auth.closeDeleteAccount()
@@ -298,6 +300,21 @@ const cancelDelete = () => auth.closeDeleteAccount()
         <p id="confirmDeleteDesc" class="text-sm text-ink/75 leading-relaxed">
           {{ t('auth.deleteConfirmBody') }}
         </p>
+
+        <!-- Password accounts re-confirm inline; Google-only accounts keep the
+             fresh-login-only path and never see this field. -->
+        <label v-if="auth.hasPassword.value" for="deletePassword" class="block space-y-1.5">
+          <span class="text-xs font-semibold text-slate-700">{{ t('auth.passwordLabel') }}</span>
+          <input
+            id="deletePassword"
+            v-model="deletePassword"
+            type="password"
+            autocomplete="current-password"
+            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-700 focus:ring-2 focus:ring-rose-400 outline-none"
+          />
+          <span class="block text-xs text-slate-500">{{ t('auth.deletePasswordHint') }}</span>
+        </label>
+
         <p v-if="auth.error.value" role="alert" class="text-xs text-rose-600">{{ auth.error.value }}</p>
 
         <div class="flex items-center justify-end gap-2.5 pt-2">

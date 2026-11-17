@@ -114,7 +114,7 @@ test('reauth_required on delete offers sign-in with return=delete-account', asyn
 
   await auth.refresh()
   assert.equal(auth.state.value, 'ready')
-  const deleted = await auth.deleteAccount()
+  const deleted = await auth.deleteAccount('current password')
 
   assert.equal(deleted, false, 'a reauth-required deletion does not succeed')
   assert.equal(auth.state.value, 'loggedOut', 'reauth_required must send the user to the login screen')

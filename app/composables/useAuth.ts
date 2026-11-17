@@ -140,6 +140,9 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
       correctionsMigrated.value = payload?.correctionsMigrated === true
       state.value = 'ready'
       error.value = ''
+      // A reauth_required deletion parks the fixed return enum. Both a password
+      // login and a Google callback that resolves here resume the delete view.
+      if (returnView.value === 'delete-account') showDeleteAccount.value = true
       return true
     }
     state.value = 'loggedOut'
@@ -208,9 +211,20 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   // Self-service account deletion. A stale session gets 403 reauth_required:
   // keep the account intact, send the user back through sign-in, and remember
   // the fixed return enum so the delete view resumes after re-auth.
-  const deleteAccount = async (): Promise<boolean> => {
+  const deleteAccount = async (password?: string): Promise<boolean> => {
     error.value = ''
-    const { res, payload } = await request('/me/account', { method: 'DELETE' })
+    // Password-bearing accounts must re-confirm the password: the backend
+    // rejects an empty body with 400 validation_failed. Google-only accounts
+    // rely on the fresh-login check and send no body at all.
+    const needsPassword = hasPassword.value
+    if (needsPassword && !password) {
+      error.value = t('auth.passwordRequired')
+      return false
+    }
+    const { res, payload } = await request('/me/account', {
+      method: 'DELETE',
+      ...(needsPassword ? { body: JSON.stringify({ password }) } : {}),
+    })
     if (res.status === 403 && payload?.code === 'reauth_required') {
       requireLogin({ returnView: 'delete-account', notice: t('auth.reauthRequired') })
       return false

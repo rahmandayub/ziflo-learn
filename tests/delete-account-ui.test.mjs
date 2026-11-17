@@ -14,7 +14,9 @@ test('TopNav has a Delete account control that calls deleteAccount behind a conf
   assert.match(code, /Delete account/i, 'the control must be labelled for the destructive action')
   assert.match(code, /openDeleteAccount/, 'the control must open the confirmation, not delete directly')
   assert.match(code, /role="alertdialog"/, 'the confirmation must be an accessible dialog')
-  assert.match(code, /auth\.deleteAccount\(\)/, 'the confirmed action must call deleteAccount')
+  assert.match(code, /auth\.deleteAccount\(/, 'the confirmed action must call deleteAccount')
+  assert.match(code, /hasPassword/, 'the password field must be gated on the account type')
+  assert.match(code, /type="password"/, 'a password account must be asked for its password')
   assert.match(code, /showDeleteAccount/, 'the dialog must be driven by the auth view state')
   assert.match(code, /from '~\/utils\/i18n'/, 'delete copy must come from the i18n catalogue')
 })
@@ -57,4 +59,104 @@ test('view=delete-account hint opens the delete view and is stripped from the UR
   assert.equal(auth.showDeleteAccount.value, false, 'the view must be closable')
   auth.openDeleteAccount()
   assert.equal(auth.showDeleteAccount.value, true, 'the control must be able to re-open the view')
+})
+
+const okResponse = (payload) => ({ ok: true, status: 200, json: async () => payload })
+const noContent = () => ({ ok: true, status: 204, json: async () => null })
+const errorResponse = (status, payload) => ({ ok: false, status, json: async () => payload })
+const meResponse = (overrides = {}) =>
+  okResponse({
+    user: { email: 'a@b.com' },
+    preferences: {},
+    hasPassword: true,
+    hasGoogle: false,
+    ...overrides,
+  })
+
+test('password account delete sends the password in the request body', async () => {
+  const { createAuthController } = await import('../app/composables/useAuth.ts')
+  const calls = []
+  const auth = createAuthController({
+    autoBoot: false,
+    fetchFn: async (url, init) => {
+      calls.push({ url, init })
+      if (url === '/auth/me') return meResponse()
+      if (url === '/me/account') return noContent()
+      return okResponse({})
+    },
+  })
+
+  await auth.refresh()
+  assert.equal(auth.hasPassword.value, true, 'the account is password-bearing')
+  const deleted = await auth.deleteAccount('correct horse battery staple')
+
+  assert.equal(deleted, true)
+  const del = calls.find((c) => c.url === '/me/account')
+  assert.ok(del, 'DELETE /me/account must be called')
+  assert.equal(del.init.method, 'DELETE')
+  assert.equal(del.init.headers['X-Requested-With'], 'Ziflo', 'the CSRF header must survive')
+  assert.deepEqual(
+    JSON.parse(del.init.body),
+    { password: 'correct horse battery staple' },
+    'the backend contract requires {password} for password accounts'
+  )
+})
+
+test('Google-only account delete sends no password body', async () => {
+  const { createAuthController } = await import('../app/composables/useAuth.ts')
+  const calls = []
+  const auth = createAuthController({
+    autoBoot: false,
+    fetchFn: async (url, init) => {
+      calls.push({ url, init })
+      if (url === '/auth/me') return meResponse({ hasPassword: false, hasGoogle: true })
+      if (url === '/me/account') return noContent()
+      return okResponse({})
+    },
+  })
+
+  await auth.refresh()
+  assert.equal(auth.hasPassword.value, false, 'the account is Google-only')
+  const deleted = await auth.deleteAccount()
+
+  assert.equal(deleted, true)
+  const del = calls.find((c) => c.url === '/me/account')
+  assert.equal(del.init.body, undefined, 'a Google-only account has no password to confirm')
+})
+
+test('password re-login reopens the pending delete view', async () => {
+  const { createAuthController } = await import('../app/composables/useAuth.ts')
+  const calls = []
+  let loggedIn = true
+  const auth = createAuthController({
+    autoBoot: false,
+    fetchFn: async (url, init) => {
+      calls.push({ url, init })
+      if (url === '/auth/me') {
+        return loggedIn ? meResponse() : errorResponse(401, { code: 'auth_required' })
+      }
+      if (url === '/auth/login') {
+        loggedIn = true
+        return okResponse({})
+      }
+      if (url === '/me/account') {
+        loggedIn = false
+        return errorResponse(403, { code: 'reauth_required' })
+      }
+      return okResponse({})
+    },
+  })
+
+  await auth.refresh()
+  assert.equal(auth.state.value, 'ready')
+  await auth.deleteAccount('old password')
+
+  assert.equal(auth.state.value, 'loggedOut', 'reauth_required sends the user to sign in')
+  assert.equal(auth.returnView.value, 'delete-account', 'the return view is remembered')
+  assert.equal(auth.showDeleteAccount.value, false, 'the dialog closes while logged out')
+
+  const ok = await auth.login('a@b.com', 'new password')
+  assert.equal(ok, true)
+  assert.equal(auth.state.value, 'ready')
+  assert.equal(auth.showDeleteAccount.value, true, 'a password re-login must reopen the delete view')
 })
