@@ -62,6 +62,14 @@ export default defineNuxtConfig({
       },
     },
   },
+  devServer: { host: '0.0.0.0' },
+  nitro: {
+    devProxy: {
+      '/auth': { target: 'http://localhost:8080/auth', changeOrigin: true },
+      '/me': { target: 'http://localhost:8080/me', changeOrigin: true },
+      '/ws/live': { target: 'ws://localhost:8080/ws/live', ws: true },
+    },
+  },
 })
 
 // Fail-loud at build time when prod build lacks WS URL.

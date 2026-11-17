@@ -65,7 +65,7 @@ dev-backend: ## Run backend only (go run, port from PORT / backend/.env, default
 		echo "WARNING: $(BACKEND_ENV) not found. Copy from the example:"; \
 		echo "  cp $(BACKEND_DIR)/.env.example $(BACKEND_ENV)"; \
 	fi
-	cd $(BACKEND_DIR) && $(GO) run ./cmd/server
+	ZIFLO_ENV=dev ZIFLO_ALLOWED_ORIGINS=http://localhost:3000 cd $(BACKEND_DIR) && $(GO) run ./cmd/server
 
 dev-frontend: ## Run frontend only (nuxt dev, port 3000)
 	NUXT_PUBLIC_WS_URL=$(WS_URL) $(NPM) run dev -- --port $(FRONTEND_PORT) --host
