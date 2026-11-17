@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
@@ -862,7 +863,12 @@ func (s *Session) armLifetimeLimit(max time.Duration) {
 	})
 }
 
-func (s *Session) Start() {
+// Start runs the call until the browser goes away. It reports the initial
+// provider-dial outcome: a non-nil error means the call never connected (the
+// WS gate refunds the up-front charge on exactly this signal). Reconnect
+// failures later in the call never surface here — the call connected, so the
+// per-minute charges stand.
+func (s *Session) Start() error {
 	s.metrics.SessionOpened()
 	// A panic here would otherwise take down the whole process (ERR-7).
 	defer func() {
@@ -880,7 +886,7 @@ func (s *Session) Start() {
 		s.sendClientError("config_missing_key",
 			"The tutor service is not configured. Please contact support.", nil)
 		log.Println("[SESSION] Error: GEMINI_API_KEY is missing")
-		return
+		return errors.New("session: gemini api key missing")
 	}
 
 	connectedAt := time.Now()
@@ -1067,7 +1073,7 @@ func (s *Session) Start() {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", obs.RedactSecrets(err.Error()))
 		s.sendClientError("upstream_unavailable",
 			"Failed to connect to the tutor service. Please retry.", err)
-		return
+		return err
 	}
 	s.geminiMu.Lock()
 	s.geminiClient = client
@@ -1114,6 +1120,9 @@ func (s *Session) Start() {
 			}
 		}
 	}
+	// The browser went away after a successful dial: the call connected, so
+	// there is nothing to refund regardless of how it ended.
+	return nil
 }
 
 // handleClientMessage maps one browser -> backend control message onto the
@@ -1436,6 +1445,15 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 	if err := write(msg); err != nil {
 		log.Printf("[SESSION] Failed to send message to client: %v", err)
 	}
+}
+
+// SendControlFrame writes one server-to-browser frame through the same
+// serialised path as every session write. This is the ONLY write path gate
+// goroutines (heartbeat, call-time-limit warning) may use: gorilla permits a
+// single concurrent writer per socket, so no gate code may touch the raw
+// connection while a session owns it.
+func (s *Session) SendControlFrame(msg gemini.ServerMessage) {
+	s.sendClientMessage(msg)
 }
 
 // writeClientFrame is the real browser write. It is serialised so two frames

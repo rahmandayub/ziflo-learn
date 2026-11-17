@@ -397,4 +397,8 @@ type ServerMessage struct {
 	// for this turn, so it can show a placeholder instead of an empty gap.
 	// Absent on v1 and on turns the trigger policy skipped.
 	EnhancementPending bool `json:"enhancement_pending,omitempty"`
+	// RemainingSeconds carries the non-fatal call_time_limit notice: how
+	// many seconds of the server-enforced budget are left. Only set on
+	// call_time_limit frames; omitempty keeps every other frame unchanged.
+	RemainingSeconds int `json:"remaining_seconds,omitempty"`
 }

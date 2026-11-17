@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/obs"
@@ -47,9 +46,10 @@ type appDeps struct {
 	adm *admission
 	// dialServe runs the provider leg for one admitted call and blocks until
 	// the call ends; a returned error means the call never connected (refund
-	// path). Nil selects defaultDialServe (builds session.Session and runs
-	// Start). Tests stub this to avoid dialing Gemini.
-	dialServe func(ctx context.Context, conn *websocket.Conn, r *http.Request) error
+	// path). Nil selects defaultDialServe (sess.Start, whose non-nil return
+	// is exactly the initial-dial failure). Tests stub this to avoid
+	// dialing Gemini.
+	dialServe func(ctx context.Context, call *wsCall) error
 	// wsHeartbeatInterval overrides the per-minute usage charge tick
 	// (production default one minute). Tests use a short interval to drive
 	// the fail-closed path without waiting a minute per tick.

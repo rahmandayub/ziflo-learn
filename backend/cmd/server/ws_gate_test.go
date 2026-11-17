@@ -66,13 +66,13 @@ func newWSHarness(t *testing.T, cfg *config.Config) *wsHarness {
 // blockDial returns a dialServe stub that signals started, then reads until
 // the browser side goes away: a client close ends the call, and the
 // registry's forced-close hook (conn.Close) unblocks the read the same way.
-func blockDial(started chan<- struct{}) func(context.Context, *websocket.Conn, *http.Request) error {
-	return func(_ context.Context, conn *websocket.Conn, _ *http.Request) error {
+func blockDial(started chan<- struct{}) func(context.Context, *wsCall) error {
+	return func(_ context.Context, call *wsCall) error {
 		if started != nil {
 			close(started)
 		}
 		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
+			if _, _, err := call.conn.ReadMessage(); err != nil {
 				return nil
 			}
 		}
@@ -519,7 +519,7 @@ func TestDialFailureRefundsQuota(t *testing.T) {
 	cookie := h.register(t, email)
 	uid := userIDOf(t, h, email)
 
-	h.deps.dialServe = func(context.Context, *websocket.Conn, *http.Request) error {
+	h.deps.dialServe = func(context.Context, *wsCall) error {
 		return errors.New("gemini dial refused")
 	}
 	conn, _, err := h.dialWS(cookie, "https://ok.example.com")
@@ -550,6 +550,74 @@ func TestDialFailureRefundsQuota(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("retry call never started (slot leaked?)")
 	}
+}
+
+func TestRealDialFailureRefundsQuota(t *testing.T) {
+	cfg := testCfg()
+	h := newWSHarness(t, cfg)
+	const email = "real-dial-fail@example.com"
+	cookie := h.register(t, email)
+	uid := userIDOf(t, h, email)
+
+	// Production dial path (no stub): testCfg carries no Gemini API key, so
+	// the real Session.Start fails the initial dial, reports it through the
+	// Start error return, and the gate refunds the up-front charge. The
+	// browser still gets the session's own error card first.
+	h.deps.dialServe = nil
+	conn, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("dial must upgrade before the dial failure: %v", err)
+	}
+	defer conn.Close()
+	if got := readWSErrorCode(t, conn); got != "config_missing_key" {
+		t.Fatalf("first frame code = %q, want the session's config_missing_key card", got)
+	}
+	expectClosedSoon(t, conn, "call after real dial failure")
+
+	usage, err := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if usage.DailyCalls != 0 || usage.DailyMinutes != 0 {
+		t.Fatalf("usage after real dial failure = %+v, want zeros (refunded)", usage)
+	}
+	if h.deps.live.IsActive(uid) {
+		t.Fatal("IsActive after real dial failure = true, want false (slot released)")
+	}
+}
+
+func TestHeartbeatQuotaClosesThroughSession(t *testing.T) {
+	cfg := testCfg()
+	h := newWSHarness(t, cfg)
+	const email = "heartbeat-quota@example.com"
+	cookie := h.register(t, email)
+
+	// The minute quota is already exhausted: the first tick reports
+	// (false, nil) with a living user, so the gate must close the call with
+	// quota_exceeded written through the session — never the raw socket.
+	h.deps.hbCharge = func(_ context.Context, _ uuid.UUID, _ time.Time, _ int) (bool, error) {
+		return false, nil
+	}
+	h.deps.wsHeartbeatInterval = 20 * time.Millisecond
+	started := make(chan struct{})
+	h.deps.dialServe = blockDial(started)
+	conn, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("call never started")
+	}
+
+	// The warning timer is ~14 minutes out (239 minutes left), so the first
+	// frame must be the quota refusal traveling the session path.
+	if got := readWSErrorCode(t, conn); got != "quota_exceeded" {
+		t.Fatalf("mid-call refusal code = %q, want quota_exceeded", got)
+	}
+	expectClosedSoon(t, conn, "call after mid-call quota exhaustion")
 }
 
 func TestQuotaExhaustedGetsInSocketRefusal(t *testing.T) {
