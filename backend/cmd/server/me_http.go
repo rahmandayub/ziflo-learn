@@ -179,6 +179,35 @@ func (d *appDeps) handleDeleteCorrection(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleGetUsage is the single usage source (design §7): the pre-flight and
+// the call screen read {callActive, callsLeft, minutesLeft, dailyCalls,
+// dailyMinutes} here before opening the socket. The day is pinned to the
+// current UTC calendar day; CallActive is overlaid from the live-call
+// registry (the store has no liveness signal). Lightly per-user rate limited
+// (Task 6 Limiter.AllowUser: 10/min) since the FE calls it on every Start.
+func (d *appDeps) handleGetUsage(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	if d.store == nil {
+		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
+		return
+	}
+	if d.limiter != nil && !d.limiter.AllowUser(sess.UserID) {
+		rateLimited(w)
+		return
+	}
+	usage, err := d.store.Usage(r.Context(), sess.UserID, time.Now().UTC(),
+		d.cfg.DailyCallsPerUser, d.cfg.DailyCallMinutes)
+	if err != nil {
+		log.Printf("[AUTH] usage read: %v", err)
+		httpError(w, http.StatusInternalServerError, "internal", "request failed")
+		return
+	}
+	if d.live != nil {
+		usage.CallActive = d.live.IsActive(sess.UserID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(usage)
+}
+
 // handleGetPreferences returns the caller's current preferences, or the
 // column defaults when the user never saved any.
 func (d *appDeps) handleGetPreferences(w http.ResponseWriter, r *http.Request, sess auth.Session) {

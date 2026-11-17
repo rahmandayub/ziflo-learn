@@ -42,6 +42,7 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		limiter: auth.NewLimiter(cfg.RegisterPerIPPerHour),
 		sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
 		trusted: trusted,
+		live:    NewLiveRegistry(),
 	}
 	// Google OAuth shares the store, the per-IP limiter bucket family, and
 	// the trusted-proxy nets. Its state store is per-process (in-memory,

@@ -25,6 +25,12 @@ func testCfg() *config.Config {
 		// themselves are covered by the auth unit tests and the dedicated
 		// 429 tests below with their own low-limit configs.
 		RegisterPerIPPerHour: 1000,
+		// Usage-handler tests read these production defaults through the
+		// same handler the FE pre-flight hits; every other route ignores
+		// them, so existing tests are unaffected.
+		DailyCallsPerUser: 50,
+		MaxCallSeconds:    900,
+		DailyCallMinutes:  240,
 	}
 }
 

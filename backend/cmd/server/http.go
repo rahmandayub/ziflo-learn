@@ -30,6 +30,10 @@ type appDeps struct {
 	sem     auth.Semaphore
 	trusted []*net.IPNet
 	oauth   *auth.OAuth
+	// live is the one-active-call-per-user registry (design §7). One per
+	// process, created by newHandler; the /me/usage handler reads it for
+	// callActive and Task 11 reserves/releases around the Gemini dial.
+	live *LiveRegistry
 }
 
 // routes registers the session-auth endpoints. Called from newHandler after
@@ -41,6 +45,7 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
 	mux.Handle("GET /me/preferences", d.requireSession(d.handleGetPreferences))
 	mux.Handle("PUT /me/preferences", csrfGuard(d.requireSession(d.handlePutPreferences)))
+	mux.Handle("GET /me/usage", d.requireSession(d.handleGetUsage))
 	mux.Handle("GET /me/corrections", d.requireSession(d.handleListCorrections))
 	mux.Handle("PUT /me/corrections", csrfGuard(d.requireSession(d.handlePutCorrections)))
 	mux.Handle("POST /me/corrections", csrfGuard(d.requireSession(d.handlePostCorrection)))
