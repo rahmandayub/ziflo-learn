@@ -242,6 +242,77 @@ func TestRefundIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestRefundGuardDecrementsExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	s := usageTestStore(t)
+	day := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+
+	// History > 1: the GREATEST clamp alone would let a duplicate refund
+	// over-decrement (2 -> 0). The guard must stop the second attempt.
+	u := usageTestUser(t, s, ctx)
+	for i := 0; i < 2; i++ {
+		if _, err := s.ChargeCall(ctx, u.ID, day, 50, 240); err != nil {
+			t.Fatalf("ChargeCall %d: %v", i, err)
+		}
+	}
+	var g RefundGuard
+	if ran, err := g.Do(ctx, s, u.ID, day); err != nil || !ran {
+		t.Fatalf("first guard Do = (%v, %v), want (true, nil)", ran, err)
+	}
+	if ran, err := g.Do(ctx, s, u.ID, day); err != nil || ran {
+		t.Fatalf("second guard Do = (%v, %v), want (false, nil)", ran, err)
+	}
+	got, err := s.Usage(ctx, u.ID, day, 50, 240)
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if got.DailyCalls != 1 || got.DailyMinutes != 1 {
+		t.Fatalf("Usage after guarded double refund = %+v, want one charge left", got)
+	}
+
+	// Concurrent attempts still run exactly once.
+	u2 := usageTestUser(t, s, ctx)
+	if _, err := s.ChargeCall(ctx, u2.ID, day, 50, 240); err != nil {
+		t.Fatalf("ChargeCall u2: %v", err)
+	}
+	var g2 RefundGuard
+	type result struct {
+		ran bool
+		err error
+	}
+	results := make(chan result, 8)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ran, err := g2.Do(ctx, s, u2.ID, day)
+			results <- result{ran, err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var ran int
+	for r := range results {
+		if r.err != nil {
+			t.Fatalf("concurrent guard Do err = %v, want nil", r.err)
+		}
+		if r.ran {
+			ran++
+		}
+	}
+	if ran != 1 {
+		t.Fatalf("concurrent guard ran %d times, want exactly 1", ran)
+	}
+	got2, err := s.Usage(ctx, u2.ID, day, 50, 240)
+	if err != nil {
+		t.Fatalf("Usage u2: %v", err)
+	}
+	if got2.DailyCalls != 0 || got2.DailyMinutes != 0 {
+		t.Fatalf("Usage u2 = %+v, want zeros (one refund landed)", got2)
+	}
+}
+
 func TestWarningUsesTheSmallerRemainingBudget(t *testing.T) {
 	// maxCall=900, minutesLeft=2 => warning after min(840, 120-60)=60s.
 	if got := WarningAfter(900, 2); got != 60*time.Second {

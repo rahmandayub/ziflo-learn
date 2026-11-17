@@ -34,6 +34,10 @@ type appDeps struct {
 	// process, created by newHandler; the /me/usage handler reads it for
 	// callActive and Task 11 reserves/releases around the Gemini dial.
 	live *LiveRegistry
+	// breaker is the optional process-wide daily circuit breaker
+	// (ZIFLO_DAILY_CALLS_GLOBAL, 0 = off). admitCall checks it before
+	// every ChargeCall; Task 11 maps its rejection to quota_exceeded.
+	breaker *GlobalBreaker
 }
 
 // routes registers the session-auth endpoints. Called from newHandler after

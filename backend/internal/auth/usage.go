@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,6 +138,41 @@ func (s *Store) RefundCall(ctx context.Context, userID uuid.UUID, day time.Time)
 		return fmt.Errorf("auth: refund call: %w", err)
 	}
 	return nil
+}
+
+// RefundGuard is the caller-held exactly-once flag for one call's refund
+// (design §7: "The refund is idempotent per call (a local flag on the
+// session object ...)"). The WS session object in Task 11 holds one
+// RefundGuard per call and refunds through Do, never through RefundCall
+// directly.
+//
+// RefundCall's GREATEST clamp alone is NOT enough: it only makes a repeat
+// idempotent at zero. With history > 1 (e.g. two charges on the day), a
+// duplicate raw refund would over-decrement (2 -> 0 instead of 2 -> 1) and
+// hand the user a free call. The guard's CompareAndSwap makes the refund
+// run at most once however many times (or goroutines) invoke it; the clamp
+// underneath stays as the safety net for direct-SQL or legacy callers.
+//
+// The zero value is ready to use. One guard per call: never share a guard
+// across calls.
+type RefundGuard struct {
+	done atomic.Bool
+}
+
+// Do runs one RefundCall on the pinned day unless this guard already ran one.
+// It reports whether the refund ran: (true, nil) on the single execution,
+// (false, nil) on every later attempt (no decrement, no error). A refund
+// that fails is still consumed — the caller logs the error and never
+// retries, because a lost response after a landed write must not become a
+// double decrement. Refund errors are for logging only, never for the user.
+func (g *RefundGuard) Do(ctx context.Context, s *Store, userID uuid.UUID, day time.Time) (bool, error) {
+	if !g.done.CompareAndSwap(false, true) {
+		return false, nil
+	}
+	if err := s.RefundCall(ctx, userID, day); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Usage reads the counters for the pinned day (zeros when the user has no

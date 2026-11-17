@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"ziflo/backend/internal/auth"
 )
 
 // Live call reservation + forced-close registry (design §7: "One active call
@@ -82,22 +84,24 @@ func (r *LiveRegistry) IsActive(userID uuid.UUID) bool {
 
 // track binds a dialed session and its forced-close hook to the user's
 // reservation. Task 11 calls it right after the Gemini dial succeeds (same
-// package). Tracking an unreserved user still records the binding — the
-// reservation and the connection lifecycle stay independent on purpose —
-// but the normal flow always Reserves first.
-func (r *LiveRegistry) track(sessionID, userID uuid.UUID, close func()) {
+// package). It reports false and records nothing when the user holds no
+// reservation: a failed or released reservation must never manufacture a
+// slot, or CloseByUser could close a call that was never admitted. The
+// normal flow always Reserves first, so false means a caller bug.
+func (r *LiveRegistry) track(sessionID, userID uuid.UUID, close func()) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.byUser[userID]
 	if !ok {
-		e = &liveEntry{}
-		r.byUser[userID] = e
-	} else if e.sessionID != uuid.Nil {
+		return false
+	}
+	if e.sessionID != uuid.Nil {
 		delete(r.bySession, e.sessionID)
 	}
 	e.sessionID = sessionID
 	e.close = close
 	r.bySession[sessionID] = userID
+	return true
 }
 
 // removeLocked deletes the user's entry and its session index. Call with mu
@@ -212,4 +216,26 @@ func (b *GlobalBreaker) Count(now time.Time) int {
 		return 0
 	}
 	return b.count
+}
+
+// admitCall is the single server-side choke point for starting a billable
+// call (design §7 cost-control ordering). It checks the global daily breaker
+// BEFORE the per-user ChargeCall, so a tripped breaker rejects with the
+// same auth.ErrQuotaExceeded the WS layer maps to the in-socket
+// `quota_exceeded` frame — and the per-user `calls` counter is untouched,
+// because ChargeCall never runs. A disabled breaker (limit 0) always admits
+// here; the per-user caps still apply inside ChargeCall. The UTC-day
+// rollover reset lives in Allow, so no restart or cron is needed. Task 11
+// calls this after Reserve and before the Gemini dial:
+//
+//	if !live.Reserve(userID) { ... call_already_active ... }
+//	defer live.Release(userID)
+//	usage, err := d.admitCall(ctx, userID, pinnedDay)
+//	if errors.Is(err, auth.ErrQuotaExceeded) { ... quota_exceeded ... }
+//	// dial Gemini; on dial failure refund once via the call's RefundGuard.
+func (d *appDeps) admitCall(ctx context.Context, userID uuid.UUID, day time.Time) (auth.Usage, error) {
+	if d.breaker != nil && !d.breaker.Allow(day) {
+		return auth.Usage{}, auth.ErrQuotaExceeded
+	}
+	return d.store.ChargeCall(ctx, userID, day, d.cfg.DailyCallsPerUser, d.cfg.DailyCallMinutes)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -181,6 +182,109 @@ func TestGlobalBreakerResetsOnUTCDayRollover(t *testing.T) {
 		if !off.Allow(day) {
 			t.Fatal("breaker limit 0 rejected, want always-allow (off)")
 		}
+	}
+}
+
+func TestAdmitCallRespectsGlobalBreaker(t *testing.T) {
+	ctx := context.Background()
+	store, _ := authTestSetup(t)
+	hash, err := auth.HashPassword("correct horse battery staple")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	mkUser := func(email string) uuid.UUID {
+		u, err := store.CreateUser(ctx, email, hash, "Breaker User")
+		if err != nil {
+			t.Fatalf("CreateUser %s: %v", email, err)
+		}
+		return u.ID
+	}
+	mkDeps := func(breaker *GlobalBreaker, maxCalls int) *appDeps {
+		cfg := testCfg()
+		cfg.DailyCallsPerUser = maxCalls
+		cfg.DailyCallMinutes = 240
+		return &appDeps{
+			cfg:     cfg,
+			store:   store,
+			limiter: auth.NewLimiter(cfg.RegisterPerIPPerHour),
+			sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
+			live:    NewLiveRegistry(),
+			breaker: breaker,
+		}
+	}
+	day := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+
+	// Breaker enabled with limit 1: first call admitted...
+	d := mkDeps(NewGlobalBreaker(1), 50)
+	uid := mkUser("breaker-first@example.com")
+	if _, err := d.admitCall(ctx, uid, day); err != nil {
+		t.Fatalf("first admitCall = %v, want nil", err)
+	}
+	// ...second call rejected with quota_exceeded WITHOUT touching the
+	// per-user counter (ChargeCall never ran).
+	if _, err := d.admitCall(ctx, uid, day); !errors.Is(err, auth.ErrQuotaExceeded) {
+		t.Fatalf("breaker-exhausted admitCall = %v, want ErrQuotaExceeded", err)
+	}
+	usage, err := store.Usage(ctx, uid, day, 50, 240)
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if usage.DailyCalls != 1 {
+		t.Fatalf("DailyCalls after breaker rejection = %d, want 1 (charge skipped)", usage.DailyCalls)
+	}
+	// UTC rollover resets the breaker: the next day admits again.
+	if _, err := d.admitCall(ctx, uid, day.Add(24*time.Hour)); err != nil {
+		t.Fatalf("admitCall next day = %v, want nil (breaker reset)", err)
+	}
+
+	// Breaker off (limit 0): never rejects on its own; the per-user cap
+	// still enforced by ChargeCall underneath.
+	dOff := mkDeps(NewGlobalBreaker(0), 1)
+	uidOff := mkUser("breaker-off@example.com")
+	if _, err := dOff.admitCall(ctx, uidOff, day); err != nil {
+		t.Fatalf("off-mode first admitCall = %v, want nil", err)
+	}
+	// Ten more admits stay breaker-clean (no global rejection)...
+	for i := 0; i < 10; i++ {
+		_, _ = dOff.admitCall(ctx, uidOff, day)
+	}
+	if _, err := dOff.admitCall(ctx, uidOff, day); !errors.Is(err, auth.ErrQuotaExceeded) {
+		t.Fatalf("off-mode over per-user cap = %v, want ErrQuotaExceeded from ChargeCall", err)
+	}
+}
+
+func TestTrackWithoutReservationCreatesNoSlot(t *testing.T) {
+	r := NewLiveRegistry()
+	user, sess := uuid.New(), uuid.New()
+	ran := false
+
+	// Tracking an unreserved user records nothing and reports false.
+	if r.track(sess, user, func() { ran = true }) {
+		t.Fatal("track without reservation = true, want false")
+	}
+	if r.IsActive(user) {
+		t.Fatal("IsActive after unreserved track = true, want false (no slot manufactured)")
+	}
+	r.CloseByUser(user)
+	r.CloseBySession(sess)
+	if ran {
+		t.Fatal("close hook ran for an unreserved track, want no-op")
+	}
+
+	// Control: reserve-then-track still binds and closes normally.
+	other := uuid.New()
+	if !r.Reserve(other) {
+		t.Fatal("Reserve = false, want true")
+	}
+	if !r.track(sess, other, func() { ran = true }) {
+		t.Fatal("track after Reserve = false, want true")
+	}
+	r.CloseBySession(sess)
+	if !ran {
+		t.Fatal("close hook did not run for a reserved track, want it to run")
+	}
+	if r.IsActive(other) {
+		t.Fatal("IsActive after CloseBySession = true, want false")
 	}
 }
 
