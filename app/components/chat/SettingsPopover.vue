@@ -3,7 +3,12 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { MicMode, TalkTrigger } from '~/composables/useLiveSession'
 import { useAuth } from '~/composables/useAuth'
 import { micModeDescription } from '~/utils/micModePreference'
-import { fullPreferences, userIDFromAuth, writePreferences } from '~/utils/authStorage'
+import {
+  fullPreferences,
+  hydratedPreferenceValues,
+  userIDFromAuth,
+  writePreferences,
+} from '~/utils/authStorage'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
 
@@ -50,19 +55,24 @@ if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voic
 
 const auth = useAuth()
 
-// Server wins: hydrate all five preference fields from /auth/me over whatever
-// the local store had. The local per-user key is only a cache/fallback.
+// Reinitialize ALL five fields whenever the account changes — not just the
+// fields the server happens to supply. /auth/me prefs for a new user may be
+// empty; leaving the previous user's strings in these refs would PUT them to
+// the new account on the next edit (cross-user preference bleed).
 watch(
-  () => auth.preferences.value,
-  (prefs) => {
-    if (auth.state.value !== 'ready' || !prefs) return
-    if (typeof prefs.target_language === 'string' && prefs.target_language) {
-      targetLanguage.value = prefs.target_language
-    }
-    if (typeof prefs.level === 'string' && prefs.level) userLevel.value = prefs.level
-    if (typeof prefs.voice === 'string' && prefs.voice) voice.value = prefs.voice
-    if (typeof prefs.persona === 'string' && prefs.persona) persona.value = prefs.persona
-    if (typeof prefs.style_suggestions === 'boolean') styleSuggestions.value = prefs.style_suggestions
+  () => [auth.state.value, userIDFromAuth(auth.user.value), auth.preferences.value] as const,
+  ([state]) => {
+    if (state !== 'ready') return
+    const uid = userIDFromAuth(auth.user.value)
+    if (!uid) return
+    const values = hydratedPreferenceValues(uid, auth.preferences.value)
+    targetLanguage.value = values.targetLanguage
+    userLevel.value = values.userLevel
+    voice.value = values.voice
+    persona.value = values.persona
+    styleSuggestions.value = values.styleSuggestions
+    if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
+    if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
   },
   { immediate: true }
 )

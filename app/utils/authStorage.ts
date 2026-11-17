@@ -137,6 +137,9 @@ export function readPending(userID: string, store?: KeyValueStore | null): Pendi
       if (!entry || typeof entry !== 'object') continue
       const item = normalizeSavedCorrection(entry.item)
       if (!item) continue
+      // normalizeSavedCorrection drops UI-only flags; keep the limit badge so
+      // a non-retryable item is still recognisable after a reload.
+      if (entry.item && entry.item.limitExceeded === true) item.limitExceeded = true
       out.push({ item, retryable: entry.retryable !== false })
     }
     return out
@@ -209,6 +212,33 @@ export function resolvePreferences(
   const ls = local?.style_suggestions
   out.style_suggestions = typeof ss === 'boolean' ? ss : typeof ls === 'boolean' ? ls : false
   return out
+}
+
+/**
+ * All five SettingsPopover model values for a user, fully reinitialized on
+ * every user switch. An account whose /auth/me prefs are empty (and has no
+ * local cache) must get the defaults — never the previous user's strings,
+ * which would otherwise be PUT into the new account on the next edit.
+ */
+export function hydratedPreferenceValues(
+  userID: string,
+  server: UserPreferences | null,
+  store?: KeyValueStore | null
+): {
+  targetLanguage: string
+  userLevel: string
+  voice: string
+  persona: string
+  styleSuggestions: boolean
+} {
+  const prefs = resolvePreferences(readPreferences(userID, store), server)
+  return {
+    targetLanguage: prefs.target_language || 'English',
+    userLevel: prefs.level || 'Intermediate',
+    voice: prefs.voice || 'Aoede',
+    persona: prefs.persona || 'Kai',
+    styleSuggestions: prefs.style_suggestions === true,
+  }
 }
 
 /** Full preferences object from the FE model values, for PUT /me/preferences. */

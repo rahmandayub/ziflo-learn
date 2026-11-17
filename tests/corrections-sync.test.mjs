@@ -189,3 +189,49 @@ test('wire conversion keeps FE-only fields in extra and uses server ids', () => 
   assert.equal(back.id, 'server-uuid', 'server uuid replaces the client id')
   assert.equal(back.turnId, 7, 'FE-only field restored from extra')
 })
+
+test('409 correction_limit from save() stays persisted as non-retryable through retryPending', async () => {
+  const store = new MemoryStore()
+  const previousWindow = globalThis.window
+  globalThis.window = {
+    localStorage: store,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  try {
+    const mod = await import('../app/composables/useSavedCorrections.ts')
+    const api = fakeApi({
+      postResults: [{ ok: false, status: 409, code: 'correction_limit' }],
+      listItems: [],
+    })
+    mod.setCurrentUser('limit-user')
+    mod.setSyncApi(api.api)
+    const { save, items } = mod.useSavedCorrections()
+
+    const saved = save({ original: 'limit orig', corrected: 'limit corr' })
+    assert.ok(saved)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    assert.equal(saved.pending, false)
+    assert.equal(saved.limitExceeded, true, 'badge visible immediately after save')
+    const pending = readPending('limit-user', store)
+    assert.equal(pending.length, 1, 'rejected item stays in the pending queue')
+    assert.equal(pending[0].retryable, false, 'non-retryable')
+    assert.equal(pending[0].item.limitExceeded, true, 'badge persisted on the queued item')
+    assert.ok(items.value.some((i) => i.id === saved.id && i.limitExceeded === true))
+    assert.ok(readUserCorrections('limit-user', store).some((i) => i.id === saved.id), 'still on disk')
+
+    const postsBefore = api.calls.post.length
+    const result = await mod.retryPending()
+    assert.equal(api.calls.post.length, postsBefore, 'no retry POST after correction_limit')
+    assert.equal(result.limitRejected, 1)
+    assert.ok(
+      readUserCorrections('limit-user', store).some((i) => i.id === saved.id),
+      'hydration must not drop an item that is neither pending-retryable nor on the server'
+    )
+    assert.ok(items.value.some((i) => i.id === saved.id && i.limitExceeded === true), 'badge survives reload')
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+})

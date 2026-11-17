@@ -1,21 +1,22 @@
 import { ref } from 'vue'
-import { warn } from '~/utils/logger'
-import { MAX_SAVED_CORRECTIONS, normalizeSavedCorrections } from '~/utils/savedCorrectionsStorage'
+import { warn } from '../utils/logger.ts'
+import { MAX_SAVED_CORRECTIONS, normalizeSavedCorrections } from '../utils/savedCorrectionsStorage.ts'
 import {
   readUserCorrections,
   writeUserCorrections,
   readPending,
-} from '~/utils/authStorage'
+} from '../utils/authStorage.ts'
 import {
   createCorrectionsApi,
   markPending,
+  markNonRetryable,
   unmarkPending,
   pushPending,
   setActiveUser,
   toWire,
   type CorrectionsApi,
   type PushResult,
-} from '~/utils/correctionsSync'
+} from '../utils/correctionsSync.ts'
 
 export interface SavedCorrection {
   id: string
@@ -51,8 +52,16 @@ function readStorage(): SavedCorrection[] {
   try {
     if (currentUserID) {
       const base = readUserCorrections(currentUserID)
-      const pending = new Set(readPending(currentUserID).map((entry) => entry.item.id))
-      return base.map((item) => (pending.has(item.id) ? { ...item, pending: true } : item))
+      const pending = new Map(readPending(currentUserID).map((entry) => [entry.item.id, entry]))
+      return base.map((item) => {
+        const entry = pending.get(item.id)
+        if (!entry) return item
+        return {
+          ...item,
+          pending: entry.retryable,
+          limitExceeded: !entry.retryable,
+        }
+      })
     }
     const raw = window.localStorage.getItem(SAVED_CORRECTIONS_KEY)
     if (!raw) return []
@@ -126,7 +135,11 @@ async function retryPending(): Promise<PushResult | null> {
 /** Server wins: full server list (never capped to 200) plus still-pending items. */
 function hydrateFromServer(serverItems: SavedCorrection[]): void {
   const pending = currentUserID ? readPending(currentUserID) : []
-  const unsynced = pending.map((entry) => ({ ...entry.item, pending: true }))
+  const unsynced = pending.map((entry) => ({
+    ...entry.item,
+    pending: entry.retryable,
+    limitExceeded: !entry.retryable,
+  }))
   const updated = [...unsynced, ...serverItems]
   items.value = updated
   writeStorage(updated)
@@ -203,8 +216,9 @@ export function useSavedCorrections() {
           unmarkPending(userID, newItem.id)
           newItem.pending = false
         } else if (result.status === 409 && result.code === 'correction_limit') {
-          // Non-retryable: keep the item in the local list, never loop.
-          unmarkPending(userID, newItem.id)
+          // Keep it in the pending queue as non-retryable: hydration must not
+          // drop an item that is on neither the server nor a retryable POST.
+          markNonRetryable(userID, newItem)
           newItem.pending = false
           newItem.limitExceeded = true
         }

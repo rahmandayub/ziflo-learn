@@ -204,6 +204,27 @@ export function markPending(userID: string, item: SavedCorrection, store?: KeyVa
   writePending(userID, pending, store)
 }
 
+/**
+ * A 409 correction_limit entry stays in the queue so the hydration step never
+ * drops the item (it is on neither the server nor a retryable POST). It is
+ * marked non-retryable and keeps its limitExceeded badge.
+ */
+export function nonRetryableEntry(item: SavedCorrection): PendingEntry {
+  return { item: { ...item, limitExceeded: true }, retryable: false }
+}
+
+/** Upsert a non-retryable item into the per-user pending queue. */
+export function markNonRetryable(
+  userID: string,
+  item: SavedCorrection,
+  store?: KeyValueStore | null
+): void {
+  if (!userID) return
+  const pending = readPending(userID, store).filter((entry) => entry.item.id !== item.id)
+  pending.unshift(nonRetryableEntry(item))
+  writePending(userID, pending, store)
+}
+
 export function unmarkPending(userID: string, id: string, store?: KeyValueStore | null): void {
   if (!userID) return
   writePending(
@@ -249,7 +270,7 @@ export async function pushPending(
     }
     if (result.status === 409 && result.code === 'correction_limit') {
       limitRejected++
-      remaining.push({ item: entry.item, retryable: false })
+      remaining.push(nonRetryableEntry(entry.item))
       continue
     }
     remaining.push(entry)
@@ -260,7 +281,11 @@ export async function pushPending(
   const wires = await api.listCorrections()
   if (wires) {
     serverItems = toLocalCorrections(wires)
-    const unsynced = remaining.map((entry) => ({ ...entry.item, pending: true }))
+    const unsynced = remaining.map((entry) => ({
+      ...entry.item,
+      pending: entry.retryable,
+      limitExceeded: !entry.retryable,
+    }))
     writeUserCorrections(userID, [...unsynced, ...serverItems], store)
   }
   return {
