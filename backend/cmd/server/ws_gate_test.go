@@ -726,15 +726,25 @@ func TestRealDialFailureRefundsQuota(t *testing.T) {
 	}
 	expectClosedSoon(t, conn, "call after real dial failure")
 
-	usage, err := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
-	if err != nil {
-		t.Fatalf("Usage: %v", err)
-	}
-	if usage.DailyCalls != 0 || usage.DailyMinutes != 0 {
-		t.Fatalf("usage after real dial failure = %+v, want zeros (refunded)", usage)
-	}
-	if h.deps.live.IsActive(uid) {
-		t.Fatal("IsActive after real dial failure = true, want false (slot released)")
+	// The session closes the socket fail-fast inside Start — before Start
+	// returns the dial error — so the gate's refund and slot release commit
+	// AFTER the client-visible close. Poll for the eventual state instead
+	// of asserting an immediate read (which wins the race under suite
+	// load). A missing refund or a leaked slot still fails at the deadline.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		usage, err := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
+		if err != nil {
+			t.Fatalf("Usage: %v", err)
+		}
+		if usage.DailyCalls == 0 && usage.DailyMinutes == 0 && !h.deps.live.IsActive(uid) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("call never settled: usage=%+v active=%v (refund or release lost)",
+				usage, h.deps.live.IsActive(uid))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
