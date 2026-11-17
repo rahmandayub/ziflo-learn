@@ -41,7 +41,7 @@ test('WelcomeView language/level row has template @click handler', () => {
 })
 
 test('app.vue modal overlay dismisses on backdrop click', () => {
-  const appVue = readFileSync('app/app.vue', 'utf8')
+  const appVue = readFileSync('app/pages/app.vue', 'utf8')
 
   assert.match(
     appVue,

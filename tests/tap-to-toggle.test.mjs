@@ -1,7 +1,7 @@
 // Tap-to-toggle mic (Tahap 3): pure timing rules + wiring contracts.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 import {
   TAP_TOGGLE_DEBOUNCE_MS,
@@ -297,7 +297,7 @@ test('SettingsPopover: Mic mode row with both gestures and a tooltip', () => {
 })
 
 test('app.vue wires the gesture model into Settings', () => {
-  const code = readFileSync('app/app.vue', 'utf8')
+  const code = readFileSync('app/pages/app.vue', 'utf8')
   assert.match(code, /v-model:talkTrigger="talkTrigger"/, 'two-way binding')
 })
 
@@ -340,4 +340,16 @@ test('hold mode regression: defaults and PTT path are untouched', () => {
   assert.match(code, /MIN_PTT_VOICED_CHUNKS = 3/, 'threshold unchanged')
   const input = inputBar()
   assert.match(input, /return isTouchDevice\.value \? 'Hold mic to talk' : 'Hold Space to talk'/, 'hold caption untouched')
+})
+
+test('routes are split into landing, signin and app pages', () => {
+  assert.ok(existsSync('app/pages/index.vue'), 'landing page must exist')
+  assert.ok(existsSync('app/pages/signin.vue'), 'signin page must exist')
+  assert.ok(existsSync('app/pages/app.vue'), 'app page must exist')
+  const root = readFileSync('app/app.vue', 'utf8')
+  assert.match(root, /<NuxtPage\s*\/?>/, 'root app.vue must render NuxtPage')
+  assert.doesNotMatch(root, /useLiveSession/, 'root app.vue must hold no session state')
+  assert.match(root, /\.chat-scroll-mask/, 'global styles must stay in the root so components keep them')
+  const signin = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.doesNotMatch(signin, /\/auth['"\s]/, 'the signin route must never be spelled /auth')
 })
