@@ -77,7 +77,25 @@ test('the composable reads the shared constants instead of inlining numbers', ()
   assert.doesNotMatch(help, /hintsRemaining = ref\(6\)/, 'no inlined hint budget')
 })
 
+test('the landing copy lives in the catalogue, not in the components', () => {
+  for (const key of [
+    'landing.hero.headline', 'landing.hero.subline', 'landing.hero.cta',
+    'landing.mockup.userLine', 'landing.mockup.correction', 'landing.footer',
+  ]) {
+    assert.ok(messages[key], `missing catalogue entry: ${key}`)
+  }
+  assert.equal(t('landing.hero.cta'), 'Start speaking')
+
+  const landing = readFileSync('app/components/marketing/LandingView.vue', 'utf8')
+  const mockup = readFileSync('app/components/marketing/KaiPreview.vue', 'utf8')
+  assert.match(landing, /t\('landing\./, 'LandingView must read the catalogue')
+  assert.match(mockup, /t\('landing\.mockup\./, 'KaiPreview must read the catalogue')
+  assert.doesNotMatch(landing, /Speak English out loud/, 'the headline must not be hardcoded')
+  assert.doesNotMatch(mockup, /I go to cafe yesterday/, 'the mockup line must not be hardcoded')
+})
+
 test('dropped and re-anchored corrections are logged with a reason and turn id', () => {
+
   const store = readFileSync('app/composables/useLiveSession.ts', 'utf8')
   assert.match(store, /info\('correction\.dropped',\s*\{[^}]*turn_id: turnId[^}]*reason: decision\.reason/s,
     'a dropped correction must record its turn id and reason')

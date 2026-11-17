@@ -151,6 +151,25 @@ const en: Messages = {
   'corrections.pending': 'Waiting to sync…',
   'corrections.limitReached': 'Not synced — your saved-correction limit was reached.',
   'corrections.importFailed': 'Could not import now. Your saved corrections are still on this device.',
+
+  // --- Landing page ------------------------------------------------------
+  'landing.nav.signIn': 'Sign in',
+  'landing.nav.getStarted': 'Get started',
+  'landing.hero.headline': 'Speak English out loud, every single day.',
+  'landing.hero.subline':
+    'Kai is a voice tutor who listens to you, replies like a person, and corrects your grammar inside the conversation — no text chat, no lessons.',
+  'landing.hero.cta': 'Start speaking',
+  'landing.value.live.title': 'Live voice conversation',
+  'landing.value.live.body': 'Talk naturally. Kai answers out loud, in real time.',
+  'landing.value.corrections.title': 'Corrections while you speak',
+  'landing.value.corrections.body': 'Fixes arrive mid-conversation, so you learn in the moment.',
+  'landing.value.progress.title': 'Saved to your account',
+  'landing.value.progress.body': 'Every correction is kept, so you can revisit what tripped you up.',
+  'landing.mockup.userLine': 'I go to cafe yesterday',
+  'landing.mockup.correction': 'I went to the café yesterday',
+  'landing.mockup.alt':
+    'Example exchange: a learner says "I go to cafe yesterday" and Kai shows the corrected sentence "I went to the café yesterday".',
+  'landing.footer': 'Ziflo · Practice English out loud with Kai.',
 }
 
 const catalogues: Record<string, Messages> = { en }

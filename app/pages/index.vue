@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LandingView from '~/components/marketing/LandingView.vue'
 import { useAuthRouteGuard } from '~/composables/useAuthRouteGuard'
 import { t } from '~/utils/i18n'
 
@@ -12,5 +13,7 @@ const { pending } = useAuthRouteGuard('loggedOut')
     <span class="animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral" aria-hidden="true"></span>
     <p class="text-sm text-ink-muted">{{ t('auth.loading') }}</p>
   </div>
-  <div v-else class="bg-canvas text-ink h-screen" />
+  <div v-else class="bg-canvas text-ink h-screen overflow-y-auto">
+    <LandingView />
+  </div>
 </template>
