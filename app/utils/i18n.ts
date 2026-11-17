@@ -137,6 +137,17 @@ const en: Messages = {
   'call.quotaExceeded': "You've used up today's calls or minutes. Your quota resets tomorrow.",
   'call.timeLimit': 'Your call will end soon — {seconds} seconds left. Just so you know.',
   'call.ended': 'Call ended',
+
+  // --- Corrections sync (per-user localStorage migration + pending) -------
+  'corrections.importTitle': 'Import corrections from this browser?',
+  'corrections.importBody':
+    'We found saved corrections from before you signed in. Import them into your account so they stay in sync across your devices.',
+  'corrections.importConfirm': 'Import corrections',
+  'corrections.importDecline': 'Not now',
+  'corrections.importDontAsk': "Don't ask again",
+  'corrections.pending': 'Waiting to sync…',
+  'corrections.limitReached': 'Not synced — your saved-correction limit was reached.',
+  'corrections.importFailed': 'Could not import now. Your saved corrections are still on this device.',
 }
 
 const catalogues: Record<string, Messages> = { en }

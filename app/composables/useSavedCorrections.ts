@@ -1,6 +1,21 @@
 import { ref } from 'vue'
 import { warn } from '~/utils/logger'
 import { MAX_SAVED_CORRECTIONS, normalizeSavedCorrections } from '~/utils/savedCorrectionsStorage'
+import {
+  readUserCorrections,
+  writeUserCorrections,
+  readPending,
+} from '~/utils/authStorage'
+import {
+  createCorrectionsApi,
+  markPending,
+  unmarkPending,
+  pushPending,
+  setActiveUser,
+  toWire,
+  type CorrectionsApi,
+  type PushResult,
+} from '~/utils/correctionsSync'
 
 export interface SavedCorrection {
   id: string
@@ -17,16 +32,28 @@ export interface SavedCorrection {
   // The conversation turn this correction came from, so a saved item can be
   // traced back to the bubble that produced it.
   turnId?: number
+  // Set while a single-item POST is unsynced or was rejected at the 500 cap.
+  pending?: boolean
+  limitExceeded?: boolean
 }
 
 export const SAVED_CORRECTIONS_KEY = 'ziflo:saved-corrections:v1'
 
 const items = ref<SavedCorrection[]>([])
 let isInitialized = false
+// Per-user namespacing: the cache key follows the logged-in user. Logout sets
+// this to null (in-memory only) and leaves every disk key untouched.
+let currentUserID: string | null = null
+let syncApi: CorrectionsApi | null = null
 
 function readStorage(): SavedCorrection[] {
   if (typeof window === 'undefined' || !window.localStorage) return []
   try {
+    if (currentUserID) {
+      const base = readUserCorrections(currentUserID)
+      const pending = new Set(readPending(currentUserID).map((entry) => entry.item.id))
+      return base.map((item) => (pending.has(item.id) ? { ...item, pending: true } : item))
+    }
     const raw = window.localStorage.getItem(SAVED_CORRECTIONS_KEY)
     if (!raw) return []
     // Shape-validate every item: an older or corrupt entry must be dropped,
@@ -41,7 +68,11 @@ function readStorage(): SavedCorrection[] {
 function writeStorage(newItems: SavedCorrection[]): void {
   if (typeof window === 'undefined' || !window.localStorage) return
   try {
-    window.localStorage.setItem(SAVED_CORRECTIONS_KEY, JSON.stringify(newItems))
+    if (currentUserID) {
+      writeUserCorrections(currentUserID, newItems)
+    } else {
+      window.localStorage.setItem(SAVED_CORRECTIONS_KEY, JSON.stringify(newItems))
+    }
   } catch (e) {
     warn('corrections.storage_write_failed', { err: String(e) })
   }
@@ -54,10 +85,51 @@ function initIfClient(): void {
   items.value = readStorage()
 
   window.addEventListener('storage', (event) => {
-    if (event.key === SAVED_CORRECTIONS_KEY) {
+    const key = event.key || ''
+    if (
+      key === SAVED_CORRECTIONS_KEY ||
+      key.startsWith('ziflo.savedCorrections.') ||
+      key.startsWith('ziflo.correctionsPending.')
+    ) {
       items.value = readStorage()
     }
   })
+
+  // Reconnect: retry anything still queued from an offline save.
+  window.addEventListener('online', () => {
+    if (currentUserID) void retryPending()
+  })
+}
+
+/** Switch the active account. Never deletes disk keys (no-data-loss rule). */
+function setCurrentUser(userID: string | null): void {
+  const next = userID || null
+  if (next === currentUserID) return
+  currentUserID = next
+  setActiveUser(next)
+  items.value = readStorage()
+}
+
+function setSyncApi(api: CorrectionsApi | null): void {
+  syncApi = api ?? createCorrectionsApi()
+}
+
+/** Retry the per-user pending queue and replace the local list with the full server list. */
+async function retryPending(): Promise<PushResult | null> {
+  if (!currentUserID || !syncApi) return null
+  const result = await pushPending(currentUserID, syncApi)
+  // pushPending wrote the hydrated list to disk; reload into in-memory state.
+  items.value = readStorage()
+  return result
+}
+
+/** Server wins: full server list (never capped to 200) plus still-pending items. */
+function hydrateFromServer(serverItems: SavedCorrection[]): void {
+  const pending = currentUserID ? readPending(currentUserID) : []
+  const unsynced = pending.map((entry) => ({ ...entry.item, pending: true }))
+  const updated = [...unsynced, ...serverItems]
+  items.value = updated
+  writeStorage(updated)
 }
 
 export function useSavedCorrections() {
@@ -115,21 +187,49 @@ export function useSavedCorrections() {
       savedAt: Date.now(),
       sessionId: data.sessionId,
       ...(typeof data.turnId === 'number' ? { turnId: data.turnId } : {}),
+      ...(currentUserID ? { pending: true } : {}),
     }
 
     const updated = [newItem, ...items.value].slice(0, MAX_SAVED_CORRECTIONS)
     items.value = updated
     writeStorage(updated)
+
+    // Ongoing saves use single-item POST regardless of the migration marker.
+    if (currentUserID && syncApi) {
+      const userID = currentUserID
+      markPending(userID, newItem)
+      void syncApi.postCorrection(toWire(newItem)).then((result) => {
+        if (result.ok) {
+          unmarkPending(userID, newItem.id)
+          newItem.pending = false
+        } else if (result.status === 409 && result.code === 'correction_limit') {
+          // Non-retryable: keep the item in the local list, never loop.
+          unmarkPending(userID, newItem.id)
+          newItem.pending = false
+          newItem.limitExceeded = true
+        }
+        // If the user logged out while the POST was in flight, never write
+        // their item into the pre-auth key — the per-user key already has it.
+        if (currentUserID === userID) writeStorage(items.value)
+      })
+    }
     return newItem
   }
 
   const remove = (idOrItem: string | { original: string; corrected: string }): void => {
     let updated: SavedCorrection[]
+    let removed: SavedCorrection[] = []
     if (typeof idOrItem === 'string') {
+      removed = items.value.filter((i) => i.id === idOrItem)
       updated = items.value.filter((i) => i.id !== idOrItem)
     } else {
       const origNorm = idOrItem.original.trim().toLowerCase()
       const corrNorm = idOrItem.corrected.trim().toLowerCase()
+      removed = items.value.filter(
+        (i) =>
+          i.original.trim().toLowerCase() === origNorm &&
+          i.corrected.trim().toLowerCase() === corrNorm
+      )
       updated = items.value.filter(
         (i) =>
           !(
@@ -140,6 +240,15 @@ export function useSavedCorrections() {
     }
     items.value = updated
     writeStorage(updated)
+    if (currentUserID) {
+      for (const item of removed) unmarkPending(currentUserID, item.id)
+      if (syncApi?.deleteCorrection) {
+        for (const item of removed) {
+          // Only server-assigned ids can be deleted server-side.
+          if (!item.id.startsWith('sc_')) void syncApi.deleteCorrection(item.id)
+        }
+      }
+    }
   }
 
   const toggle = (data: {
@@ -167,8 +276,18 @@ export function useSavedCorrections() {
   }
 
   const clear = (): void => {
+    const removed = [...items.value]
+    if (currentUserID && syncApi?.deleteCorrection) {
+      for (const item of removed) {
+        if (!item.id.startsWith('sc_')) void syncApi.deleteCorrection(item.id)
+      }
+    }
     items.value = []
     writeStorage([])
+    if (currentUserID) {
+      // Drop the pending queue too: an explicit clear is a deliberate delete.
+      for (const item of removed) unmarkPending(currentUserID, item.id)
+    }
   }
 
   return {
@@ -179,6 +298,11 @@ export function useSavedCorrections() {
     isSaved,
     findSaved,
     clear,
+    setCurrentUser,
+    setSyncApi,
+    retryPending,
+    hydrateFromServer,
   }
 }
 
+export { setCurrentUser, setSyncApi, retryPending, hydrateFromServer }

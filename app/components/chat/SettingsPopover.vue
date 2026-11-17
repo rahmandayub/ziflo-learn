@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { MicMode, TalkTrigger } from '~/composables/useLiveSession'
+import { useAuth } from '~/composables/useAuth'
 import { micModeDescription } from '~/utils/micModePreference'
+import { fullPreferences, userIDFromAuth, writePreferences } from '~/utils/authStorage'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
 
@@ -45,6 +47,53 @@ const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
 // Normalize legacy stored values (e.g. OpenAI voice names from older builds).
 if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
 if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
+
+const auth = useAuth()
+
+// Server wins: hydrate all five preference fields from /auth/me over whatever
+// the local store had. The local per-user key is only a cache/fallback.
+watch(
+  () => auth.preferences.value,
+  (prefs) => {
+    if (auth.state.value !== 'ready' || !prefs) return
+    if (typeof prefs.target_language === 'string' && prefs.target_language) {
+      targetLanguage.value = prefs.target_language
+    }
+    if (typeof prefs.level === 'string' && prefs.level) userLevel.value = prefs.level
+    if (typeof prefs.voice === 'string' && prefs.voice) voice.value = prefs.voice
+    if (typeof prefs.persona === 'string' && prefs.persona) persona.value = prefs.persona
+    if (typeof prefs.style_suggestions === 'boolean') styleSuggestions.value = prefs.style_suggestions
+  },
+  { immediate: true }
+)
+
+const currentPreferenceValues = () => ({
+  targetLanguage: targetLanguage.value,
+  userLevel: userLevel.value,
+  voice: voice.value,
+  persona: persona.value,
+  styleSuggestions: styleSuggestions.value,
+})
+
+// PUT the FULL preferences object (never a partial patch) on user changes and
+// mirror it to the per-user cache. Skip the echo caused by server hydration.
+watch([targetLanguage, userLevel, voice, persona, styleSuggestions], () => {
+  if (auth.state.value !== 'ready') return
+  const full = fullPreferences(currentPreferenceValues())
+  const server = auth.preferences.value
+  if (
+    full.target_language === server.target_language &&
+    full.level === server.level &&
+    full.voice === server.voice &&
+    full.persona === server.persona &&
+    full.style_suggestions === server.style_suggestions
+  ) {
+    return
+  }
+  const uid = userIDFromAuth(auth.user.value)
+  if (uid) writePreferences(uid, full)
+  void auth.updatePreferences(full)
+})
 
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
