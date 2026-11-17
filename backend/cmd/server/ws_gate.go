@@ -137,10 +137,6 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseIP()
 	userID := authSess.UserID
-	// Release is idempotent and never runs the forced-close hook, so every
-	// return path below is safe: normal end, refusal, dial failure, or a
-	// forced close that already removed the entry via takeLocked.
-	defer d.live.Release(userID)
 
 	call := &wsCall{conn: conn, sess: d.newBrowserSession(conn, r), req: r}
 
@@ -152,17 +148,28 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
+	// The slot release is deferred ONLY after a successful Reserve: a
+	// refused call holds no slot, and releasing one would steal the live
+	// call's reservation out from under it. Release is idempotent and never
+	// runs the forced-close hook, so every return path below is safe:
+	// normal end, dial failure, or a forced close that already removed the
+	// entry via takeLocked.
+	defer d.live.Release(userID)
 
 	// Pin the UTC day at connect time: every later charge for this call
 	// targets the day it started on, even across UTC midnight.
 	day := time.Now().UTC()
 	usage, err := d.admitCall(r.Context(), userID, day)
 	if err != nil {
-		if errors.Is(err, auth.ErrQuotaExceeded) {
-			call.sendRefusal("quota_exceeded")
-		} else {
-			log.Printf("[WS] admit call: %v", obs.RedactSecrets(err.Error()))
+		// Every admission refusal fails closed with quota_exceeded: the
+		// per-user cap, the global breaker, and an unreadable quota store
+		// all mean the quota could not be verified, and admitting blind
+		// could overspend. Browsers cannot read a handshake rejection, so
+		// the frame (not silence) is the contract.
+		if !errors.Is(err, auth.ErrQuotaExceeded) {
+			log.Printf("[WS] admit call refused without quota state: %v", obs.RedactSecrets(err.Error()))
 		}
+		call.sendRefusal("quota_exceeded")
 		_ = conn.Close()
 		return
 	}

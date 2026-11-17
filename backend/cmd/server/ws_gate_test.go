@@ -350,6 +350,115 @@ func TestSecondCallGetsInSocketRefusal(t *testing.T) {
 	}
 }
 
+func TestRefusedCallStealsNoSlot(t *testing.T) {
+	cfg := testCfg()
+	h := newWSHarness(t, cfg)
+	const email = "no-steal@example.com"
+	cookie := h.register(t, email)
+	uid := userIDOf(t, h, email)
+
+	started := make(chan struct{})
+	h.deps.dialServe = blockDial(started)
+	connA, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("first dial: %v", err)
+	}
+	defer connA.Close()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first call never started")
+	}
+
+	// The refused second call must not disturb the first: its handler
+	// return runs the deferred releases, and releasing a slot it never
+	// held would evict the live call (the pre-fix bug).
+	connB, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("second dial must upgrade before the in-socket refusal: %v", err)
+	}
+	defer connB.Close()
+	if got := readWSErrorCode(t, connB); got != "call_already_active" {
+		t.Fatalf("second call code = %q, want call_already_active", got)
+	}
+	expectClosedSoon(t, connB, "second call after refusal")
+
+	// Poll past the refused handler's return: the live slot must survive.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if !h.deps.live.IsActive(uid) {
+			t.Fatal("live call lost its slot when the refused call returned (slot theft)")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	expectStillOpen(t, connA, "first call after refused second call")
+
+	// Normal end still frees the slot: closing the browser ends the stub,
+	// and the deferred release runs exactly once.
+	connA.Close()
+	released := time.Now().Add(5 * time.Second)
+	for h.deps.live.IsActive(uid) && time.Now().Before(released) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h.deps.live.IsActive(uid) {
+		t.Fatal("slot still held after the live call closed (release lost)")
+	}
+}
+
+func TestBreakerRefusalSendsQuotaFrame(t *testing.T) {
+	cfg := testCfg()
+	cfg.DailyCallsGlobal = 1
+	h := newWSHarness(t, cfg)
+	const email = "breaker-frame@example.com"
+	cookie := h.register(t, email)
+	uid := userIDOf(t, h, email)
+
+	// First call trips the process-wide breaker for the UTC day.
+	started := make(chan struct{})
+	h.deps.dialServe = blockDial(started)
+	first, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("first dial: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first call never started")
+	}
+	first.Close()
+	released := time.Now().Add(5 * time.Second)
+	for h.deps.live.IsActive(uid) && time.Now().Before(released) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h.deps.live.IsActive(uid) {
+		t.Fatal("first call slot not released after close")
+	}
+
+	// Second call: the breaker refuses before ChargeCall, and the refusal
+	// arrives as the in-socket quota_exceeded frame (browsers cannot read a
+	// handshake rejection), not a silent close.
+	h.deps.dialServe = blockDial(nil)
+	second, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("second dial must upgrade before the in-socket refusal: %v", err)
+	}
+	defer second.Close()
+	if got := readWSErrorCode(t, second); got != "quota_exceeded" {
+		t.Fatalf("breaker refusal code = %q, want quota_exceeded", got)
+	}
+	expectClosedSoon(t, second, "call after breaker refusal")
+
+	// The refused call never touched the per-user counter: only the first
+	// call was charged.
+	usage, err := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if usage.DailyCalls != 1 {
+		t.Fatalf("DailyCalls after breaker refusal = %d, want 1 (charge skipped)", usage.DailyCalls)
+	}
+}
+
 func TestLogoutClosesOnlyThatSession(t *testing.T) {
 	cfg := testCfg()
 	h := newWSHarness(t, cfg)
@@ -448,40 +557,83 @@ func TestLinkOrDeleteClosesAllUserWS(t *testing.T) {
 	cookieA := h.register(t, email)
 	cookieB := h.login(t, email)
 
-	started := make(chan struct{})
-	h.deps.dialServe = blockDial(started)
+	// A second user holds a live call throughout: the link/delete close is
+	// per-user, and this control call must survive it.
+	cookieOther := h.register(t, "link-close-other@example.com")
+
+	linkSim := func(uid uuid.UUID) {
+		t.Helper()
+		// Mirror the account-linking path (OAuth resolveExisting →
+		// LinkGoogle revokes every session row, then OnSessionsRevoked
+		// closes every live WS of that user).
+		if err := h.store.RevokeUserSessions(context.Background(), uid); err != nil {
+			t.Fatalf("RevokeUserSessions: %v", err)
+		}
+		h.deps.live.CloseByUser(uid)
+	}
+	authedGet := func(cookie *http.Cookie) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/auth/me", nil)
+		req.AddCookie(cookie)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET /auth/me: %v", err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// First live call for the user (session A) plus the control call.
+	h.deps.dialServe = blockDial(nil)
 	connA, _, err := h.dialWS(cookieA, "https://ok.example.com")
 	if err != nil {
 		t.Fatalf("dial A: %v", err)
 	}
 	defer connA.Close()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("call A never started")
+	connOther, _, err := h.dialWS(cookieOther, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("dial other user: %v", err)
+	}
+	defer connOther.Close()
+	// Both calls are live: neither may see a refusal frame.
+	expectStillOpen(t, connA, "call A before link")
+	expectStillOpen(t, connOther, "control call before link")
+
+	// Link: the first socket dies by CloseByUser, the untouched session B
+	// is revoked with it, and the other user's call is unaffected. (Two
+	// same-user live calls cannot coexist — the one-call rule, proven by
+	// TestSecondCallGetsInSocketRefusal — so "both sockets" is the live
+	// call plus every session row.)
+	uid := userIDOf(t, h, email)
+	linkSim(uid)
+	expectClosedSoon(t, connA, "call A after link revocation")
+	expectStillOpen(t, connOther, "control call after another user's link")
+	if code := authedGet(cookieB); code != http.StatusUnauthorized {
+		t.Fatalf("GET /auth/me with session B after link = %d, want 401 (revoked)", code)
+	}
+	if _, _, err := h.dialWS(cookieB, "https://ok.example.com"); err == nil {
+		t.Fatal("dial with revoked session B upgraded, want 401")
 	}
 
-	// Mirror the account-linking path (OAuth resolveExisting → LinkGoogle
-	// revokes every session row, then OnSessionsRevoked closes every live WS
-	// of that user): both of the user's sockets must die, not just one.
-	ctx := context.Background()
-	uid := userIDOf(t, h, email)
-	if err := h.store.RevokeUserSessions(ctx, uid); err != nil {
-		t.Fatalf("RevokeUserSessions: %v", err)
+	// Second socket, same user: a fresh login still works (linking keeps
+	// the account), the new live call is closed by the delete path too.
+	// DELETE /me/account (Task 12) cascades sessions+usage; CloseByUser
+	// ends the call — simulated here with the same two primitives.
+	cookieC := h.login(t, email)
+	connC, _, err := h.dialWS(cookieC, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("dial C after link: %v", err)
+	}
+	defer connC.Close()
+	expectStillOpen(t, connC, "call C after link")
+	if err := h.store.DeleteUser(context.Background(), uid); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
 	}
 	h.deps.live.CloseByUser(uid)
-	expectClosedSoon(t, connA, "call A after link revocation")
-
-	// The second session is revoked too: its cookie no longer authenticates.
-	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/auth/me", nil)
-	req.AddCookie(cookieB)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET /auth/me: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("GET /auth/me after link revocation = %d, want 401", resp.StatusCode)
+	expectClosedSoon(t, connC, "call C after account deletion")
+	expectStillOpen(t, connOther, "control call after another user's deletion")
+	if code := authedGet(cookieC); code != http.StatusUnauthorized {
+		t.Fatalf("GET /auth/me with session C after deletion = %d, want 401 (cascaded)", code)
 	}
 }
 

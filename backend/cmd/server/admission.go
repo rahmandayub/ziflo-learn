@@ -22,16 +22,6 @@ import (
 	"ziflo/backend/internal/obs"
 )
 
-const (
-	// wsPingInterval keeps NAT/proxy state alive and detects a dead peer.
-	// Must stay well below config.WSIdleTimeout so a healthy client always
-	// answers before the read deadline fires.
-	wsPingInterval = 30 * time.Second
-	// wsPingWait bounds one control-frame write, so a stuck peer cannot pin
-	// the keepalive goroutine.
-	wsPingWait = 5 * time.Second
-)
-
 type admission struct {
 	cfg      *config.Config
 	upgrader websocket.Upgrader
@@ -115,12 +105,14 @@ func (a *admission) admit(w http.ResponseWriter, r *http.Request) (*websocket.Co
 
 	// Bound one frame before it is buffered: gorilla has no default limit.
 	conn.SetReadLimit(a.cfg.WSReadLimitBytes)
-	// A silent peer cannot hold a Gemini session open forever.
+	// A silent peer cannot hold a Gemini session open forever. Pongs keep
+	// extending this deadline; the session owns the ping loop after the
+	// handoff (Session.pingLoop, serialised with every other write), so
+	// admission starts no writer of its own.
 	_ = conn.SetReadDeadline(time.Now().Add(a.cfg.WSIdleTimeout))
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(a.cfg.WSIdleTimeout))
 	})
-	go a.keepalive(conn)
 
 	var once sync.Once
 	release := func() { once.Do(func() { a.release(ip) }) }
@@ -147,17 +139,6 @@ func (a *admission) sessionForWS(w http.ResponseWriter, r *http.Request) (*auth.
 		return nil, false
 	}
 	return sess, true
-}
-
-// keepalive pings until the socket errors (including after Close).
-func (a *admission) keepalive(conn *websocket.Conn) {
-	ticker := time.NewTicker(wsPingInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(wsPingWait)); err != nil {
-			return
-		}
-	}
 }
 
 func (a *admission) reserve(ip string) bool {

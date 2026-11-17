@@ -1079,6 +1079,13 @@ func (s *Session) Start() error {
 	s.geminiClient = client
 	s.geminiMu.Unlock()
 
+	// The session owns keepalive from here: pings ride the same serialised
+	// writer as every frame, so no admission or gate goroutine may write to
+	// this socket. The loop stops when Start returns.
+	pingDone := make(chan struct{})
+	defer close(pingDone)
+	go s.pingLoop(pingDone, sessionPingInterval)
+
 	// Read loop from client
 	for {
 		msgType, message, err := s.clientConn.ReadMessage()
@@ -1454,6 +1461,43 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 // connection while a session owns it.
 func (s *Session) SendControlFrame(msg gemini.ServerMessage) {
 	s.sendClientMessage(msg)
+}
+
+// sessionPingInterval keeps NAT/proxy state alive and detects a dead peer.
+// It stays well below the idle timeout so a healthy client always answers
+// before the read deadline fires.
+const sessionPingInterval = 30 * time.Second
+
+// sessionPingTimeout bounds one ping write, so a stuck peer cannot pin the
+// ping loop (and therefore the serialised writer) forever.
+const sessionPingTimeout = 5 * time.Second
+
+// pingLoop sends a ping per interval until done closes. Every write goes
+// through clientMu, so pings serialise with media frames, gate frames, and
+// the close: gorilla sees a single concurrent writer.
+func (s *Session) pingLoop(done <-chan struct{}, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			s.sendPing()
+		}
+	}
+}
+
+// sendPing writes one ping control frame under the serialised writer. A
+// failed ping is ignored: the read deadline fires next and the read loop
+// ends the call, which is the single close path.
+func (s *Session) sendPing() {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	if s.isSessionClosed() || s.clientConn == nil {
+		return
+	}
+	_ = s.clientConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(sessionPingTimeout))
 }
 
 // writeClientFrame is the real browser write. It is serialised so two frames
