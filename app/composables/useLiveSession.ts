@@ -29,6 +29,7 @@ import {
 import { evaluateTapTick } from '~/utils/tapTimers'
 import { enhancementDogfood } from '~/utils/enhancementDogfood'
 import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
+import { t } from '~/utils/i18n'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -274,6 +275,14 @@ function createLiveSession() {
   const status = ref<SessionStatus>('idle')
   const statusMessage = ref('')
   const errorMessage = ref('')
+  // Specific, non-generic call outcomes. `callBlocked` holds user-facing copy
+  // (empty when not blocked) and is shown as a notice, never the error card.
+  // `loginRequired` drives the auth screen when the pre-flight sees a 401.
+  const callBlocked = ref('')
+  const loginRequired = ref(false)
+  // A non-fatal call_time_limit was seen: the coming close is a normal end,
+  // not a dropped connection to reconnect or surface as an error card.
+  let timeLimitReached = false
   const transcript = ref('')
   const targetLanguage = ref('English')
   const userLevel = ref('Intermediate')
@@ -1520,11 +1529,71 @@ function createLiveSession() {
     return 'listening'
   })
 
+  // Usage pre-flight. The backend is the authority on quota, but a blocked
+  // call must never open the mic or the socket: those burn quota and produce a
+  // generic WS error a browser cannot read on upgrade. A transport failure
+  // fails open — the WS gate still refuses — because a stale/failed usage
+  // probe must not strand a user who actually has budget.
+  const fetchUsage = async (): Promise<Record<string, unknown> | null> => {
+    let res
+    try {
+      res = await fetch('/me/usage', {
+        method: 'GET',
+        headers: { 'X-Requested-With': 'Ziflo', Accept: 'application/json' },
+      })
+    } catch {
+      return null
+    }
+    if (res.status === 401) {
+      loginRequired.value = true
+      return null
+    }
+    if (!res.ok) return null
+    try {
+      return (await res.json()) as Record<string, unknown> | null
+    } catch {
+      return null
+    }
+  }
+
+  const blockBeforeSocket = (message: string) => {
+    callBlocked.value = message
+    errorMessage.value = ''
+    statusMessage.value = ''
+    status.value = 'idle'
+    dispatchPhase('reset')
+  }
+
   const startCall = async (topic?: unknown, opts?: { reconnect?: boolean }) => {
     const reconnecting = opts?.reconnect === true
     if (status.value !== 'idle' && status.value !== 'error' && !(reconnecting && status.value === 'reconnecting')) {
       return
     }
+
+    // Pre-flight before ANY mic/socket work. A 401 switches to the login
+    // screen; a live call or an exhausted budget blocks with specific copy.
+    callBlocked.value = ''
+    loginRequired.value = false
+    timeLimitReached = false
+    const usage = await fetchUsage()
+    if (loginRequired.value) return
+    if (usage) {
+      // A reconnect resumes a call this user already owns; the old slot may
+      // still read active for a beat. The WS gate is authoritative there, so
+      // only a fresh call is blocked by callActive.
+      if (!reconnecting && usage.callActive === true) {
+        blockBeforeSocket(t('call.alreadyActive'))
+        return
+      }
+      if (
+        (typeof usage.callsLeft === 'number' && usage.callsLeft <= 0) ||
+        (typeof usage.minutesLeft === 'number' && usage.minutesLeft <= 0)
+      ) {
+        blockBeforeSocket(t('call.quotaExceeded'))
+        return
+      }
+    }
+
     userEndedCall = false
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
@@ -1843,6 +1912,34 @@ function createLiveSession() {
         errorMessage.value = message
       }
 
+      // In-socket refusal codes are specific states, not the generic error
+      // card. Stop media and close the socket cleanly, keep the copy specific,
+      // and never reconnect: the refusal is authoritative ("no call now").
+      const handleCallRefusal = (code: string, message: string) => {
+        callBlocked.value = message
+        errorMessage.value = ''
+        userEndedCall = true
+        cleanupMedia()
+        isTalking.value = false
+        dropEmptyVoicePlaceholders()
+        for (const m of messages.value) {
+          m.streaming = false
+          if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
+        }
+        syncTranscript()
+        if (ws) {
+          const sock = ws
+          ws = null
+          try {
+            sock.close()
+          } catch {}
+        }
+        status.value = 'idle'
+        statusMessage.value = ''
+        dispatchPhase('reset')
+        info('call.refused', { code })
+      }
+
       ws.onopen = () => {
         info('ws.connected')
         reconnectAttempts = 0
@@ -2073,7 +2170,26 @@ function createLiveSession() {
               resetInterruptState()
               break
 
+            case 'call_time_limit': {
+              // Non-fatal one-minute warning. Keep the socket up and the call
+              // in its current state; a later close is a normal end (see
+              // onclose), never a reconnect or an error card.
+              const seconds = typeof msg.remaining_seconds === 'number' ? msg.remaining_seconds : 60
+              timeLimitReached = true
+              showNotice(t('call.timeLimit', { seconds }))
+              info('call.time_limit_notice', { remaining_seconds: seconds })
+              break
+            }
+
             case 'error':
+              if (msg.code === 'call_already_active') {
+                handleCallRefusal('call_already_active', t('call.alreadyActive'))
+                break
+              }
+              if (msg.code === 'quota_exceeded') {
+                handleCallRefusal('quota_exceeded', t('call.quotaExceeded'))
+                break
+              }
               if (msg.code === 'upstream_rate_limited') {
                 // Slow down, not a failure: the tutor is throttled, the call
                 // stays up and the learner keeps talking. Never fatal.
@@ -2110,6 +2226,15 @@ function createLiveSession() {
         isTalking.value = false
         if (prev === 'idle') return
         if (prev === 'error') return
+        if (timeLimitReached) {
+          // The backend closed after the one-minute notice: this is a normal
+          // end with the conversation summary intact, not a dropped call.
+          timeLimitReached = false
+          userEndedCall = true
+          status.value = 'idle'
+          statusMessage.value = t('call.ended')
+          return
+        }
     // Internal status is only idle/connecting/reconnecting/listening/error ('speaking'
     // exists solely on derived currentStatus), so check the real states.
         const wasActive = prev === 'connecting' || prev === 'reconnecting' || prev === 'listening'
@@ -2190,6 +2315,9 @@ function createLiveSession() {
     messages.value = []
     syncTranscript()
     errorMessage.value = ''
+    callBlocked.value = ''
+    loginRequired.value = false
+    timeLimitReached = false
     aiTurnActive.value = false
     expectingMoreChunks = false
     if (aiGapTimer) {
@@ -2320,6 +2448,8 @@ function createLiveSession() {
     rawStatus: status,
     statusMessage,
     errorMessage,
+    callBlocked,
+    loginRequired,
     transcript,
     targetLanguage,
     userLevel,

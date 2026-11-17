@@ -121,6 +121,15 @@ const en: Messages = {
     'Password login for this email was disabled because the account was linked to Google. Use Continue with Google from now on.',
   'auth.reauthMismatch':
     'That confirmation was started by a different account. Sign in again to continue.',
+  'auth.reauthRequired': 'Please sign in again to confirm this action.',
+  'auth.deleteFailed': "Could not delete the account. Please try again.",
+  // --- Usage pre-flight and in-socket call refusals ------------------------
+  // These are specific, non-generic states: a call is never shown the raw
+  // server code, and a refusal is not the generic server error card.
+  'call.alreadyActive': 'A call is already running. Finish it before starting another.',
+  'call.quotaExceeded': "You've used up today's calls or minutes. Your quota resets tomorrow.",
+  'call.timeLimit': 'Your call will end soon — {seconds} seconds left. Just so you know.',
+  'call.ended': 'Call ended',
 }
 
 const catalogues: Record<string, Messages> = { en }

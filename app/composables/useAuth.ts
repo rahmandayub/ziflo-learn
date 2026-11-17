@@ -40,6 +40,15 @@ export interface AuthHints {
   cleanedSearch: string
 }
 
+// The only supported post-reauth destination. It is a fixed enum because the
+// backend OAuth state store keys on this exact string, never an arbitrary path.
+export type AuthReturnView = '' | 'delete-account'
+
+export interface RequireLoginOptions {
+  returnView?: AuthReturnView
+  notice?: string
+}
+
 const AUTH_HEADERS: Record<string, string> = {
   'X-Requested-With': 'Ziflo',
   Accept: 'application/json',
@@ -78,6 +87,8 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   const hasGoogle = ref(false)
   const hasPassword = ref(false)
   const correctionsMigrated = ref(false)
+  // Fixed enum consumed by loginWithGoogle after a reauth-required action.
+  const returnView = ref<AuthReturnView>('')
 
   const request = async (
     url: string,
@@ -109,6 +120,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasGoogle.value = false
     hasPassword.value = false
     correctionsMigrated.value = false
+    returnView.value = ''
   }
 
   const refresh = async (): Promise<boolean> => {
@@ -156,13 +168,45 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     return refresh()
   }
 
-  const loginWithGoogle = (returnView?: 'delete-account') => {
-    const url = `/auth/google/start${returnView ? `?return=${encodeURIComponent(returnView)}` : ''}`
+  // Drop the in-memory session and send the user to the login screen. Used by
+  // the live-session pre-flight (expired session) and by delete-account's
+  // reauth_required response, with a fixed return enum for the latter.
+  const requireLogin = (opts: RequireLoginOptions = {}) => {
+    state.value = 'loggedOut'
+    clearIdentity()
+    error.value = ''
+    returnView.value = opts.returnView ?? ''
+    notice.value = opts.notice ?? t('authRequired')
+  }
+
+  const loginWithGoogle = (target?: AuthReturnView) => {
+    const view = target ?? returnView.value
+    const url = `/auth/google/start${view ? `?return=${encodeURIComponent(view)}` : ''}`
     if (loc && typeof loc.assign === 'function') {
       loc.assign(url)
       return
     }
     if (typeof window !== 'undefined') window.location.assign(url)
+  }
+
+  // Self-service account deletion. A stale session gets 403 reauth_required:
+  // keep the account intact, send the user back through sign-in, and remember
+  // the fixed return enum so the delete view resumes after re-auth.
+  const deleteAccount = async (): Promise<boolean> => {
+    error.value = ''
+    const { res, payload } = await request('/me/account', { method: 'DELETE' })
+    if (res.status === 403 && payload?.code === 'reauth_required') {
+      requireLogin({ returnView: 'delete-account', notice: t('auth.reauthRequired') })
+      return false
+    }
+    if (!res.ok) {
+      error.value = t('auth.deleteFailed')
+      return false
+    }
+    state.value = 'loggedOut'
+    clearIdentity()
+    notice.value = ''
+    return true
   }
 
   const logout = async (): Promise<void> => {
@@ -212,10 +256,13 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasGoogle,
     hasPassword,
     correctionsMigrated,
+    returnView,
     register,
     login,
     loginWithGoogle,
     logout,
+    deleteAccount,
+    requireLogin,
     refresh,
     updatePreferences,
     clearNotice,

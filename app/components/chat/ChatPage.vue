@@ -26,10 +26,17 @@ const emit = defineEmits<{
 // (app.vue); ChatPage only reads micMode/isMuted for volume + PTT guards.
 // Settings entry points (WelcomeView row, footer gears) call the shared store
 // directly via native listeners, so ChatPage has no settings wiring at all.
-const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, endCall, targetLanguage, userLevel } =
+const { messages, currentTurnSuggestions, status, conversationState, statusMessage, errorMessage, callBlocked, loginRequired, isTalking, isMuted, userVolume, aiVolume, micMode, talkTrigger, tapWarning, notice, allowInterruption, sendText, startCall, endCall, targetLanguage, userLevel } =
   useLiveSession()
 
 const auth = useAuth()
+
+// A 401 pre-flight (or any expired session) must surface the login screen,
+// never a WS error card. The live session cannot own auth state, so it raises
+// a signal and the auth gate reacts here.
+watch(loginRequired, (required) => {
+  if (required) auth.requireLogin()
+})
 
 watch(
   () => [auth.state.value, auth.preferences.value] as const,
@@ -343,6 +350,18 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
         >
           ×
         </button>
+      </div>
+    </div>
+
+    <!-- Specific call refusals (live call / quota) are a notice, not the
+         generic error card. Visible on the welcome screen and in-call. -->
+    <div
+      v-if="callBlocked"
+      role="status"
+      class="w-full shrink-0 mx-auto max-w-[720px] px-4 sm:px-6 pt-2"
+    >
+      <div class="w-full px-4 py-3 rounded-xl bg-surface border border-border text-ink text-xs leading-relaxed shadow-2xs">
+        {{ callBlocked }}
       </div>
     </div>
 
