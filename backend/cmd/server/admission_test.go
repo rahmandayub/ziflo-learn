@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 )
 
@@ -34,14 +35,43 @@ func testCfg() *config.Config {
 	}
 }
 
+// admissionAuthed builds an isolated-DB store and a session cookie for it,
+// so the transport guards are asserted through the same mandatory-session
+// gate production uses. There is no localhost bypass: every dial below
+// carries a real session row.
+func admissionAuthed(t *testing.T, cfg *config.Config) (*auth.Store, *http.Cookie) {
+	t.Helper()
+	store, _ := authTestSetup(t)
+	h := newHandler(cfg, nil, store)
+	rr := doAuthRequest(t, h, http.MethodPost, "/auth/register",
+		`{"email":"admission@example.com","password":"correct horse battery staple"}`, nil, true)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("register = %d, want 201 (body %q)", rr.Code, rr.Body.String())
+	}
+	return store, sessionCookieFrom(t, rr)
+}
+
+// wsHeaders builds the dial headers for an authed browser client: session
+// cookie plus Origin. An empty origin sends no Origin header at all.
+func wsHeaders(cookie *http.Cookie, origin string) http.Header {
+	h := http.Header{}
+	if cookie != nil {
+		h.Set("Cookie", cookie.Name+"="+cookie.Value)
+	}
+	if origin != "" {
+		h.Set("Origin", origin)
+	}
+	return h
+}
+
 // serveAdmitted wires the real admission path to a handler that reads one
 // frame and reports its length, so the transport guards can be asserted
 // without dialing Gemini.
-func serveAdmitted(t *testing.T, cfg *config.Config, out chan<- string) *httptest.Server {
+func serveAdmitted(t *testing.T, cfg *config.Config, store *auth.Store, out chan<- string) *httptest.Server {
 	t.Helper()
-	adm := newAdmission(cfg)
+	adm := newAdmission(cfg, store)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, release, ok := adm.admit(w, r)
+		conn, _, release, ok := adm.admit(w, r)
 		if !ok {
 			return
 		}
@@ -68,18 +98,16 @@ func wsURLFor(srv *httptest.Server, token string) string {
 
 func TestAdmissionRejectsDisallowedOrigin(t *testing.T) {
 	cfg := testCfg()
+	store, cookie := admissionAuthed(t, cfg)
 	out := make(chan string, 1)
-	srv := serveAdmitted(t, cfg, out)
+	srv := serveAdmitted(t, cfg, store, out)
 
-	h := http.Header{}
-	h.Set("Origin", "https://evil.example.com")
-	if conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), h); err == nil {
+	if conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://evil.example.com")); err == nil {
 		conn.Close()
 		t.Fatal("handshake with a disallowed Origin must be rejected")
 	}
 
-	h.Set("Origin", "https://ok.example.com")
-	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), h)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://ok.example.com"))
 	if err != nil {
 		t.Fatalf("handshake with an allowed Origin must succeed: %v", err)
 	}
@@ -88,22 +116,32 @@ func TestAdmissionRejectsDisallowedOrigin(t *testing.T) {
 		t.Fatalf("allowed connection read %q, want len=2", got)
 	}
 	conn.Close()
+
+	// No session cookie: the mandatory-session gate rejects before the
+	// transport guards run, with no localhost bypass.
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(nil, "https://ok.example.com")); err == nil {
+		conn.Close()
+		t.Fatal("handshake without a session must be rejected")
+	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("missing session status = %v, want 401", resp)
+	}
 }
 
 func TestAdmissionRequiresClientTokenWhenConfigured(t *testing.T) {
 	cfg := testCfg()
 	cfg.ClientToken = "s3cret"
+	store, cookie := admissionAuthed(t, cfg)
 	out := make(chan string, 2)
-	srv := serveAdmitted(t, cfg, out)
+	srv := serveAdmitted(t, cfg, store, out)
 
-	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil); err == nil {
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://ok.example.com")); err == nil {
 		conn.Close()
 		t.Fatal("handshake without the client token must be rejected")
 	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing token status = %v, want 401", resp)
 	}
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "s3cret"), nil)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "s3cret"), wsHeaders(cookie, "https://ok.example.com"))
 	if err != nil {
 		t.Fatalf("handshake with the client token must succeed: %v", err)
 	}
@@ -113,7 +151,7 @@ func TestAdmissionRequiresClientTokenWhenConfigured(t *testing.T) {
 	}
 	conn.Close()
 
-	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "wrong"), nil); err == nil {
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, "wrong"), wsHeaders(cookie, "https://ok.example.com")); err == nil {
 		conn.Close()
 		t.Fatal("handshake with a wrong client token must be rejected")
 	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
@@ -125,10 +163,11 @@ func TestAdmissionRequiresClientTokenWhenConfigured(t *testing.T) {
 func TestAdmissionEnforcesReadLimit(t *testing.T) {
 	cfg := testCfg()
 	cfg.WSReadLimitBytes = 1024
+	store, cookie := admissionAuthed(t, cfg)
 	out := make(chan string, 1)
-	srv := serveAdmitted(t, cfg, out)
+	srv := serveAdmitted(t, cfg, store, out)
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://ok.example.com"))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -150,15 +189,16 @@ func TestAdmissionEnforcesReadLimit(t *testing.T) {
 func TestAdmissionCapsConcurrentSessionsPerIP(t *testing.T) {
 	cfg := testCfg()
 	cfg.MaxSessionsPerIP = 1
-	srv := serveAdmitted(t, cfg, make(chan string, 2))
+	store, cookie := admissionAuthed(t, cfg)
+	srv := serveAdmitted(t, cfg, store, make(chan string, 2))
 
-	first, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil)
+	first, _, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://ok.example.com"))
 	if err != nil {
 		t.Fatalf("first dial: %v", err)
 	}
 	defer first.Close()
 
-	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), nil); err == nil {
+	if conn, resp, err := websocket.DefaultDialer.Dial(wsURLFor(srv, ""), wsHeaders(cookie, "https://ok.example.com")); err == nil {
 		conn.Close()
 		t.Fatal("second session from the same IP must be rejected")
 	} else if resp == nil || resp.StatusCode != http.StatusTooManyRequests {

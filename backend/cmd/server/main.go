@@ -16,7 +16,6 @@ import (
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/db"
 	"ziflo/backend/internal/obs"
-	"ziflo/backend/internal/session"
 	"ziflo/backend/migrations"
 )
 
@@ -25,8 +24,11 @@ import (
 // store is nil in unit tests that never touch auth; production startup
 // always opens the DB first (main refuses to continue without it once the
 // Task 13 fail-closed checks land — until then a missing URL only warns).
-func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
-	adm := newAdmission(cfg)
+// newAppDeps builds the shared handler dependencies. Extracted from
+// newHandler so tests can assert the wiring (notably the OAuth link hook)
+// without serving HTTP.
+func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) *appDeps {
+	adm := newAdmission(cfg, store)
 	// An unparsable trusted-proxy CIDR must halt startup fail-closed; that
 	// refusal belongs to Task 13. Until it lands, log loudly and ignore
 	// X-Forwarded-For (direct-peer mode) rather than failing open.
@@ -44,6 +46,7 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		trusted: trusted,
 		live:    NewLiveRegistry(),
 		breaker: NewGlobalBreaker(cfg.DailyCallsGlobal),
+		adm:     adm,
 	}
 	// Google OAuth shares the store, the per-IP limiter bucket family, and
 	// the trusted-proxy nets. Its state store is per-process (in-memory,
@@ -53,6 +56,17 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL, cfg.CookieSecure)
 	deps.oauth.Limiter = deps.limiter
 	deps.oauth.Trusted = deps.trusted
+	// Account linking revokes every session row and closes every live WS of
+	// that user (design §8): the OAuth hook is the seam, wired after the
+	// OAuth client exists.
+	if deps.live != nil && deps.oauth != nil {
+		deps.oauth.OnSessionsRevoked = deps.live.CloseByUser
+	}
+	return deps
+}
+
+func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
+	deps := newAppDeps(cfg, metrics, store)
 	mux := http.NewServeMux()
 
 	// Prometheus scrape. Behind an optional bearer token; still best mounted
@@ -84,41 +98,12 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
 	})
 
-	mux.HandleFunc("/ws/live", func(w http.ResponseWriter, r *http.Request) {
-		// Admission owns origin, token, concurrency caps, frame size and the
-		// idle deadline. A rejection has already written the HTTP response.
-		conn, release, ok := adm.admit(w, r)
-		if !ok {
-			return
-		}
-
-		lang := r.URL.Query().Get("lang")
-		level := r.URL.Query().Get("level")
-		voice := r.URL.Query().Get("voice")
-		persona := r.URL.Query().Get("persona")
-		topic := r.URL.Query().Get("topic")
-		// Per-user "Style suggestions" toggle (Phase 4, default OFF).
-		// ?style=1|true|on enables the v2 enhancement pass for this session.
-		style := r.URL.Query().Get("style")
-		// Query values are attacker-controlled: sanitize before they reach a
-		// plain-text log line (a newline would forge a second record).
-		log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic_set: %v)",
-			conn.RemoteAddr().String(),
-			obs.SanitizeField(lang, 40), obs.SanitizeField(level, 32),
-			obs.SanitizeField(voice, 32), obs.SanitizeField(persona, 32), topic != "")
-		sess := session.NewSession(conn, cfg, lang, level, voice, persona, topic)
-		switch style {
-		case "1", "true", "yes", "on":
-			sess.SetStyleSuggestions(true)
-		}
-		sess.SetMetrics(metrics)
-		// Session.Start carries its own panic boundary, so a bad turn closes
-		// that call only (ERR-7). release returns the concurrency slot.
-		go func() {
-			defer release()
-			sess.Start()
-		}()
-	})
+	// /ws/live owns the mandatory-session gate and the per-user cost
+	// controls (design §7/§8); see handleWSLive in ws_gate.go. The gate runs
+	// synchronously in the handler goroutine: heartbeat and warning ride
+	// alongside the blocking provider leg inside, and the slot releases when
+	// the handler returns, so no extra goroutine is needed here.
+	mux.HandleFunc("/ws/live", deps.handleWSLive)
 
 	deps.routes(mux)
 

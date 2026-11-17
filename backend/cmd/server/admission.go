@@ -36,13 +36,17 @@ type admission struct {
 	cfg      *config.Config
 	upgrader websocket.Upgrader
 	trusted  []*net.IPNet
+	// store resolves the session cookie: /ws/live admits no anonymous call,
+	// because the socket spends the platform key. Nil only in unit tests that
+	// never touch the upgrade path; production always sets it.
+	store *auth.Store
 
 	mu    sync.Mutex
 	perIP map[string]int
 	total int
 }
 
-func newAdmission(cfg *config.Config) *admission {
+func newAdmission(cfg *config.Config, store *auth.Store) *admission {
 	// An unparsable CIDR must halt startup fail-closed; that refusal belongs
 	// to Task 13. Until it lands, log loudly and ignore X-Forwarded-For
 	// (direct-peer mode) rather than failing open.
@@ -51,45 +55,62 @@ func newAdmission(cfg *config.Config) *admission {
 		log.Printf("[SERVER] invalid ZIFLO_TRUSTED_PROXY_CIDR: %v; ignoring X-Forwarded-For until configured", err)
 		trusted = nil
 	}
-	a := &admission{cfg: cfg, perIP: make(map[string]int), trusted: trusted}
+	a := &admission{cfg: cfg, perIP: make(map[string]int), trusted: trusted, store: store}
 	a.upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
-			origin := r.Header.Get("Origin")
-			// Non-browser clients (native apps, curl, tests) send no Origin.
-			// They are still subject to the client token and the session caps.
-			if origin == "" {
+			if originAllowedForWS(cfg, r) {
 				return true
 			}
-			if config.OriginAllowed(cfg.AllowedOrigins, origin) {
-				return true
-			}
-			log.Printf("[SERVER] Rejected WS origin: %s", obs.SanitizeField(origin, 128))
+			log.Printf("[SERVER] Rejected WS origin: %s", obs.SanitizeField(r.Header.Get("Origin"), 128))
 			return false
 		},
 	}
 	return a
 }
 
+// originAllowedForWS enforces the upgrade origin allowlist as a primary
+// control (design §7): the Origin must match ZIFLO_ALLOWED_ORIGINS, and a
+// missing Origin is rejected for browser clients. ZIFLO_ALLOW_NO_ORIGIN=1
+// exists only for tests/tools; production refuses to start with it (Task 13).
+func originAllowedForWS(cfg *config.Config, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return cfg.AllowNoOrigin
+	}
+	return config.OriginAllowed(cfg.AllowedOrigins, origin)
+}
+
 // admit accepts one WebSocket connection or writes an HTTP rejection.
-// On success the caller owns the connection and must call release exactly once
-// when the session ends.
-func (a *admission) admit(w http.ResponseWriter, r *http.Request) (*websocket.Conn, func(), bool) {
+// The mandatory session comes first (missing/expired/unknown all read as 401
+// auth_required, never distinguished), then the origin allowlist, then the
+// historical transport guards. On success the caller owns the connection and
+// must call release exactly once when the session ends; the resolved auth
+// session identifies whose registry slot and quota the call charges.
+func (a *admission) admit(w http.ResponseWriter, r *http.Request) (*websocket.Conn, *auth.Session, func(), bool) {
+	sess, ok := a.sessionForWS(w, r)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	if !originAllowedForWS(a.cfg, r) {
+		http.Error(w, "websocket: request origin not allowed by Upgrader.CheckOrigin", http.StatusForbidden)
+		return nil, nil, nil, false
+	}
 	if !clientTokenOK(r, a.cfg.ClientToken) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="ziflo"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	ip := a.clientIP(r)
 	if !a.reserve(ip) {
 		http.Error(w, "too many sessions", http.StatusTooManyRequests)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
 	conn, err := a.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		a.release(ip)
 		log.Printf("[SERVER] Upgrade to WebSocket failed: %v", obs.RedactSecrets(err.Error()))
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 
 	// Bound one frame before it is buffered: gorilla has no default limit.
@@ -103,7 +124,29 @@ func (a *admission) admit(w http.ResponseWriter, r *http.Request) (*websocket.Co
 
 	var once sync.Once
 	release := func() { once.Do(func() { a.release(ip) }) }
-	return conn, release, true
+	return conn, sess, release, true
+}
+
+// sessionForWS resolves the session cookie for a WS upgrade. It writes the
+// 401 auth_required JSON rejection (same shape as the authed REST routes;
+// the plaintext transport rejections below stay as-is) and reports false
+// when the socket must not be admitted.
+func (a *admission) sessionForWS(w http.ResponseWriter, r *http.Request) (*auth.Session, bool) {
+	if a.store == nil {
+		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
+		return nil, false
+	}
+	c, err := r.Cookie(auth.SessionCookieName(a.cfg.CookieSecure))
+	if err != nil || c.Value == "" {
+		httpError(w, http.StatusUnauthorized, "auth_required", "authentication required")
+		return nil, false
+	}
+	sess, err := a.store.LookupSession(r.Context(), c.Value, time.Now().UTC())
+	if err != nil {
+		httpError(w, http.StatusUnauthorized, "auth_required", "authentication required")
+		return nil, false
+	}
+	return sess, true
 }
 
 // keepalive pings until the socket errors (including after Close).

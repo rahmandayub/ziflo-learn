@@ -334,6 +334,12 @@ func (d *appDeps) handleLogout(w http.ResponseWriter, r *http.Request, sess auth
 	if err := d.store.RevokeSession(r.Context(), sess.ID); err != nil {
 		log.Printf("[AUTH] revoke session: %v", err)
 	}
+	// Logout closes only the WS owned by this session (design §8): other
+	// devices of the same user keep their calls. Account linking and
+	// DELETE /me/account close every WS of the user instead (CloseByUser).
+	if d.live != nil {
+		d.live.CloseBySession(sess.ID)
+	}
 	d.clearSessionCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }

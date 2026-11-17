@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/obs"
@@ -38,6 +42,22 @@ type appDeps struct {
 	// (ZIFLO_DAILY_CALLS_GLOBAL, 0 = off). admitCall checks it before
 	// every ChargeCall; Task 11 maps its rejection to quota_exceeded.
 	breaker *GlobalBreaker
+	// adm owns the WS upgrade path (session, origin, token, caps). Kept on
+	// the deps so handleWSLive (ws_gate.go) and tests share one admission.
+	adm *admission
+	// dialServe runs the provider leg for one admitted call and blocks until
+	// the call ends; a returned error means the call never connected (refund
+	// path). Nil selects defaultDialServe (builds session.Session and runs
+	// Start). Tests stub this to avoid dialing Gemini.
+	dialServe func(ctx context.Context, conn *websocket.Conn, r *http.Request) error
+	// wsHeartbeatInterval overrides the per-minute usage charge tick
+	// (production default one minute). Tests use a short interval to drive
+	// the fail-closed path without waiting a minute per tick.
+	wsHeartbeatInterval time.Duration
+	// hbCharge overrides the per-tick usage write (production: the store's
+	// HeartbeatMinute on the pinned day). Tests inject failures to prove the
+	// loop closes the call fail-closed after three write errors.
+	hbCharge func(ctx context.Context, userID uuid.UUID, day time.Time, maxMinutes int) (bool, error)
 }
 
 // routes registers the session-auth endpoints. Called from newHandler after
