@@ -83,6 +83,13 @@ func authTestSetup(t *testing.T) (*auth.Store, http.Handler) {
 
 func doAuthRequest(t *testing.T, h http.Handler, method, path, body string, cookie *http.Cookie, csrf bool) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveAuthRequest(h, method, path, body, cookie, csrf)
+}
+
+// serveAuthRequest is the *testing.T-free core of doAuthRequest: worker
+// goroutines must use this (never doAuthRequest), because testing.T methods
+// other than non-failing reads are confined to the test goroutine.
+func serveAuthRequest(h http.Handler, method, path, body string, cookie *http.Cookie, csrf bool) *httptest.ResponseRecorder {
 	var reader *strings.Reader
 	if body == "" {
 		reader = strings.NewReader("")
@@ -188,27 +195,45 @@ func TestRegisterDuplicateIsGeneric(t *testing.T) {
 	}
 
 	// Concurrent duplicates must converge on 201-once/rest-400, never 500.
+	// Workers never touch testing.T: each posts its outcome to a buffered
+	// channel and every assertion runs on the test goroutine after wg.Wait.
 	const racers = 6
 	raceBody := `{"email":"race@example.com","password":"correct horse battery staple"}`
-	codes := make([]int, racers)
+	type raceResult struct {
+		status int
+		code   string
+	}
+	results := make(chan raceResult, racers)
 	var wg sync.WaitGroup
-	for i := range racers {
+	for range racers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i] = doAuthRequest(t, h, http.MethodPost, "/auth/register", raceBody, nil, true).Code
+			rr := serveAuthRequest(h, http.MethodPost, "/auth/register", raceBody, nil, true)
+			res := raceResult{status: rr.Code}
+			if rr.Code == http.StatusBadRequest {
+				var payload map[string]any
+				if err := json.NewDecoder(rr.Body).Decode(&payload); err == nil {
+					res.code, _ = payload["code"].(string)
+				}
+			}
+			results <- res
 		}()
 	}
 	wg.Wait()
+	close(results)
 	var created, rejected int
-	for _, c := range codes {
-		switch c {
+	for res := range results {
+		switch res.status {
 		case http.StatusCreated:
 			created++
 		case http.StatusBadRequest:
 			rejected++
+			if res.code != "validation_failed" {
+				t.Errorf("concurrent register code = %q, want validation_failed", res.code)
+			}
 		default:
-			t.Fatalf("concurrent register = %d, want only 201 or 400 (never 500)", c)
+			t.Errorf("concurrent register = %d, want only 201 or 400 (never 500)", res.status)
 		}
 	}
 	if created != 1 || rejected != racers-1 {
