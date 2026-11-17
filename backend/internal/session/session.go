@@ -651,6 +651,11 @@ func (s *Session) abortUserActivity() bool {
 	return true
 }
 
+// SupportedLanguages is the allowlist for target_language. The value reaches
+// the Gemini system prompt, so only listed labels pass validation; everything
+// else is rejected before it can inject prompt text or bloat tokens.
+var SupportedLanguages = map[string]bool{"English": true}
+
 // Allowlist UI-facing options so a crafted ?voice=/persona= query cannot push
 // an invalid prebuilt voice to Gemini or inject prompt text via persona.
 func validVoice(v string) bool {
