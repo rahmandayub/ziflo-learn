@@ -232,10 +232,13 @@ func (s Semaphore) Release() {
 // ONLY when the direct peer is inside trusted (the configured
 // ZIFLO_TRUSTED_PROXY_CIDR networks); otherwise the peer address is the
 // client and the header is ignored. With a trusted peer the client is the
-// RIGHTMOST valid XFF entry — the value the egress proxy observed — never
-// the leftmost, which the client can forge by prepending. (Single-proxy
-// topology: the dev nitro proxy and the single prod origin. Multi-proxy hop
-// stripping is out of scope for the single-instance target.)
+// RIGHTMOST XFF entry that is not itself a trusted proxy: the list is
+// scanned right to left, skipping entries inside the trusted CIDRs, and the
+// first non-trusted entry wins — never the leftmost blindly, which the
+// client can forge by prepending. If every XFF entry is trusted, the LAST
+// entry is returned: the whole chain is inside trusted infrastructure, so
+// the hop closest to the (trusted) peer is the best client approximation,
+// and it cannot be a client-forged outer entry.
 func ClientIP(r *http.Request, trusted []*net.IPNet) string {
 	peerHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -244,7 +247,7 @@ func ClientIP(r *http.Request, trusted []*net.IPNet) string {
 	if peerIP := net.ParseIP(strings.TrimSpace(peerHost)); peerIP == nil || !ipTrusted(peerIP, trusted) {
 		return peerHost
 	}
-	var last string
+	var entries []string
 	for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
 		entry := strings.TrimSpace(part)
 		if entry == "" {
@@ -254,15 +257,21 @@ func ClientIP(r *http.Request, trusted []*net.IPNet) string {
 		if h, _, err := net.SplitHostPort(entry); err == nil {
 			host = h
 		}
-		if net.ParseIP(strings.TrimSpace(host)) == nil {
+		host = strings.TrimSpace(host)
+		if net.ParseIP(host) == nil {
 			continue
 		}
-		last = strings.TrimSpace(host)
+		entries = append(entries, host)
 	}
-	if last == "" {
+	if len(entries) == 0 {
 		return peerHost
 	}
-	return last
+	for i := len(entries) - 1; i >= 0; i-- {
+		if !ipTrusted(net.ParseIP(entries[i]), trusted) {
+			return entries[i]
+		}
+	}
+	return entries[len(entries)-1]
 }
 
 // ipTrusted reports whether ip falls in any of the trusted networks. An

@@ -75,20 +75,32 @@ func TestRegisterBucketUsesConfiguredRate(t *testing.T) {
 	}
 }
 
-// The client is the RIGHTMOST X-Forwarded-For entry when the peer is a
-// trusted proxy; the forgeable leftmost entry is never used.
+// The client is the RIGHTMOST X-Forwarded-For entry that is not itself a
+// trusted proxy when the peer is trusted; a forgeable leftmost entry is
+// never taken blindly. Trusted proxy hops are stripped right to left, so a
+// surviving untrusted entry is the client even when it sits leftmost.
 func TestClientIPIgnoresForgedLeftmostXFF(t *testing.T) {
 	_, cidr, err := net.ParseCIDR("10.0.0.0/8")
 	if err != nil {
 		t.Fatalf("parse CIDR: %v", err)
 	}
 	trusted := []*net.IPNet{cidr}
+	trustedReq := func(xff string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+		req.RemoteAddr = "10.0.0.99:4567" // trusted proxy
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		return req
+	}
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	req.RemoteAddr = "10.0.0.99:4567" // trusted proxy
-	req.Header.Set("X-Forwarded-For", "1.2.3.4, 10.0.0.1")
-	if got := ClientIP(req, trusted); got != "10.0.0.1" {
-		t.Fatalf("ClientIP = %q, want 10.0.0.1 (rightmost, not forged leftmost)", got)
+	if got := ClientIP(trustedReq("9.9.9.9, 1.2.3.4"), trusted); got != "1.2.3.4" {
+		t.Fatalf("ClientIP = %q, want 1.2.3.4 (forged leftmost ignored)", got)
+	}
+	// 10.0.0.1 is a trusted proxy hop, not the client: it strips, leaving
+	// the untrusted 1.2.3.4 even though it sits leftmost.
+	if got := ClientIP(trustedReq("1.2.3.4, 10.0.0.1"), trusted); got != "1.2.3.4" {
+		t.Fatalf("ClientIP = %q, want 1.2.3.4 (trusted hop stripped)", got)
 	}
 
 	// An untrusted peer cannot smuggle an identity via XFF.
@@ -100,10 +112,33 @@ func TestClientIPIgnoresForgedLeftmostXFF(t *testing.T) {
 	}
 
 	// No XFF from a trusted proxy: the peer is the client.
-	proxied := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	proxied.RemoteAddr = "10.0.0.99:4567"
-	if got := ClientIP(proxied, trusted); got != "10.0.0.99" {
+	if got := ClientIP(trustedReq(""), trusted); got != "10.0.0.99" {
 		t.Fatalf("no-XFF ClientIP = %q, want 10.0.0.99", got)
+	}
+}
+
+// Multiple trusted proxy hops strip right to left; the first non-trusted
+// entry is the client. When the whole chain is trusted, the last entry (the
+// hop closest to the trusted peer) is returned.
+func TestClientIPStripsMultipleTrustedProxies(t *testing.T) {
+	_, cidr, err := net.ParseCIDR("10.0.0.0/8")
+	if err != nil {
+		t.Fatalf("parse CIDR: %v", err)
+	}
+	trusted := []*net.IPNet{cidr}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+	req.RemoteAddr = "10.0.0.99:4567" // trusted proxy
+	req.Header.Set("X-Forwarded-For", "1.2.3.4, 10.0.0.5, 10.0.0.6")
+	if got := ClientIP(req, trusted); got != "1.2.3.4" {
+		t.Fatalf("multi-proxy ClientIP = %q, want 1.2.3.4", got)
+	}
+
+	allTrusted := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+	allTrusted.RemoteAddr = "10.0.0.99:4567"
+	allTrusted.Header.Set("X-Forwarded-For", "10.0.0.5, 10.0.0.6")
+	if got := ClientIP(allTrusted, trusted); got != "10.0.0.6" {
+		t.Fatalf("all-trusted ClientIP = %q, want 10.0.0.6 (fallback to last entry)", got)
 	}
 }
 
