@@ -6,6 +6,7 @@ import { useAuth } from '~/composables/useAuth'
 import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { useScreenState } from '~/composables/useScreenState'
 import { phaseLabel, phaseDot, type SessionPhase } from '~/utils/sessionPhase'
+import { t } from '~/utils/i18n'
 
 type NavStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -91,6 +92,18 @@ const onLogout = async () => {
   clearMessages()
   await auth.logout()
 }
+
+// Destructive account deletion is always behind a clear confirmation. The
+// same view is opened by the post-Google-callback `view=delete-account` hint,
+// so a re-auth flow resumes exactly here.
+const deleting = ref(false)
+const confirmDelete = async () => {
+  if (deleting.value) return
+  deleting.value = true
+  await auth.deleteAccount()
+  deleting.value = false
+}
+const cancelDelete = () => auth.closeDeleteAccount()
 </script>
 
 <template>
@@ -130,6 +143,23 @@ const onLogout = async () => {
 
       <!-- Right Zone: Saved Corrections & End / Exit Pill Button -->
       <div class="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
+        <button
+          id="deleteAccountBtn"
+          type="button"
+          class="w-11 h-11 rounded-full border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-400/30"
+          :title="t('auth.deleteAccount')"
+          :aria-label="t('auth.deleteAccount')"
+          @click="auth.openDeleteAccount()"
+        >
+          <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18"></path>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <line x1="10" y1="11" x2="10" y2="17"></line>
+            <line x1="14" y1="11" x2="14" y2="17"></line>
+          </svg>
+        </button>
+
         <button
           id="logoutBtn"
           type="button"
@@ -231,6 +261,61 @@ const onLogout = async () => {
             @click="confirmEnd"
           >
             End session
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete account: opened by the control above or the callback hint.
+         The composable clears both the session and this view on success or
+         reauth_required; a failed delete stays here with its error. -->
+    <div
+      v-if="auth.showDeleteAccount.value"
+      class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirmDeleteTitle"
+      aria-describedby="confirmDeleteDesc"
+      @click="cancelDelete"
+    >
+      <div
+        class="bg-surface rounded-2xl border border-border p-6 max-w-sm w-full shadow-2xl space-y-4"
+        @click.stop
+      >
+        <div class="flex items-center gap-3 text-rose-700">
+          <div class="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18"></path>
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <line x1="10" y1="11" x2="10" y2="17"></line>
+              <line x1="14" y1="11" x2="14" y2="17"></line>
+            </svg>
+          </div>
+          <h3 id="confirmDeleteTitle" class="text-base font-bold text-ink">{{ t('auth.deleteConfirmTitle') }}</h3>
+        </div>
+
+        <p id="confirmDeleteDesc" class="text-sm text-ink/75 leading-relaxed">
+          {{ t('auth.deleteConfirmBody') }}
+        </p>
+        <p v-if="auth.error.value" role="alert" class="text-xs text-rose-600">{{ auth.error.value }}</p>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-full border border-border text-sm font-semibold text-ink hover:bg-surface-soft transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-slate-300"
+            @click="cancelDelete"
+          >
+            {{ t('auth.deleteCancel') }}
+          </button>
+          <button
+            id="confirmDeleteBtn"
+            type="button"
+            :disabled="deleting"
+            class="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:opacity-60"
+            @click="confirmDelete"
+          >
+            {{ deleting ? t('auth.deleting') : t('auth.deleteConfirm') }}
           </button>
         </div>
       </div>

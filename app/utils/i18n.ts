@@ -123,6 +123,13 @@ const en: Messages = {
     'That confirmation was started by a different account. Sign in again to continue.',
   'auth.reauthRequired': 'Please sign in again to confirm this action.',
   'auth.deleteFailed': "Could not delete the account. Please try again.",
+  'auth.deleteAccount': 'Delete account',
+  'auth.deleteConfirmTitle': 'Delete your account?',
+  'auth.deleteConfirmBody':
+    'This permanently deletes your account, preferences, saved corrections and usage history. This cannot be undone.',
+  'auth.deleteConfirm': 'Yes, delete my account',
+  'auth.deleteCancel': 'Cancel',
+  'auth.deleting': 'Deleting…',
   // --- Usage pre-flight and in-socket call refusals ------------------------
   // These are specific, non-generic states: a call is never shown the raw
   // server code, and a refusal is not the generic server error card.

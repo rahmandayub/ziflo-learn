@@ -37,6 +37,7 @@ export interface AuthControllerDeps {
 export interface AuthHints {
   linkedPasswordCleared: boolean
   reauthMismatch: boolean
+  viewDeleteAccount: boolean
   cleanedSearch: string
 }
 
@@ -62,15 +63,17 @@ export function consumeAuthHints(
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const linkedPasswordCleared = params.get('linked_password_cleared') === '1'
   const reauthMismatch = params.get('reauth_mismatch') === '1'
-  if (!linkedPasswordCleared && !reauthMismatch) {
-    return { linkedPasswordCleared, reauthMismatch, cleanedSearch: search }
+  const viewDeleteAccount = params.get('view') === 'delete-account'
+  if (!linkedPasswordCleared && !reauthMismatch && !viewDeleteAccount) {
+    return { linkedPasswordCleared, reauthMismatch, viewDeleteAccount, cleanedSearch: search }
   }
   params.delete('linked_password_cleared')
   params.delete('reauth_mismatch')
+  if (viewDeleteAccount) params.delete('view')
   const rest = params.toString()
   const cleanedSearch = rest ? `?${rest}` : ''
   if (onClean) onClean(cleanedSearch)
-  return { linkedPasswordCleared, reauthMismatch, cleanedSearch }
+  return { linkedPasswordCleared, reauthMismatch, viewDeleteAccount, cleanedSearch }
 }
 
 export function createAuthController(deps: AuthControllerDeps = {}) {
@@ -89,6 +92,9 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   const correctionsMigrated = ref(false)
   // Fixed enum consumed by loginWithGoogle after a reauth-required action.
   const returnView = ref<AuthReturnView>('')
+  // Whether the delete-account confirmation view is open. Set by the local
+  // control or by the post-callback `view=delete-account` hint.
+  const showDeleteAccount = ref(false)
 
   const request = async (
     url: string,
@@ -121,6 +127,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasPassword.value = false
     correctionsMigrated.value = false
     returnView.value = ''
+    showDeleteAccount.value = false
   }
 
   const refresh = async (): Promise<boolean> => {
@@ -177,6 +184,15 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     error.value = ''
     returnView.value = opts.returnView ?? ''
     notice.value = opts.notice ?? t('authRequired')
+  }
+
+  const openDeleteAccount = () => {
+    error.value = ''
+    showDeleteAccount.value = true
+  }
+
+  const closeDeleteAccount = () => {
+    showDeleteAccount.value = false
   }
 
   const loginWithGoogle = (target?: AuthReturnView) => {
@@ -244,6 +260,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   })
   if (hints.linkedPasswordCleared) notice.value = t('auth.linkedPasswordCleared')
   else if (hints.reauthMismatch) notice.value = t('auth.reauthMismatch')
+  if (hints.viewDeleteAccount) showDeleteAccount.value = true
 
   const booted = deps.autoBoot === false ? Promise.resolve(false) : refresh()
 
@@ -257,11 +274,14 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasPassword,
     correctionsMigrated,
     returnView,
+    showDeleteAccount,
     register,
     login,
     loginWithGoogle,
     logout,
     deleteAccount,
+    openDeleteAccount,
+    closeDeleteAccount,
     requireLogin,
     refresh,
     updatePreferences,
