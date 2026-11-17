@@ -12,15 +12,22 @@ import (
 	"syscall"
 	"time"
 
+	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
+	"ziflo/backend/internal/db"
 	"ziflo/backend/internal/obs"
 	"ziflo/backend/internal/session"
+	"ziflo/backend/migrations"
 )
 
 // newHandler builds the route table. Extracted from main so the admission
 // guards (origin, token, caps, frame size) can be tested with httptest.
-func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics) http.Handler {
+// store is nil in unit tests that never touch auth; production startup
+// always opens the DB first (main refuses to continue without it once the
+// Task 13 fail-closed checks land — until then a missing URL only warns).
+func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
 	adm := newAdmission(cfg)
+	deps := &appDeps{cfg: cfg, store: store, metrics: metrics}
 	mux := http.NewServeMux()
 
 	// Prometheus scrape. Behind an optional bearer token; still best mounted
@@ -88,6 +95,8 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics) http.Handler {
 		}()
 	})
 
+	deps.routes(mux)
+
 	return withSecurityHeaders(mux)
 }
 
@@ -115,9 +124,32 @@ func main() {
 	// One registry per process; the scrape endpoint reads it (OBS-4).
 	metrics := obs.NewZifloMetrics(obs.NewRegistry())
 
+	// Auth session store. Until the Task 13 fail-closed checks land, a
+	// missing URL only warns and leaves a nil store (unit tests that never
+	// touch auth keep passing); every auth handler already refuses with
+	// 503 when the store is nil.
+	var store *auth.Store
+	if cfg.DatabaseURL != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		pool, err := db.Open(ctx, cfg.DatabaseURL)
+		cancel()
+		if err != nil {
+			log.Fatalf("[SERVER] database unavailable: %v", err)
+		}
+		defer pool.Close()
+		mctx, mcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer mcancel()
+		if err := db.Migrate(mctx, pool, migrations.FS); err != nil {
+			log.Fatalf("[SERVER] database migration failed: %v", err)
+		}
+		store = auth.NewStore(pool)
+	} else {
+		log.Println("[SERVER] WARNING: ZIFLO_DATABASE_URL is missing — auth routes are unavailable until it is set")
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),
-		Handler:           newHandler(cfg, metrics),
+		Handler:           newHandler(cfg, metrics, store),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

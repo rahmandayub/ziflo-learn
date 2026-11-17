@@ -157,7 +157,7 @@ func TestAdmissionCapsConcurrentSessionsPerIP(t *testing.T) {
 
 func TestReadinessFailsWithoutKey(t *testing.T) {
 	cfg := testCfg()
-	h := newHandler(cfg, nil)
+	h := newHandler(cfg, nil, nil)
 
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
@@ -176,7 +176,7 @@ func TestReadinessFailsWithoutKey(t *testing.T) {
 func TestMetricsTokenGate(t *testing.T) {
 	cfg := testCfg()
 	cfg.MetricsToken = "m3trics"
-	h := newHandler(cfg, nil)
+	h := newHandler(cfg, nil, nil)
 
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -195,7 +195,7 @@ func TestMetricsTokenGate(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	cfg := testCfg()
-	h := newHandler(cfg, nil)
+	h := newHandler(cfg, nil, nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if got := rr.Header().Get("X-Content-Type-Options"); got != "nosniff" {

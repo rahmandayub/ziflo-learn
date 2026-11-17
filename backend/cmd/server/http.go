@@ -1,0 +1,81 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"ziflo/backend/internal/auth"
+	"ziflo/backend/internal/config"
+	"ziflo/backend/internal/obs"
+)
+
+// Shared HTTP foundation for the JSON API routes (auth first, /me/* later).
+// Error shape is always {"code": "...", "message": "..."}; admission.go's
+// plaintext http.Error rejections stay on the pre-auth transport path only.
+
+// appDeps carries the handler dependencies. store is nil only in unit tests
+// that never touch auth; production startup always sets it (Task 13 owns the
+// fail-closed refusal, until then main.go warns and continues).
+type appDeps struct {
+	cfg     *config.Config
+	store   *auth.Store
+	metrics *obs.ZifloMetrics
+}
+
+// routes registers the session-auth endpoints. Called from newHandler after
+// the pre-existing routes so the auth surface grows in one place.
+func (d *appDeps) routes(mux *http.ServeMux) {
+	mux.Handle("POST /auth/register", csrfGuard(http.HandlerFunc(d.handleRegister)))
+	mux.Handle("POST /auth/login", csrfGuard(http.HandlerFunc(d.handleLogin)))
+	mux.Handle("POST /auth/logout", csrfGuard(d.requireSession(d.handleLogout)))
+	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
+}
+
+// httpError writes the JSON error shape. code is the machine-readable token
+// (auth_required, validation_failed, ...) and message is human-readable.
+func httpError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+}
+
+// decodeJSON reads at most bodyCapBytes+1 bytes and unmarshals into dst.
+// Oversize bodies, unreadable bodies, and malformed JSON all fail closed
+// with 400 validation_failed and return false; callers return immediately.
+func decodeJSON(w http.ResponseWriter, r *http.Request, bodyCapBytes int, dst any) bool {
+	if r.Body == nil {
+		httpError(w, http.StatusBadRequest, "validation_failed", "empty body")
+		return false
+	}
+	defer r.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(r.Body, int64(bodyCapBytes)+1))
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "validation_failed", "unreadable body")
+		return false
+	}
+	if len(data) > bodyCapBytes {
+		httpError(w, http.StatusBadRequest, "validation_failed", "body too large")
+		return false
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		httpError(w, http.StatusBadRequest, "validation_failed", "invalid JSON")
+		return false
+	}
+	return true
+}
+
+// csrfGuard requires the X-Requested-With: Ziflo header on mutating routes.
+// SameSite=Lax cookies already block cross-site POSTs; this is defense in
+// depth (and the only CSRF control for non-cookie-observant clients).
+// Browsers cannot set this header cross-origin without a CORS preflight,
+// which this server never grants.
+func csrfGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Requested-With") != "Ziflo" {
+			httpError(w, http.StatusForbidden, "forbidden", "missing or invalid X-Requested-With header")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
