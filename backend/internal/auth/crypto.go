@@ -96,9 +96,10 @@ func decodeHash(encoded string) (m, t uint32, p uint8, salt, hash []byte, err er
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &threads); err != nil {
 		return 0, 0, 0, nil, nil, fmt.Errorf("auth: bad params")
 	}
-	// argon2 panics on zero rounds or lanes; a corrupt row must read as a
-	// mismatch, never crash the process.
-	if m == 0 || t < 1 || threads < 1 {
+	// argon2 panics on zero rounds or lanes, and uint8 truncates lanes above
+	// 255; a corrupt row must read as a mismatch, never crash the process or
+	// verify under the wrong parameters.
+	if m == 0 || t < 1 || threads < 1 || threads > 255 {
 		return 0, 0, 0, nil, nil, fmt.Errorf("auth: bad params")
 	}
 	p = uint8(threads)
@@ -107,6 +108,11 @@ func decodeHash(encoded string) (m, t uint32, p uint8, salt, hash []byte, err er
 	}
 	if hash, err = base64.RawStdEncoding.DecodeString(parts[5]); err != nil {
 		return 0, 0, 0, nil, nil, fmt.Errorf("auth: bad hash")
+	}
+	// Empty or short salt/hash must not verify: ConstantTimeCompare of two
+	// empty slices returns 1, which would authenticate any password.
+	if len(salt) != saltLen || len(hash) != int(argonKeyLen) {
+		return 0, 0, 0, nil, nil, fmt.Errorf("auth: bad salt or hash length")
 	}
 	return m, t, p, salt, hash, nil
 }

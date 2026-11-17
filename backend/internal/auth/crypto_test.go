@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -43,9 +44,26 @@ func TestVerifyPasswordRejectsMalformed(t *testing.T) {
 		"not-a-hash",
 		"$argon2id$v=19$m=65536,t=0,p=2$c2FsdA$aGFzaA",
 		"$argon2id$v=19$m=65536,t=3,p=0$c2FsdA$aGFzaA",
+		"$argon2id$v=19$m=65536,t=3,p=2$$",
 	} {
 		if VerifyPassword(bad, "password") {
 			t.Fatalf("accepted malformed hash %q", bad)
+		}
+	}
+}
+
+func TestDecodeHashRejectsBadSaltHashAndThreads(t *testing.T) {
+	salt16 := base64.RawStdEncoding.EncodeToString(make([]byte, 16))
+	hash32 := base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	for _, bad := range []string{
+		"$argon2id$v=19$m=65536,t=3,p=2$$",
+		"$argon2id$v=19$m=65536,t=3,p=2$c2FsdA$" + hash32,
+		"$argon2id$v=19$m=65536,t=3,p=2$" + salt16 + "$aGFzaA",
+		"$argon2id$v=19$m=65536,t=3,p=256$" + salt16 + "$" + hash32,
+		"$argon2id$v=19$m=65536,t=3,p=300$" + salt16 + "$" + hash32,
+	} {
+		if _, _, _, _, _, err := decodeHash(bad); err == nil {
+			t.Fatalf("decodeHash accepted %q", bad)
 		}
 	}
 }
