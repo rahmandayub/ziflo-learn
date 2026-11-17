@@ -34,6 +34,9 @@ backend/*.exe
 /backend/latencybench
 /backend/correctionbench
 
+# Dev seed session token (raw cookie; never commit or print)
+backend/.seed-session
+
 # Benchmark fixtures (generated) and result artifacts
 tools/correction-bench/audio/*.pcm
 tools/correction-bench/audio/*.wav

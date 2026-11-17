@@ -25,6 +25,17 @@ const correctionsBulkBodyCapBytes = 1 * 1024 * 1024
 // body ≤ 16 KiB, like register/login).
 const correctionSingleBodyCapBytes = 16 * 1024
 
+// reauthWindow is the maximum age of sessions.authenticated_at for a
+// sensitive action (design §7): DELETE /me/account. Sliding expiry never
+// refreshes authenticated_at, so a stale session cannot delete an account.
+const reauthWindow = 10 * time.Minute
+
+// deleteAccountRequest is the optional password re-confirmation body. It is
+// ignored for Google-only accounts, which rely on the fresh-login check.
+type deleteAccountRequest struct {
+	Password string `json:"password"`
+}
+
 // correctionJSON is the wire shape for one correction. ID and SavedAt are
 // server-assigned (accepted on input but ignored); Extra defaults to '{}'.
 type correctionJSON struct {
@@ -176,6 +187,83 @@ func (d *appDeps) handleDeleteCorrection(w http.ResponseWriter, r *http.Request,
 		correctionError(w, err)
 		return
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleDeleteAccount implements PDPA-style self-service deletion (design §7).
+// Confirmation is two-part: the session's authenticated_at must be fresh
+// (never refreshed by sliding expiry), and a password-bearing account must
+// re-confirm its password through the SAME per-IP + per-(IP,email) limiter and
+// argon2 semaphore as login, so a stolen session is not an unthrottled oracle.
+// Google-only accounts rely on the fresh-login check alone. All live WS of the
+// user are force-closed before the row disappears (CloseByUser, design §8);
+// cascades wipe sessions/preferences/corrections/call_usage, and any late
+// heartbeat/refund against the gone row is logged and ignored by the WS gate.
+func (d *appDeps) handleDeleteAccount(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	if d.store == nil {
+		httpError(w, http.StatusServiceUnavailable, "unavailable", "auth store unavailable")
+		return
+	}
+	if time.Now().UTC().Sub(sess.AuthenticatedAt) > reauthWindow {
+		httpError(w, http.StatusForbidden, "reauth_required", "sign in again to delete your account")
+		return
+	}
+	user, err := d.store.GetUserByID(r.Context(), sess.UserID)
+	if err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			httpError(w, http.StatusUnauthorized, "auth_required", "authentication required")
+			return
+		}
+		log.Printf("[AUTH] delete account user lookup: %v", err)
+		httpError(w, http.StatusInternalServerError, "internal", "request failed")
+		return
+	}
+	if user.HasPassword {
+		ip := auth.ClientIP(r, d.trusted)
+		if d.limiter != nil && !d.limiter.Allow(ip) {
+			rateLimited(w)
+			return
+		}
+		var req deleteAccountRequest
+		if !decodeJSON(w, r, authBodyCapBytes, &req) {
+			return
+		}
+		if d.limiter != nil && !d.limiter.AllowLogin(ip, user.Email) {
+			rateLimited(w)
+			return
+		}
+		if d.sem != nil {
+			if err := d.sem.Acquire(r.Context()); err != nil {
+				rateLimited(w)
+				return
+			}
+			defer d.sem.Release()
+		}
+		hash, err := d.store.GetPasswordHash(r.Context(), sess.UserID)
+		if err != nil {
+			log.Printf("[AUTH] delete account password hash: %v", err)
+			httpError(w, http.StatusInternalServerError, "internal", "request failed")
+			return
+		}
+		if hash == "" || !auth.VerifyPassword(hash, req.Password) {
+			httpError(w, http.StatusUnauthorized, "invalid_credentials", "invalid password")
+			return
+		}
+		if d.limiter != nil {
+			d.limiter.RecordLoginSuccess(ip, user.Email)
+		}
+	}
+	// Force-close every live WS of the user first (design §8). The gate's
+	// heartbeat/refund goroutines observe the gone account and stop quietly.
+	if d.live != nil {
+		d.live.CloseByUser(sess.UserID)
+	}
+	if err := d.store.DeleteUser(r.Context(), sess.UserID); err != nil {
+		log.Printf("[AUTH] delete account: %v", err)
+		httpError(w, http.StatusInternalServerError, "internal", "account deletion failed")
+		return
+	}
+	d.clearSessionCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 

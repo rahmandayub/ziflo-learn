@@ -110,6 +110,9 @@ db-migrate: ## Apply backend/migrations/*.sql to the dev Postgres (dev convenien
 		docker compose -f docker-compose.dev.yml exec -T db psql -U ziflo -d ziflo -v ON_ERROR_STOP=1 -f - < "$$f"; \
 	done
 
+seed: ## Seed the dev DB with test users (requires ZIFLO_SEED_PASSWORD; ZIFLO_ENV=dev, refuses CI)
+	cd $(BACKEND_DIR) && ZIFLO_ENV=dev $(GO) run ./cmd/seed
+
 diagnose: ## Run Gemini connection diagnostics utility (backend/cmd/diagnose)
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/diagnose
 
@@ -174,4 +177,4 @@ check-keys: ## Fail if key-shaped material appears in tracked files
 check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
 	./tools/check-no-models.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend db-up db-down db-migrate diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend db-up db-down db-migrate seed diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models
