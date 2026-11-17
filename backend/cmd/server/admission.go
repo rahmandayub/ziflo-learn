@@ -36,15 +36,21 @@ type admission struct {
 	total int
 }
 
-func newAdmission(cfg *config.Config, store *auth.Store) *admission {
-	// An unparsable CIDR must halt startup fail-closed; that refusal belongs
-	// to Task 13. Until it lands, log loudly and ignore X-Forwarded-For
-	// (direct-peer mode) rather than failing open.
-	trusted, err := cfg.TrustedProxies()
+// trustedNets resolves cfg's trusted proxy networks. config.Validate rejects
+// an unparsable CIDR at startup, so an error here can only come from a
+// hand-built test config; fail closed by trusting no proxy rather than
+// logging a second, contradictory warning. Shared by newAppDeps and
+// newAdmission so the fallback rule lives in exactly one place.
+func trustedNets(cfg *config.Config) []*net.IPNet {
+	nets, err := cfg.TrustedProxies()
 	if err != nil {
-		log.Printf("[SERVER] invalid ZIFLO_TRUSTED_PROXY_CIDR: %v; ignoring X-Forwarded-For until configured", err)
-		trusted = nil
+		return nil
 	}
+	return nets
+}
+
+func newAdmission(cfg *config.Config, store *auth.Store) *admission {
+	trusted := trustedNets(cfg)
 	a := &admission{cfg: cfg, perIP: make(map[string]int), trusted: trusted, store: store}
 	a.upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool {
@@ -61,7 +67,8 @@ func newAdmission(cfg *config.Config, store *auth.Store) *admission {
 // originAllowedForWS enforces the upgrade origin allowlist as a primary
 // control (design §7): the Origin must match ZIFLO_ALLOWED_ORIGINS, and a
 // missing Origin is rejected for browser clients. ZIFLO_ALLOW_NO_ORIGIN=1
-// exists only for tests/tools; production refuses to start with it (Task 13).
+// exists only for tests/tools; config.Validate refuses to start with it
+// outside dev.
 func originAllowedForWS(cfg *config.Config, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {

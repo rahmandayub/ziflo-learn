@@ -21,6 +21,15 @@ type Config struct {
 	GeminiModel    string
 	VoiceName      string
 	AllowedOrigins []string
+	// cookieSecureRaw is the literal ZIFLO_COOKIE_SECURE value. Production
+	// requires exactly "1"; the truthy CookieSecure above drives cookie flags.
+	cookieSecureRaw string
+	// originsExplicitlySet records whether an origin list came from the
+	// environment (rather than the localhost default). Production requires it.
+	originsExplicitlySet bool
+	// originsKey is the env var the effective list came from, used only so
+	// diagnostics name the variable the operator actually set.
+	originsKey     string
 	MaxTextLen     int
 	MaxAudioBytes  int
 	MaxSessionMins int
@@ -175,8 +184,10 @@ func LoadConfig() *Config {
 
 	// ZIFLO_ALLOWED_ORIGINS (exported by `make dev-backend`) takes
 	// precedence; ALLOWED_ORIGINS is the legacy fallback.
+	originsKey := "ZIFLO_ALLOWED_ORIGINS"
 	originsRaw := strings.TrimSpace(os.Getenv("ZIFLO_ALLOWED_ORIGINS"))
 	if originsRaw == "" {
+		originsKey = "ALLOWED_ORIGINS"
 		originsRaw = strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
 	}
 	allowedOrigins := normalizeOrigins([]string{"http://localhost:3000", "http://127.0.0.1:3000"})
@@ -187,22 +198,26 @@ func LoadConfig() *Config {
 		if len(allowedOrigins) == 0 {
 			// Fail closed and say so: a typo must not widen access, and it must
 			// not look like a healthy deploy while every browser is rejected.
-			log.Printf("[CONFIG] ERROR: ALLOWED_ORIGINS=%q contains no usable origin; every browser WebSocket origin will be rejected",
-				obs.SanitizeField(originsValue, 128))
+			log.Printf("[CONFIG] ERROR: %s=%q contains no usable origin; every browser WebSocket origin will be rejected",
+				originsKey, obs.SanitizeField(originsValue, 128))
 		}
 	}
 	if usingDefaultOrigins {
 		// Deploy safety: localhost-only defaults reject every prod browser Origin.
-		// Fail-open for local dev, but warn loudly so copy-paste deploys set ALLOWED_ORIGINS.
-		log.Println("[CONFIG] WARNING: using default localhost ALLOWED_ORIGINS. Set ALLOWED_ORIGINS to your deployed frontend origin in prod (e.g. https://app.example.com).")
+		// Fail-open for local dev, but warn loudly so copy-paste deploys set
+		// the origin variable that is actually in effect.
+		log.Printf("[CONFIG] WARNING: using default localhost ALLOWED_ORIGINS. Set %s to your deployed frontend origin in prod (e.g. https://app.example.com).", originsKey)
 	}
 
 	return &Config{
-		Port:           port,
-		GeminiAPIKey:   os.Getenv("GEMINI_API_KEY"),
-		GeminiModel:    geminiModel,
-		VoiceName:      voiceName,
-		AllowedOrigins: allowedOrigins,
+		Port:                 port,
+		GeminiAPIKey:         os.Getenv("GEMINI_API_KEY"),
+		GeminiModel:          geminiModel,
+		VoiceName:            voiceName,
+		AllowedOrigins:       allowedOrigins,
+		cookieSecureRaw:      os.Getenv("ZIFLO_COOKIE_SECURE"),
+		originsExplicitlySet: !usingDefaultOrigins,
+		originsKey:           originsKey,
 		// Guardrails for unauthenticated LAN/dev proxy: prevent quota burn.
 		MaxTextLen:           500,
 		MaxAudioBytes:        65536,
@@ -270,6 +285,36 @@ func ParseTrustedProxyCIDR(raw string) ([]*net.IPNet, error) {
 // TrustedProxies parses c.TrustedProxyCIDR (see ParseTrustedProxyCIDR).
 func (c *Config) TrustedProxies() ([]*net.IPNet, error) {
 	return ParseTrustedProxyCIDR(c.TrustedProxyCIDR)
+}
+
+// Validate enforces the fail-closed startup contract. main() calls it before
+// opening a listener so an unsafe deployment dies at startup instead of
+// running with auth silently disabled.
+//
+// ZIFLO_ENV has no default: only the literal "dev" is development; unset or
+// any other value is production and gets every gate below. The unparsable-CIDR
+// check applies in every environment because trusting the wrong network (or
+// silently trusting none) corrupts client-IP based controls either way.
+func (c *Config) Validate() error {
+	if _, err := c.TrustedProxies(); err != nil {
+		return fmt.Errorf("config: invalid ZIFLO_TRUSTED_PROXY_CIDR: %w", err)
+	}
+	if c.Env == "dev" {
+		return nil
+	}
+	if c.DatabaseURL == "" {
+		return fmt.Errorf("config: ZIFLO_DATABASE_URL is required outside dev")
+	}
+	if strings.TrimSpace(c.cookieSecureRaw) != "1" {
+		return fmt.Errorf("config: ZIFLO_COOKIE_SECURE must be 1 outside dev")
+	}
+	if c.AllowNoOrigin {
+		return fmt.Errorf("config: ZIFLO_ALLOW_NO_ORIGIN must not be set outside dev")
+	}
+	if !c.originsExplicitlySet || len(c.AllowedOrigins) == 0 {
+		return fmt.Errorf("config: %s must be a non-empty origin list outside dev", c.originsKey)
+	}
+	return nil
 }
 
 // splitOrigins splits a comma-separated origin list.

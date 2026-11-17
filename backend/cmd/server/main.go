@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -19,24 +20,23 @@ import (
 	"ziflo/backend/migrations"
 )
 
+// errMissingDatabase is the readiness reason for an unset ZIFLO_DATABASE_URL.
+// Startup itself already refuses this outside dev; in dev it is a legitimate
+// config, so readiness reports it as a reason instead of dying.
+var errMissingDatabase = errors.New("database_url_missing")
+
 // newHandler builds the route table. Extracted from main so the admission
 // guards (origin, token, caps, frame size) can be tested with httptest.
 // store is nil in unit tests that never touch auth; production startup
-// always opens the DB first (main refuses to continue without it once the
-// Task 13 fail-closed checks land — until then a missing URL only warns).
+// always opens the DB first (config.Validate refuses to start without it).
 // newAppDeps builds the shared handler dependencies. Extracted from
 // newHandler so tests can assert the wiring (notably the OAuth link hook)
 // without serving HTTP.
 func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) *appDeps {
 	adm := newAdmission(cfg, store)
-	// An unparsable trusted-proxy CIDR must halt startup fail-closed; that
-	// refusal belongs to Task 13. Until it lands, log loudly and ignore
-	// X-Forwarded-For (direct-peer mode) rather than failing open.
-	trusted, err := cfg.TrustedProxies()
-	if err != nil {
-		log.Printf("[SERVER] invalid ZIFLO_TRUSTED_PROXY_CIDR: %v; ignoring X-Forwarded-For until configured", err)
-		trusted = nil
-	}
+	// An unparsable trusted-proxy CIDR already halted startup in
+	// config.Validate; trustedNets fails closed for hand-built test configs.
+	trusted := trustedNets(cfg)
 	deps := &appDeps{
 		cfg:     cfg,
 		store:   store,
@@ -65,6 +65,46 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 	return deps
 }
 
+// readinessPing resolves the DB probe used by /ready. With no URL the reason
+// is emitted instead; a nil store with a URL is a handler-only unit test,
+// where there is no live pool to probe.
+func readinessPing(cfg *config.Config, store *auth.Store) func(context.Context) error {
+	switch {
+	case cfg.DatabaseURL == "":
+		return func(context.Context) error { return errMissingDatabase }
+	case store != nil:
+		return store.Ping
+	default:
+		return func(context.Context) error { return nil }
+	}
+}
+
+// readinessHandler keeps /ready DB-aware while /health stays DB-free. A key or
+// model gap and a DB gap both report 503 with a machine-readable reason so an
+// orchestrator holds traffic instead of proxying to a broken instance.
+func readinessHandler(cfg *config.Config, dbPing func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		notReady := func(reason string) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "not-ready", "reason": reason})
+		}
+		if cfg.GeminiAPIKey == "" || cfg.GeminiModel == "" {
+			notReady("not_ready")
+			return
+		}
+		if err := dbPing(r.Context()); err != nil {
+			if errors.Is(err, errMissingDatabase) {
+				notReady("missing_database")
+			} else {
+				notReady("database_unavailable")
+			}
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
+	}
+}
+
 func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
 	deps := newAppDeps(cfg, metrics, store)
 	mux := http.NewServeMux()
@@ -87,16 +127,9 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 			"app":    "ziflo-backend",
 		})
 	})
-	// Readiness fails without key/model so orchestrators stop routing to broken instances.
-	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if cfg.GeminiAPIKey == "" || cfg.GeminiModel == "" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "not-ready"})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
-	})
+	// Readiness fails without key/model or a reachable DB so orchestrators
+	// stop routing to broken instances. /health above stays DB-free.
+	mux.HandleFunc("/ready", readinessHandler(cfg, readinessPing(cfg, store)))
 
 	// /ws/live owns the mandatory-session gate and the per-user cost
 	// controls (design §7/§8); see handleWSLive in ws_gate.go. The gate runs
@@ -112,6 +145,12 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 
 func main() {
 	cfg := config.LoadConfig()
+
+	// Fail closed before binding a port: an unsafe production config must die
+	// at startup rather than serving with auth/origin checks silently off.
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("[CONFIG] refusing to start: %v", err)
+	}
 
 	if _, err := strconv.Atoi(cfg.Port); err != nil {
 		log.Fatalf("[SERVER] Invalid PORT %q: must be numeric", cfg.Port)
@@ -134,10 +173,9 @@ func main() {
 	// One registry per process; the scrape endpoint reads it (OBS-4).
 	metrics := obs.NewZifloMetrics(obs.NewRegistry())
 
-	// Auth session store. Until the Task 13 fail-closed checks land, a
-	// missing URL only warns and leaves a nil store (unit tests that never
-	// touch auth keep passing); every auth handler already refuses with
-	// 503 when the store is nil.
+	// Auth session store. Production is guaranteed a URL by cfg.Validate;
+	// dev may still run without one (auth handlers then refuse with 503 and
+	// /ready reports missing_database).
 	var store *auth.Store
 	if cfg.DatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

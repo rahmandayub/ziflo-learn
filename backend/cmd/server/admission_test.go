@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -208,6 +210,10 @@ func TestAdmissionCapsConcurrentSessionsPerIP(t *testing.T) {
 
 func TestReadinessFailsWithoutKey(t *testing.T) {
 	cfg := testCfg()
+	// A URL is required for the ready path; with no URL /ready reports
+	// missing_database instead. Handler tests have no live store, so a
+	// non-empty URL selects the no-op probe.
+	cfg.DatabaseURL = "postgres://unit-test"
 	h := newHandler(cfg, nil, nil)
 
 	rr := httptest.NewRecorder()
@@ -220,7 +226,46 @@ func TestReadinessFailsWithoutKey(t *testing.T) {
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
 	if rr.Code != http.StatusOK {
-		t.Fatalf("/ready with a key = %d, want 200", rr.Code)
+		t.Fatalf("/ready with a key and DB URL = %d, want 200", rr.Code)
+	}
+}
+
+func TestReadinessReportsMissingDatabase(t *testing.T) {
+	cfg := testCfg()
+	cfg.GeminiAPIKey = "key"
+	// testCfg has no DatabaseURL: readiness must fail closed with the
+	// machine-readable reason, while /health stays DB-free.
+	h := newHandler(cfg, nil, nil)
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready with no DB URL = %d, want 503", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "missing_database") {
+		t.Fatalf("/ready body = %q, want reason missing_database", rr.Body.String())
+	}
+
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/health with no DB URL = %d, want 200", rr.Code)
+	}
+}
+
+func TestReadinessReportsUnavailableDatabase(t *testing.T) {
+	cfg := testCfg()
+	cfg.GeminiAPIKey = "key"
+	cfg.DatabaseURL = "postgres://unit-test"
+	h := readinessHandler(cfg, func(context.Context) error { return errors.New("dial failed") })
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready with failing DB = %d, want 503", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "database_unavailable") {
+		t.Fatalf("/ready body = %q, want reason database_unavailable", rr.Body.String())
 	}
 }
 

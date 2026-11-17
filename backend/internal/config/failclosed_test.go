@@ -1,0 +1,94 @@
+package config
+
+import "testing"
+
+// prodEnv establishes a fully valid production configuration. Each test below
+// breaks exactly one rule so the fail-closed refusal can be attributed to that
+// rule alone. Env is restored automatically by t.Setenv.
+func prodEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("ZIFLO_ENV", "production")
+	t.Setenv("ZIFLO_DATABASE_URL", "postgres://ziflo:ziflo@localhost:5432/ziflo?sslmode=disable")
+	t.Setenv("ZIFLO_COOKIE_SECURE", "1")
+	t.Setenv("ZIFLO_ALLOWED_ORIGINS", "https://app.example.com")
+	t.Setenv("ZIFLO_ALLOW_NO_ORIGIN", "0")
+	t.Setenv("ZIFLO_TRUSTED_PROXY_CIDR", "")
+	// The legacy key is cleared so it cannot mask a missing ZIFLO_* value.
+	t.Setenv("ALLOWED_ORIGINS", "")
+}
+
+func TestProductionRequiresDatabase(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_DATABASE_URL", "")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("production without ZIFLO_DATABASE_URL must refuse startup")
+	}
+}
+
+func TestProductionRequiresCookieSecure(t *testing.T) {
+	for _, bad := range []string{"", "0", "true", "yes"} {
+		t.Run("value="+bad, func(t *testing.T) {
+			prodEnv(t)
+			t.Setenv("ZIFLO_COOKIE_SECURE", bad)
+			if err := LoadConfig().Validate(); err == nil {
+				t.Fatalf("production with ZIFLO_COOKIE_SECURE=%q must refuse startup", bad)
+			}
+		})
+	}
+}
+
+func TestProductionRequiresAllowedOrigins(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_ALLOWED_ORIGINS", "")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("production with empty ZIFLO_ALLOWED_ORIGINS must refuse startup")
+	}
+}
+
+func TestProductionRefusesAllowNoOrigin(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_ALLOW_NO_ORIGIN", "1")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("production with ZIFLO_ALLOW_NO_ORIGIN=1 must refuse startup")
+	}
+}
+
+func TestUnparsableTrustedProxyCIDRHalts(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_TRUSTED_PROXY_CIDR", "not-a-cidr/999")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("unparsable ZIFLO_TRUSTED_PROXY_CIDR must halt startup")
+	}
+}
+
+// The four production gates above must not block local development, where an
+// in-memory/absent DB and a permissive origin are expected.
+func TestDevModeSkipsProductionGates(t *testing.T) {
+	t.Setenv("ZIFLO_ENV", "dev")
+	t.Setenv("ZIFLO_DATABASE_URL", "")
+	t.Setenv("ZIFLO_COOKIE_SECURE", "")
+	t.Setenv("ZIFLO_ALLOW_NO_ORIGIN", "1")
+	t.Setenv("ZIFLO_ALLOWED_ORIGINS", "")
+	t.Setenv("ALLOWED_ORIGINS", "")
+	t.Setenv("ZIFLO_TRUSTED_PROXY_CIDR", "")
+	if err := LoadConfig().Validate(); err != nil {
+		t.Fatalf("dev mode must skip production gates: %v", err)
+	}
+}
+
+func TestValidProductionConfigPasses(t *testing.T) {
+	prodEnv(t)
+	if err := LoadConfig().Validate(); err != nil {
+		t.Fatalf("a fully configured production env must pass: %v", err)
+	}
+}
+
+// ZIFLO_ENV has no default: unset or any value other than "dev" is production.
+func TestUnsetEnvIsProduction(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_ENV", "")
+	t.Setenv("ZIFLO_DATABASE_URL", "")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("unset ZIFLO_ENV must be treated as production")
+	}
+}

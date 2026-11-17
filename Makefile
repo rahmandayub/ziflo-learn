@@ -56,6 +56,12 @@ build-frontend: ## Build frontend only (nuxt build)
 # ───────────────────────────────────────────────────────────────
 # Dev (development server)
 # ───────────────────────────────────────────────────────────────
+# ZIFLO_ENV has no default: unset means production, which fails closed. Set it
+# explicitly for every dev entry point, and export the WS origin allowlist so
+# the backend never falls back to the localhost default in a copied deploy.
+DEV_ZIFLO_ENV      := dev
+DEV_ALLOWED_ORIGINS := http://localhost:3000
+
 dev: ## Run backend + frontend together (Ctrl+C to stop)
 	@echo "backend: :$(PORT)  frontend: http://localhost:$(FRONTEND_PORT)  ws: $(WS_URL)"
 	@$(MAKE) -j2 dev-backend dev-frontend
@@ -65,7 +71,7 @@ dev-backend: ## Run backend only (go run, port from PORT / backend/.env, default
 		echo "WARNING: $(BACKEND_ENV) not found. Copy from the example:"; \
 		echo "  cp $(BACKEND_DIR)/.env.example $(BACKEND_ENV)"; \
 	fi
-	cd $(BACKEND_DIR) && ZIFLO_ENV=dev ZIFLO_ALLOWED_ORIGINS=http://localhost:3000 $(GO) run ./cmd/server
+	cd $(BACKEND_DIR) && ZIFLO_ENV=$(DEV_ZIFLO_ENV) ZIFLO_ALLOWED_ORIGINS=$(DEV_ALLOWED_ORIGINS) $(GO) run ./cmd/server
 
 dev-frontend: ## Run frontend only (nuxt dev, port 3000)
 	NUXT_PUBLIC_WS_URL=$(WS_URL) $(NPM) run dev -- --port $(FRONTEND_PORT) --host

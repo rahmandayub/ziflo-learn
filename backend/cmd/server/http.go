@@ -19,8 +19,8 @@ import (
 // plaintext http.Error rejections stay on the pre-auth transport path only.
 
 // appDeps carries the handler dependencies. store is nil only in unit tests
-// that never touch auth; production startup always sets it (Task 13 owns the
-// fail-closed refusal, until then main.go warns and continues). limiter, sem
+// that never touch auth; production startup always sets it (config.Validate
+// refuses to start without a DB URL). limiter, sem
 // and trusted are always set by newHandler; the nil guards in the handlers
 // only protect hypothetical direct appDeps constructions in tests. oauth is
 // always set by newHandler (sharing the limiter and trusted nets); its own

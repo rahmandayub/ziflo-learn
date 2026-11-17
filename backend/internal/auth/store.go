@@ -39,6 +39,12 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// Ping verifies the backing pool is reachable. /ready uses it so readiness
+// reflects DB availability while /health stays DB-free.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
 // userColumns projects a users row onto the User shape: hashes stay in the
 // row, only their presence is exposed.
 const userColumns = `id, email, password_hash is not null, google_sub is not null, name, avatar_url, created_at`
