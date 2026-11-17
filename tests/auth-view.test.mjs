@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 test('AuthView renders login/register tabs and the Google button', () => {
-  const code = readFileSync('app/components/chat/AuthView.vue', 'utf8')
+  const code = readFileSync('app/components/auth/AuthView.vue', 'utf8')
   assert.match(code, /useAuth/, 'AuthView must drive the auth composable')
   assert.match(code, /tab/i, 'AuthView must offer login/register tabs')
   assert.match(code, /login|sign in/i, 'AuthView must render a login form')
@@ -13,6 +13,17 @@ test('AuthView renders login/register tabs and the Google button', () => {
   assert.match(code, /from '~\/utils\/i18n'/, 'auth copy must come from the i18n catalogue')
   assert.match(code, /@submit|@click/, 'AuthView must wire its submit handlers')
   assert.doesNotMatch(code, /defineEmits/, 'AuthView emits nothing')
+  assert.match(code, /initialTab/, 'AuthView must accept a display-only initial tab')
+  assert.match(code, /initialTab:\s*'login'/, 'the default tab must be login')
+  assert.match(code, /ref<[^>]*>\(props\.initialTab\)/, 'the prop may only seed the active tab')
+})
+
+test('the signin page renders AuthView and honours ?tab=register', () => {
+  const code = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(code, /AuthView/, 'the signin page must render the auth component')
+  assert.match(code, /tab/, 'the signin page must read the tab display hint')
+  assert.match(code, /'register'/, 'the register hint must map to the register tab')
+  assert.match(code, /from '~\/utils\/i18n'|useAuthRouteGuard/, 'the signin page must stay inside the app conventions')
 })
 
 test('auth is gated by routes, not by ChatPage', () => {

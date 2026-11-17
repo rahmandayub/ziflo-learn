@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import AuthView from '~/components/auth/AuthView.vue'
 import { useAuthRouteGuard } from '~/composables/useAuthRouteGuard'
 import { t } from '~/utils/i18n'
 
 // Signed-out page: a visitor with a session belongs on /app.
 const { pending } = useAuthRouteGuard('loggedOut')
+
+// Display hint only: `?tab=register` opens the register tab, anything else
+// (including no query) opens login. AuthView still owns every tab change.
+const route = useRoute()
+const initialTab = computed(() => (route.query.tab === 'register' ? 'register' : 'login'))
 </script>
 
 <template>
@@ -12,5 +18,8 @@ const { pending } = useAuthRouteGuard('loggedOut')
     <span class="animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral" aria-hidden="true"></span>
     <p class="text-sm text-ink-muted">{{ t('auth.loading') }}</p>
   </div>
-  <div v-else class="bg-canvas text-ink h-screen" />
+  <!-- AuthView centres itself; the page only supplies the full-height canvas. -->
+  <div v-else class="bg-canvas text-ink h-screen flex flex-col">
+    <AuthView :initial-tab="initialTab" />
+  </div>
 </template>
