@@ -1,0 +1,24 @@
+# Ziflo dev Postgres. Loopback-only publish: never exposed to the network.
+# Credentials come from the environment (.env); see backend/.env.example.
+# Memory budget note: argon2id hashing runs up to 4 concurrent verifies at
+# 64 MiB each (peak ~256 MiB), plus Postgres — keep the Docker budget above
+# that sum.
+services:
+  db:
+    image: postgres:16-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: ziflo
+      POSTGRES_USER: ziflo
+      POSTGRES_PASSWORD: ${ZIFLO_DB_PASSWORD:-ziflo_dev_pw}
+    volumes:
+      - ziflo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ziflo -d ziflo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  ziflo_pgdata:

@@ -88,6 +88,28 @@ start-frontend: ## Run built frontend (requires `make build-frontend` first)
 # ───────────────────────────────────────────────────────────────
 # Utilities
 # ───────────────────────────────────────────────────────────────
+# ───────────────────────────────────────────────────────────────
+# Postgres (auth session foundation)
+# ───────────────────────────────────────────────────────────────
+db-up: ## Start dev Postgres (docker compose) and wait for readiness
+	docker compose -f docker-compose.dev.yml up -d
+	@for i in $$(seq 1 30); do \
+		if docker compose -f docker-compose.dev.yml exec -T db pg_isready -U ziflo -d ziflo >/dev/null 2>&1; then \
+			echo "OK: postgres ready"; exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "postgres did not become ready; check 'docker compose -f docker-compose.dev.yml ps'"; exit 1
+
+db-down: ## Stop dev Postgres (data kept in ziflo_pgdata volume)
+	docker compose -f docker-compose.dev.yml down
+
+db-migrate: ## Apply backend/migrations/*.sql to the dev Postgres (dev convenience; the Go runner records versions at startup)
+	for f in backend/migrations/*.sql; do \
+		echo "applying $$f"; \
+		docker compose -f docker-compose.dev.yml exec -T db psql -U ziflo -d ziflo -v ON_ERROR_STOP=1 -f - < "$$f"; \
+	done
+
 diagnose: ## Run Gemini connection diagnostics utility (backend/cmd/diagnose)
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/diagnose
 
@@ -152,4 +174,4 @@ check-keys: ## Fail if key-shaped material appears in tracked files
 check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
 	./tools/check-no-models.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models
+.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend db-up db-down db-migrate diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models

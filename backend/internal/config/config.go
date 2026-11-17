@@ -103,6 +103,51 @@ type Config struct {
 	// Bearer). Empty keeps the scrape open; mount it behind a network policy.
 	// Env ZIFLO_METRICS_TOKEN.
 	MetricsToken string
+
+	// --- Auth session + Postgres (Phase 2 P1) -------------------------------
+	// DatabaseURL is the Postgres DSN. Empty means no DB is configured;
+	// production refuses to start without it (wired in main.go by a later
+	// task). Env ZIFLO_DATABASE_URL.
+	DatabaseURL string
+	// Env has no default: unset or any value other than "dev" is treated as
+	// production (fail-closed). Env ZIFLO_ENV.
+	Env string
+	// CookieSecure controls the Secure flag on the session cookie. It is
+	// never inferred from request TLS (reverse proxies hide it); production
+	// requires ZIFLO_COOKIE_SECURE=1. Env ZIFLO_COOKIE_SECURE.
+	CookieSecure bool
+	// Google OAuth client config. When unset, /auth/google/* returns 503
+	// oauth_not_configured and email+password still works.
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
+	// DailyCallsPerUser caps started calls per user per UTC day (default 50).
+	DailyCallsPerUser int
+	// MaxCallSeconds caps one call duration, enforced server-side by closing
+	// the session at the cap (default 900).
+	MaxCallSeconds int
+	// DailyCallMinutes caps summed call minutes per user per UTC day,
+	// summed from call_usage.call_seconds (default 240).
+	DailyCallMinutes int
+	// DailyCallsGlobal is an optional process-wide daily circuit breaker
+	// (default 0 = off).
+	DailyCallsGlobal int
+	// RegisterPerIPPerHour caps registrations per source IP per hour
+	// (default 3, so NAT'd classrooms and CI can raise it). Env
+	// ZIFLO_REGISTER_PER_IP_PER_HOUR.
+	RegisterPerIPPerHour int
+	// TrustedProxyCIDR, when set, is the only network allowed to supply
+	// X-Forwarded-For for clientIP. An unparsable value halts startup
+	// (fail-closed, wired in a later task). Env ZIFLO_TRUSTED_PROXY_CIDR.
+	TrustedProxyCIDR string
+	// AllowNoOrigin exists only for tests/tools: it accepts WS upgrades with
+	// a missing Origin. Production refuses to start with it set. Env
+	// ZIFLO_ALLOW_NO_ORIGIN=1.
+	AllowNoOrigin bool
+	// SeedPassword supplies the password hashed by the test seeder
+	// (cmd/seed). Required in the environment — never committed. Env
+	// ZIFLO_SEED_PASSWORD.
+	SeedPassword string
 }
 
 func LoadConfig() *Config {
@@ -126,9 +171,15 @@ func LoadConfig() *Config {
 		voiceName = "Aoede"
 	}
 
+	// ZIFLO_ALLOWED_ORIGINS (exported by `make dev-backend`) takes
+	// precedence; ALLOWED_ORIGINS is the legacy fallback.
+	originsRaw := strings.TrimSpace(os.Getenv("ZIFLO_ALLOWED_ORIGINS"))
+	if originsRaw == "" {
+		originsRaw = strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
+	}
 	allowedOrigins := normalizeOrigins([]string{"http://localhost:3000", "http://127.0.0.1:3000"})
 	usingDefaultOrigins := true
-	if originsValue := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS")); originsValue != "" {
+	if originsValue := originsRaw; originsValue != "" {
 		allowedOrigins = normalizeOrigins(splitOrigins(originsValue))
 		usingDefaultOrigins = false
 		if len(allowedOrigins) == 0 {
@@ -151,27 +202,41 @@ func LoadConfig() *Config {
 		VoiceName:      voiceName,
 		AllowedOrigins: allowedOrigins,
 		// Guardrails for unauthenticated LAN/dev proxy: prevent quota burn.
-		MaxTextLen:         500,
-		MaxAudioBytes:      65536,
-		MaxSessionMins:     30,
-		Debug:              isDebugEnabled(),
-		CorrectionMode:     correctionMode(),
-		FeedbackProfile:    feedbackProfileEnv(),
-		EnhancementTrigger: enhancementTriggerEnv(),
-		FeedbackRollout:    feedbackRolloutEnv(),
-		FeedbackKillSwitch: feedbackKillSwitchEnv(),
-		TPMCeiling:         tpmCeilingEnv(),
-		TPMSafetyPct:       tpmSafetyPctEnv(),
-		TPMMinSpacingMs:    tpmMinSpacingMsEnv(),
-		V2BudgetPct:        v2BudgetPctEnv(),
-		V2MaxConcurrent:    v2MaxConcurrentEnv(),
-		EnhancementPool:    enhancementPoolEnv(),
-		WSReadLimitBytes:   wsReadLimitBytesEnv(),
-		WSIdleTimeout:      wsIdleTimeoutEnv(),
-		MaxSessionsPerIP:   maxSessionsPerIPEnv(),
-		MaxTotalSessions:   maxTotalSessionsEnv(),
-		ClientToken:        strings.TrimSpace(os.Getenv("ZIFLO_CLIENT_TOKEN")),
-		MetricsToken:       strings.TrimSpace(os.Getenv("ZIFLO_METRICS_TOKEN")),
+		MaxTextLen:           500,
+		MaxAudioBytes:        65536,
+		MaxSessionMins:       30,
+		Debug:                isDebugEnabled(),
+		CorrectionMode:       correctionMode(),
+		FeedbackProfile:      feedbackProfileEnv(),
+		EnhancementTrigger:   enhancementTriggerEnv(),
+		FeedbackRollout:      feedbackRolloutEnv(),
+		FeedbackKillSwitch:   feedbackKillSwitchEnv(),
+		TPMCeiling:           tpmCeilingEnv(),
+		TPMSafetyPct:         tpmSafetyPctEnv(),
+		TPMMinSpacingMs:      tpmMinSpacingMsEnv(),
+		V2BudgetPct:          v2BudgetPctEnv(),
+		V2MaxConcurrent:      v2MaxConcurrentEnv(),
+		EnhancementPool:      enhancementPoolEnv(),
+		WSReadLimitBytes:     wsReadLimitBytesEnv(),
+		WSIdleTimeout:        wsIdleTimeoutEnv(),
+		MaxSessionsPerIP:     maxSessionsPerIPEnv(),
+		MaxTotalSessions:     maxTotalSessionsEnv(),
+		ClientToken:          strings.TrimSpace(os.Getenv("ZIFLO_CLIENT_TOKEN")),
+		MetricsToken:         strings.TrimSpace(os.Getenv("ZIFLO_METRICS_TOKEN")),
+		DatabaseURL:          strings.TrimSpace(os.Getenv("ZIFLO_DATABASE_URL")),
+		Env:                  strings.TrimSpace(os.Getenv("ZIFLO_ENV")),
+		CookieSecure:         boolEnv("ZIFLO_COOKIE_SECURE"),
+		GoogleClientID:       strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:   strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:    strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_REDIRECT_URL")),
+		DailyCallsPerUser:    intEnv("ZIFLO_DAILY_CALLS_PER_USER", 50, 1, 0),
+		MaxCallSeconds:       intEnv("ZIFLO_MAX_CALL_SECONDS", 900, 1, 0),
+		DailyCallMinutes:     intEnv("ZIFLO_DAILY_CALL_MINUTES", 240, 1, 0),
+		DailyCallsGlobal:     intEnv("ZIFLO_DAILY_CALLS_GLOBAL", 0, 0, 0),
+		RegisterPerIPPerHour: intEnv("ZIFLO_REGISTER_PER_IP_PER_HOUR", 3, 1, 0),
+		TrustedProxyCIDR:     strings.TrimSpace(os.Getenv("ZIFLO_TRUSTED_PROXY_CIDR")),
+		AllowNoOrigin:        boolEnv("ZIFLO_ALLOW_NO_ORIGIN"),
+		SeedPassword:         os.Getenv("ZIFLO_SEED_PASSWORD"),
 	}
 }
 
@@ -490,4 +555,32 @@ func enhancementPoolEnv() bool {
 	default:
 		return false
 	}
+}
+
+// boolEnv reads a truthy ZIFLO_* flag. Anything other than an explicit
+// truthy value stays false, so a typo can never enable a sensitive switch.
+func boolEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// intEnv reads a ZIFLO_* integer with a default. When min > 0 the value must
+// be positive; when min is 0 the value must be >= 0 (so 0 can mean "off").
+// max == 0 means no upper bound. Unparseable or out-of-range values fall back
+// to def and log, so a typo can never silently change a cost control.
+func intEnv(key string, def, min, max int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < min || (max > 0 && n > max) {
+		log.Printf("[CONFIG] %s=%q is not a valid int; treating as %d", key, v, def)
+		return def
+	}
+	return n
 }
