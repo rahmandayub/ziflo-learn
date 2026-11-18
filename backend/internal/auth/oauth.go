@@ -589,7 +589,7 @@ func (o *OAuth) Callback(w http.ResponseWriter, r *http.Request) {
 		// delete-account view must not open for the wrong account.
 		params.Set("reauth_mismatch", "1")
 	}
-	loc := "/"
+	loc := "/app"
 	if len(params) > 0 {
 		loc += "?" + params.Encode()
 	}
