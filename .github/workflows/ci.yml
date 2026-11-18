@@ -34,6 +34,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
+          # Honor the go directive in go.mod. govulncheck reports stdlib
+          # advisories against the toolchain that builds the binary, so the
+          # toolchain must be the patched one the project declares (1.27.4+).
+          check-latest: true
       - name: go vet
         run: cd backend && go vet ./...
       - name: gofmt
@@ -76,13 +80,9 @@ jobs:
         run: ./tools/check-no-keys.sh
       - name: single-model constraint
         run: ./tools/check-no-models.sh
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
       - run: npm ci
       - name: dependency audit (high and above)
-        run: npm audit --audit-level=high
+        run: node tools/audit-gate.mjs
 
   eval-gate:
     name: feedback eval gate (committed snapshot)
