@@ -18,13 +18,23 @@ test('the landing page is marketing only: no session, no audio, no stock imagery
   assert.match(code, /from '~\/utils\/i18n'/, 'all copy must come from the i18n catalogue')
 })
 
-// `kai-avatar.png` must appear in LandingView's own source. KaiPreview owns the
-// <img>, and LandingView renders KaiPreview via an explicit import, so the
-// reference appears here as the import path rather than a raw <img src>.
 test('the landing page shows Kai from public/', () => {
-  const code = readFileSync('app/components/marketing/LandingView.vue', 'utf8')
-  assert.match(code, /kai-avatar\.png/, 'Kai must come from public/')
-  assert.match(code, /\/signin/, 'the call to action must point at /signin')
+  const landing = readFileSync('app/components/marketing/LandingView.vue', 'utf8')
+  assert.match(
+    landing,
+    /import\s+KaiPreview\s+from\s+['"]~\/components\/marketing\/KaiPreview\.vue['"]/,
+    'LandingView must import the Kai preview component',
+  )
+  assert.match(landing, /<KaiPreview\b/, 'LandingView must render <KaiPreview> in its template')
+  assert.match(landing, /\/signin/, 'the call to action must point at /signin')
+
+  const preview = readFileSync('app/components/marketing/KaiPreview.vue', 'utf8')
+  assert.match(preview, /<img\b/, 'KaiPreview must render an <img> element')
+  assert.match(
+    preview,
+    /<img\b[^>]*\bsrc="\/kai-avatar\.png"/s,
+    'the Kai portrait must come from /kai-avatar.png in public/',
+  )
 })
 
 test('the Kai mockup is decorative and not clickable', () => {

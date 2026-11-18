@@ -12,7 +12,6 @@ const valuePoints = [
 </script>
 
 <template>
-  <!-- KaiPreview renders the /kai-avatar.png portrait in its ring treatment. -->
   <div class="min-h-full w-full max-w-5xl mx-auto flex flex-col px-6 py-5 sm:px-8">
     <header class="flex items-center justify-between shrink-0">
       <div class="flex items-center gap-2.5">
