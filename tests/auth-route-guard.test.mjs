@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { redirectTargetFor } from '../app/composables/useAuthRouteGuard.ts'
+import { isHolding, redirectTargetFor } from '../app/composables/useAuthRouteGuard.ts'
 
 test('redirectTargetFor maps auth state to the right destination', () => {
   assert.equal(redirectTargetFor('loggedOut', 'loading'), null, 'never redirect before boot')
@@ -10,6 +10,19 @@ test('redirectTargetFor maps auth state to the right destination', () => {
   assert.equal(redirectTargetFor('ready', 'loading'), null)
   assert.equal(redirectTargetFor('ready', 'ready'), null)
   assert.equal(redirectTargetFor('ready', 'loggedOut'), '/signin', 'signed-out visitors go to signin, never /auth')
+})
+
+test('isHolding keeps the placeholder up until the redirect actually happens', () => {
+  // Loading always holds: the page must not paint before /auth/me resolves.
+  assert.equal(isHolding('loggedOut', 'loading'), true, 'nothing may paint during boot')
+  assert.equal(isHolding('ready', 'loading'), true, 'nothing may paint during boot')
+  // The page the visitor may look at still holds nothing.
+  assert.equal(isHolding('loggedOut', 'loggedOut'), false, 'signed-out visitors see the landing')
+  assert.equal(isHolding('ready', 'ready'), false, 'signed-in users see the shell')
+  // A state that is about to redirect must keep holding, or the target page
+  // paints for one frame before navigateTo lands (the landing flash).
+  assert.equal(isHolding('loggedOut', 'ready'), true, 'signed-in visitors must not flash the landing')
+  assert.equal(isHolding('ready', 'loggedOut'), true, 'signed-out visitors must not flash the chat shell')
 })
 
 test('the guard is client-only and replaces history', () => {
