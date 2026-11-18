@@ -45,7 +45,7 @@
 **Interfaces:**
 - Produces: `app/pages/index.vue`, `app/pages/signin.vue`, `app/pages/app.vue` as route entries; `pages/app.vue` holds the shell content the four repointed suites assert on.
 
-- [ ] **Step 1: Write the failing test for the route skeleton**
+- [x] **Step 1: Write the failing test for the route skeleton**
 
 Add to `tests/tap-to-toggle.test.mjs` (append a new test, do not edit the existing one yet):
 
@@ -65,12 +65,12 @@ test('routes are split into landing, signin and app pages', () => {
 
 Add `import { existsSync } from 'node:fs'` to that file's imports if absent.
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `node --test tests/tap-to-toggle.test.mjs`
 Expected: FAIL — `app/pages/index.vue` does not exist.
 
-- [ ] **Step 3: Move the shell into `app/pages/app.vue` and make `app.vue` the root**
+- [x] **Step 3: Move the shell into `app/pages/app.vue` and make `app.vue` the root**
 
 Copy the entire current `app/app.vue` `<script setup>` block and template body into `app/pages/app.vue`. Keep every line of logic identical; the only edits are relative import paths (`~/components/...` already absolute, so unchanged) and dropping nothing. Keep `<style>` in the root file only.
 
@@ -84,7 +84,7 @@ Then replace `app/app.vue` with:
 
 followed by the existing `<style>` block verbatim (`:root` font vars, `*`, scrollbar, `.audio-bar`, `@keyframes bounceWave`, `.keycap-3d`, `.focus-glow-orb`, `.chat-scroll-mask`, `prefers-reduced-motion`). These stay global because `ChatStream.vue:136`, `FocusMode.vue:237` and `PttHintCard.vue:25` use those classes.
 
-- [ ] **Step 4: Create the two stub pages**
+- [x] **Step 4: Create the two stub pages**
 
 `app/pages/index.vue` and `app/pages/signin.vue`, each temporarily:
 
@@ -96,21 +96,21 @@ followed by the existing `<style>` block verbatim (`:root` font vars, `*`, scrol
 
 Task 2 and Task 3 replace these bodies.
 
-- [ ] **Step 5: Repoint the four `app/app.vue` readers at `app/pages/app.vue`**
+- [x] **Step 5: Repoint the four `app/app.vue` readers at `app/pages/app.vue`**
 
 In `tests/scroll-and-jump.test.mjs:35`, `tests/live-session-reducer.test.mjs:292` and `:386`, `tests/settings-modal.test.mjs:44`, `tests/tap-to-toggle.test.mjs:300`: change `readFileSync('app/app.vue', 'utf8')` to `readFileSync('app/pages/app.vue', 'utf8')`. No assertion text changes.
 
-- [ ] **Step 6: Run the affected suites**
+- [x] **Step 6: Run the affected suites**
 
 Run: `node --test tests/scroll-and-jump.test.mjs tests/live-session-reducer.test.mjs tests/settings-modal.test.mjs tests/tap-to-toggle.test.mjs tests/layout-and-polish.test.mjs`
 Expected: PASS.
 
-- [ ] **Step 7: Run the whole suite to see the known breakages**
+- [x] **Step 7: Run the whole suite to see the known breakages**
 
 Run: `npm test`
 Expected: only `tests/auth-view.test.mjs` fails (its `ChatPage renders AuthView` assertion). Task 2 fixes it; do not patch it here.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add app/app.vue app/pages tests/scroll-and-jump.test.mjs tests/live-session-reducer.test.mjs tests/settings-modal.test.mjs tests/tap-to-toggle.test.mjs
@@ -133,7 +133,7 @@ git commit -m "refactor(routes): split shell into app page and add route stubs"
   - `export function redirectTargetFor(required: 'ready' | 'loggedOut', state: AuthState): string | null` — pure, unit-testable.
   - `export function useAuthRouteGuard(required: 'ready' | 'loggedOut'): { pending: Ref<boolean> }` — `pending` is true while `state === 'loading'`; a client-only `watch` with `immediate: true` navigates to the target with `{ replace: true }`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/auth-route-guard.test.mjs`:
 
@@ -169,12 +169,12 @@ test('pages gate their content on the guard placeholder', () => {
 })
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `node --test tests/auth-route-guard.test.mjs`
 Expected: FAIL — cannot resolve `useAuthRouteGuard.ts`.
 
-- [ ] **Step 3: Implement `app/composables/useAuthRouteGuard.ts`**
+- [x] **Step 3: Implement `app/composables/useAuthRouteGuard.ts`**
 
 ```ts
 import { computed, watch, type Ref } from 'vue'
@@ -190,7 +190,7 @@ Rules: `'loading'` → `null`; `required === 'loggedOut' && state === 'ready'` �
 
 `useAuthRouteGuard` returns `{ pending: computed(() => auth.state.value === 'loading') }` and registers the redirect as `watch(auth.state, (s) => { if (!import.meta.client) return; const target = redirectTargetFor(required, s); if (target) navigateTo(target, { replace: true }) }, { immediate: true })`. No `?next=` parameter: there is exactly one post-login destination, `/app`.
 
-- [ ] **Step 4: Wire the guard into the three pages**
+- [x] **Step 4: Wire the guard into the three pages**
 
 - `app/pages/index.vue` and `app/pages/signin.vue`: call `useAuthRouteGuard('loggedOut')`; render the page body inside `v-if="!pending"` and a centred spinner inside `v-else` (reuse the existing markup from `ChatPage.vue:325-334`: `animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral`, wrapped in a `bg-canvas h-screen` container so it is layout-stable).
 - `app/pages/app.vue`: call `useAuthRouteGuard('ready')` and gate the existing root `<div class="bg-canvas text-ink h-screen ...">` on `v-if="!pending"`. The shell must not be in the SSR output for a signed-out visitor; the placeholder container takes its place.
@@ -207,7 +207,7 @@ watch(() => auth.state.value, (s, prev) => {
 
 Do the same in the page's `onBeforeUnmount` (`endCall()`), so any non-auth navigation away from `/app` also stops the mic and socket.
 
-- [ ] **Step 5: Remove the auth branches from ChatPage**
+- [x] **Step 5: Remove the auth branches from ChatPage**
 
 In `app/components/chat/ChatPage.vue`:
 - Delete `import AuthView from './AuthView.vue'` (line 4).
@@ -215,7 +215,7 @@ In `app/components/chat/ChatPage.vue`:
 - Unwrap the `<template v-else>` branch: its children become direct children of `<main>`.
 - Keep `const auth = useAuth()` and the `loginRequired` watch; keep the start-call guard requiring `auth.state.value === 'ready'`.
 
-- [ ] **Step 6: Rewrite the ChatPage half of `tests/auth-view.test.mjs`**
+- [x] **Step 6: Rewrite the ChatPage half of `tests/auth-view.test.mjs`**
 
 Replace the second test body with:
 
@@ -233,7 +233,7 @@ test('auth is gated by routes, not by ChatPage', () => {
 })
 ```
 
-- [ ] **Step 7: Run the tests**
+- [x] **Step 7: Run the tests**
 
 Run: `node --test tests/auth-route-guard.test.mjs tests/auth-view.test.mjs && npm test`
 Expected: PASS.
@@ -249,11 +249,11 @@ test('leaving the app page tears the call down', () => {
 })
 ```
 
-- [ ] **Step 8: Manually confirm both review-focus paths**
+- [x] **Step 8: Manually confirm both review-focus paths**
 
 Run: `make dev`, then in a browser: with no cookie, open `/app` → lands on `/signin`; with a signed-in cookie, open `/` → lands on `/app` with no landing flash. Record both results in the commit message body.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add app/composables/useAuthRouteGuard.ts app/pages app/components/chat/ChatPage.vue tests/auth-route-guard.test.mjs tests/auth-view.test.mjs
@@ -272,7 +272,7 @@ git commit -m "feat(routes): gate pages on auth state and drop in-page auth swap
 **Interfaces:**
 - Produces: `AuthView` with `withDefaults(defineProps<{ initialTab?: 'login' | 'register' }>(), { initialTab: 'login' })`, seeding `activeTab` only.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Update the first test in `tests/auth-view.test.mjs`: change its path to `app/components/auth/AuthView.vue` and append:
 
@@ -294,12 +294,12 @@ test('the signin page renders AuthView and honours ?tab=register', () => {
 })
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `node --test tests/auth-view.test.mjs`
 Expected: FAIL — no such file `app/components/auth/AuthView.vue`.
 
-- [ ] **Step 3: Move the component and add the prop**
+- [x] **Step 3: Move the component and add the prop**
 
 `git mv app/components/chat/AuthView.vue app/components/auth/AuthView.vue`. In its script, add the props block and derive the initial tab from the route query:
 
@@ -313,16 +313,16 @@ const activeTab = ref<'login' | 'register'>(props.initialTab)
 
 Nothing else changes: same tabs, same validation, same `auth.login` / `auth.register` / `auth.loginWithGoogle` calls, same i18n keys.
 
-- [ ] **Step 4: Write `app/pages/signin.vue`**
+- [x] **Step 4: Write `app/pages/signin.vue`**
 
 Render `AuthView` inside the same centred canvas wrapper `AuthView` already uses (`w-full flex-1 h-full flex items-center justify-center px-5 py-8 overflow-y-auto bg-canvas select-none`), passing `:initial-tab="route.query.tab === 'register' ? 'register' : 'login'"` from `useRoute()`. Keep `useAuthRouteGuard('loggedOut')` and the `pending` spinner. Any value other than the literal string `register` falls back to `login`.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `node --test tests/auth-view.test.mjs && npm test`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add app/components/auth app/components/chat/AuthView.vue app/pages/signin.vue tests/auth-view.test.mjs
@@ -344,7 +344,7 @@ git commit -m "feat(auth): move AuthView behind a /signin route with an initial 
 - Consumes: `t(key)` from `app/utils/i18n.ts`; `useAuthRouteGuard('loggedOut')` from Task 2.
 - Produces: `LandingView.vue` (no props, static) and `KaiPreview.vue` (no props, `aria-hidden` decorative).
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/landing-page.test.mjs`:
 
@@ -401,12 +401,12 @@ test('every landing string is present', () => {
 })
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `node --test tests/landing-page.test.mjs`
 Expected: FAIL — no such file `app/components/marketing/LandingView.vue`.
 
-- [ ] **Step 3: Add the `landing.*` copy to `app/utils/i18n.ts`**
+- [x] **Step 3: Add the `landing.*` copy to `app/utils/i18n.ts`**
 
 Exact values:
 
@@ -431,11 +431,11 @@ Exact values:
   'landing.footer': 'Ziflo · Practice English out loud with Kai.',
 ```
 
-- [ ] **Step 4: Write `KaiPreview.vue`**
+- [x] **Step 4: Write `KaiPreview.vue`**
 
 A fixed-width card: `kai-avatar.png` in the same concentric-ring treatment as `WelcomeView.vue:59-88` (outer `w-52 h-52 rounded-full border border-coral/15` ring with a `bg-radial from-coral/[0.12]` aura, inner `border-coral/20` ring, avatar at `w-32 h-32 rounded-full object-cover`). Below it, a user bubble using `bg-surface border border-border rounded-2xl px-4 py-3 text-sm text-ink` with `t('landing.mockup.userLine')`, and a correction chip using `bg-coral-soft text-ink border border-coral/30 rounded-xl px-3 py-2 text-sm` prefixed by a `✎` glyph with `t('landing.mockup.correction')`. Root element carries `aria-hidden="true"`. No buttons or links. Hidden on screens below `sm` via `hidden sm:block` if it crowds the fold; that is the builder's call.
 
-- [ ] **Step 5: Write `LandingView.vue`**
+- [x] **Step 5: Write `LandingView.vue`**
 
 Structure, all classes from existing tokens:
 1. Header row: `ziflo-mark.svg` + `Ziflo` wordmark (`font-extrabold tracking-tight text-ink`), `Sign in` as a quiet `<NuxtLink to="/signin" class="text-sm font-semibold text-ink-muted hover:text-ink">`, and `Get started` as a coral pill `<NuxtLink to="/signin?tab=register" class="rounded-full bg-coral text-white px-4 py-2 text-sm font-semibold">`.
@@ -445,20 +445,20 @@ Structure, all classes from existing tokens:
 
 The page must fit one viewport at 1280×800 without vertical scroll. Copy comes only from `t('landing.*')`.
 
-- [ ] **Step 6: Render it from `app/pages/index.vue`**
+- [x] **Step 6: Render it from `app/pages/index.vue`**
 
 `<LandingView v-if="!pending" />` with the spinner placeholder from Task 2 for `v-else`, inside a `bg-canvas h-screen overflow-y-auto` container.
 
-- [ ] **Step 7: Run the tests**
+- [x] **Step 7: Run the tests**
 
 Run: `node --test tests/landing-page.test.mjs tests/i18n-and-limits.test.mjs && npm test`
 Expected: PASS.
 
-- [ ] **Step 8: Check the page in the browser**
+- [x] **Step 8: Check the page in the browser**
 
 With `make dev` and no session cookie, open `/`: the landing renders at 1280×800 with no vertical scroll, the coral CTA opens `/signin?tab=register` with the register tab active, and `Sign in` opens `/signin` on the login tab. Take a screenshot at 390×844 too and confirm the header does not wrap badly.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add app/components/marketing app/pages/index.vue app/utils/i18n.ts tests/landing-page.test.mjs
@@ -477,7 +477,7 @@ git commit -m "feat(landing): add one-screen marketing page with Kai mockup"
 **Interfaces:**
 - Consumes: nothing from earlier tasks in Go; the redirect destination `'/app'` is the route created in Task 1.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `oauth_test.go`, mirroring the setup of `TestLinkClearsPasswordAndKillsSessions` (`testOAuth`, `HashPassword`, `CreateUser`, `CreateSession`, `doOAuthStart`, `oauthStateCookieFrom`, `doOAuthCallback` are already in this file):
 
@@ -512,29 +512,29 @@ func TestCallbackRedirectsToAppRoute(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `cd backend && go test ./internal/auth/ -run TestCallbackRedirectsToAppRoute -v`
 Expected: FAIL — `callback redirect "/" must land on the app route, not the landing page`.
 
-- [ ] **Step 3: Change the redirect target**
+- [x] **Step 3: Change the redirect target**
 
 `backend/internal/auth/oauth.go:592`: `loc := "/"` → `loc := "/app"`. Query hints keep appending unchanged.
 
-- [ ] **Step 4: Run the backend tests**
+- [x] **Step 4: Run the backend tests**
 
 Run: `cd backend && go test ./...`
 Expected: PASS.
 
-- [ ] **Step 5: Update the README**
+- [x] **Step 5: Update the README**
 
 In the auth section, add one line: signed-out visitors land on `/`, the auth form lives at `/signin`, and the app lives at `/app`; `/auth/*` remains the API prefix.
 
-- [ ] **Step 6: Full verification**
+- [x] **Step 6: Full verification**
 
 Run: `make test` (backend with race + `npm test`). Expected: all PASS.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add backend/internal/auth/oauth.go backend/internal/auth/oauth_test.go README.md
