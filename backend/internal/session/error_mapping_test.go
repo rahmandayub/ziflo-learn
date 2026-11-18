@@ -4,6 +4,7 @@ package session
 // and the neutral `unavailable` state untouched (pipeline-empty only).
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -46,5 +47,33 @@ func waitError(t *testing.T, ch <-chan gemini.ServerMessage) gemini.ServerMessag
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for the error frame")
 		return gemini.ServerMessage{}
+	}
+}
+
+// The Live API rejects a bad key with a close frame (1007 "invalid payload
+// data") carrying "API key not valid", not only with a handshake 401. Missing
+// this mapping made a wrong key read as an outage and sent the session into a
+// reconnect loop with the same rejected key.
+func TestCloseFrameInvalidKeyClassifiesAsInvalidKey(t *testing.T) {
+	err := errors.New(`websocket: close 1007 (invalid payload data): API key not valid. Please pass a valid API key.`)
+	if got := gemini.ClassifyProviderError(err); got != gemini.ProviderErrorInvalidKey {
+		t.Fatalf("class = %q, want invalid_key", got)
+	}
+}
+
+// A refused key is terminal: the session must not start a transparent
+// reconnect with credentials the provider already rejected.
+func TestCredentialsRejectedStopsReconnect(t *testing.T) {
+	sess, received := newSessionWithClient(t)
+	if sess.credentialsRejectedNow() {
+		t.Fatal("a fresh session must not start in the rejected state")
+	}
+	sess.handleTransportError(errors.New("websocket: close 1007 (invalid payload data): API key not valid. Please pass a valid API key."))
+	if !sess.credentialsRejectedNow() {
+		t.Fatal("an invalid-key close must mark the credentials rejected")
+	}
+	msg := waitError(t, received)
+	if msg.Code != "upstream_invalid_key" {
+		t.Fatalf("code = %q, want upstream_invalid_key", msg.Code)
 	}
 }

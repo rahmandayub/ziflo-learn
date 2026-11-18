@@ -85,7 +85,14 @@ func ClassifyProviderError(err any) ProviderErrorClass {
 	lower := strings.ToLower(status + " " + msg)
 
 	// Invalid key / auth first: a 401 with quota prose is still an auth failure.
+	//
+	// The Live API rejects a bad key in one of two ways depending on where the
+	// check happens: an HTTP 401/403 on the upgrade handshake, or a WebSocket
+	// close frame (gorilla reports close 1007 "invalid payload data") whose
+	// reason carries "API key not valid. Please pass a valid API key." Only the
+	// prose is available for the close-frame form, so it must be matched here.
 	if code == 401 || code == 403 ||
+		strings.Contains(lower, "api key not valid") ||
 		strings.Contains(lower, "api key") && (strings.Contains(lower, "invalid") || strings.Contains(lower, "expired") || strings.Contains(lower, "unauthorized")) ||
 		strings.Contains(lower, "invalid api key") ||
 		strings.Contains(lower, "api_key_invalid") ||

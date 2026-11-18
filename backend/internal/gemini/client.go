@@ -241,8 +241,16 @@ func (c *Client) Connect() error {
 	}
 	c.model = canonicalModel
 
-	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
+	conn, resp, err := websocket.DefaultDialer.Dial(endpoint, nil)
 	if err != nil {
+		// The handshake status is the only place an invalid key or an
+		// inaccessible model shows up before setup. Carry it into the error so
+		// the session can send the actionable code (upstream_invalid_key)
+		// instead of a generic "service unavailable" card. The business id is
+		// attached upstream by session.handleDialError.
+		if resp != nil && resp.StatusCode > 0 {
+			return &ApiError{Code: resp.StatusCode, Msg: "live handshake rejected"}
+		}
 		return fmt.Errorf("failed to dial Gemini Live API: %w", err)
 	}
 	c.conn = conn

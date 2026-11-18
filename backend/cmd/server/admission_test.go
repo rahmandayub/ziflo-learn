@@ -34,8 +34,19 @@ func testCfg() *config.Config {
 		DailyCallsPerUser: 50,
 		MaxCallSeconds:    900,
 		DailyCallMinutes:  240,
+		// BYOK fixtures: a fixed test KEK so key routes and the WS key
+		// resolution path are exercised in tests exactly as in production.
+		KeyEncryptionKey: testKEK,
+		Env:              "dev",
 	}
 }
+
+// testKEK is a fixed base64 32-byte key for tests only. It never protects
+// real data.
+const testKEK = "emlmbG8tdGVzdC1rZWstMzItYnl0ZXMtbG9uZyEhISE="
+
+// testGeminiKey is a format-valid fake provider key. It is never dialed.
+const testGeminiKey = "AIzaTESTFIXTURE0000000000000000000000"
 
 // admissionAuthed builds an isolated-DB store and a session cookie for it,
 // so the transport guards are asserted through the same mandatory-session
@@ -208,25 +219,44 @@ func TestAdmissionCapsConcurrentSessionsPerIP(t *testing.T) {
 	}
 }
 
-func TestReadinessFailsWithoutKey(t *testing.T) {
+func TestReadinessTracksBYOCCredentials(t *testing.T) {
 	cfg := testCfg()
-	// A URL is required for the ready path; with no URL /ready reports
-	// missing_database instead. Handler tests have no live store, so a
-	// non-empty URL selects the no-op probe.
 	cfg.DatabaseURL = "postgres://unit-test"
 	h := newHandler(cfg, nil, nil)
 
+	// dev + platform key: the local convenience path is usable.
+	cfg.Env = "dev"
+	cfg.GeminiAPIKey = "key"
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("/ready without a key = %d, want 503", rr.Code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/ready in dev with a platform key = %d, want 200", rr.Code)
 	}
 
-	cfg.GeminiAPIKey = "key"
+	// dev with neither a platform key nor a KEK cannot dial anything.
+	cfg.GeminiAPIKey = ""
+	cfg.KeyEncryptionKey = ""
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready in dev with no credentials = %d, want 503", rr.Code)
+	}
+
+	// Production (pure BYOK): the KEK alone is enough; no platform key needed.
+	cfg.Env = "production"
+	cfg.KeyEncryptionKey = testKEK
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
 	if rr.Code != http.StatusOK {
-		t.Fatalf("/ready with a key and DB URL = %d, want 200", rr.Code)
+		t.Fatalf("/ready in prod with a KEK = %d, want 200 (body %s)", rr.Code, rr.Body.String())
+	}
+
+	// Production without a KEK cannot open any stored key.
+	cfg.KeyEncryptionKey = ""
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/ready in prod without a KEK = %d, want 503", rr.Code)
 	}
 }
 

@@ -46,6 +46,11 @@ func newWSHarness(t *testing.T, cfg *config.Config) *wsHarness {
 		breaker: NewGlobalBreaker(cfg.DailyCallsGlobal),
 		adm:     newAdmission(cfg, store),
 	}
+	// BYOK: the gate resolves a per-user key before charging. The harness
+	// installs the same test KEK the real server builds from config.
+	if box, err := auth.NewSecretBox(cfg.KeyEncryptionKey); err == nil {
+		d.secretBox = box
+	}
 	// Heartbeats stay quiet unless a test opts into short ticks: the
 	// production default (one write per minute) would otherwise interfere
 	// with the short-lived stubbed calls below.
@@ -93,6 +98,10 @@ func (h *wsHarness) register(t *testing.T, email string) *http.Cookie {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register %s = %d, want 201", email, resp.StatusCode)
 	}
+	// BYOK: every registered test user gets a stored key, so the gate's
+	// key resolution succeeds and each test keeps asserting the cost-control
+	// behaviour it was written for rather than a key_required refusal.
+	h.storeTestKey(t, email)
 	for _, c := range resp.Cookies() {
 		if c.Name == "ziflo_session" {
 			return c
@@ -123,6 +132,24 @@ func (h *wsHarness) login(t *testing.T, email string) *http.Cookie {
 	}
 	t.Fatalf("login %s: no ziflo_session cookie", email)
 	return nil
+}
+
+// storeTestKey seals testGeminiKey for the named user through the same store
+// and KEK the production gate uses. Tests that assert the keyless path create
+// their user through the store directly instead of calling register.
+func (h *wsHarness) storeTestKey(t *testing.T, email string) {
+	t.Helper()
+	if h.deps.secretBox == nil {
+		t.Fatal("harness secretBox is nil")
+	}
+	uid := userIDOf(t, h, email)
+	nonce, ct, err := h.deps.secretBox.Seal([]byte(testGeminiKey), []byte(uid.String()))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if _, err := h.store.SetUserAPIKey(context.Background(), uid, h.deps.secretBox.Version(), nonce, ct, auth.Last4Of(testGeminiKey)); err != nil {
+		t.Fatalf("SetUserAPIKey: %v", err)
+	}
 }
 
 func userIDOf(t *testing.T, h *wsHarness, email string) uuid.UUID {
@@ -704,47 +731,64 @@ func TestDialFailureRefundsQuota(t *testing.T) {
 	}
 }
 
-func TestRealDialFailureRefundsQuota(t *testing.T) {
+// TestKeylessCallIsRefusedWithoutCharge covers the BYOK gate on the real
+// production dial path: a user with no stored key gets key_required before
+// anything is charged, and the registry slot is released so a retry works.
+// (The pre-BYOK variant of this test relied on Session.Start failing because
+// the platform key was missing; that state no longer exists.)
+func TestKeylessCallIsRefusedWithoutCharge(t *testing.T) {
 	cfg := testCfg()
 	h := newWSHarness(t, cfg)
-	const email = "real-dial-fail@example.com"
+	const email = "keyless-call@example.com"
 	cookie := h.register(t, email)
 	uid := userIDOf(t, h, email)
 
-	// Production dial path (no stub): testCfg carries no Gemini API key, so
-	// the real Session.Start fails the initial dial, reports it through the
-	// Start error return, and the gate refunds the up-front charge. The
-	// browser still gets the session's own error card first.
-	h.deps.dialServe = nil
+	// Remove the fixture key this user received at registration.
+	if err := h.store.DeleteUserAPIKey(context.Background(), uid); err != nil {
+		t.Fatalf("DeleteUserAPIKey: %v", err)
+	}
+
 	conn, _, err := h.dialWS(cookie, "https://ok.example.com")
 	if err != nil {
-		t.Fatalf("dial must upgrade before the dial failure: %v", err)
+		t.Fatalf("dial must upgrade before the key refusal: %v", err)
 	}
 	defer conn.Close()
-	if got := readWSErrorCode(t, conn); got != "config_missing_key" {
-		t.Fatalf("first frame code = %q, want the session's config_missing_key card", got)
+	if got := readWSErrorCode(t, conn); got != "key_required" {
+		t.Fatalf("first frame code = %q, want key_required", got)
 	}
-	expectClosedSoon(t, conn, "call after real dial failure")
+	expectClosedSoon(t, conn, "keyless call")
 
-	// The session closes the socket fail-fast inside Start — before Start
-	// returns the dial error — so the gate's refund and slot release commit
-	// AFTER the client-visible close. Poll for the eventual state instead
-	// of asserting an immediate read (which wins the race under suite
-	// load). A missing refund or a leaked slot still fails at the deadline.
+	// No charge: the key is resolved before admitCall.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		usage, err := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
-		if err != nil {
-			t.Fatalf("Usage: %v", err)
+		usage, uerr := h.store.Usage(context.Background(), uid, time.Now().UTC(), cfg.DailyCallsPerUser, cfg.DailyCallMinutes)
+		if uerr != nil {
+			t.Fatalf("Usage: %v", uerr)
 		}
 		if usage.DailyCalls == 0 && usage.DailyMinutes == 0 && !h.deps.live.IsActive(uid) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("call never settled: usage=%+v active=%v (refund or release lost)",
+			t.Fatalf("keyless call was charged or leaked a slot: usage=%+v active=%v",
 				usage, h.deps.live.IsActive(uid))
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+
+	// With a key restored the same user is admitted, proving the refusal did
+	// not consume anything.
+	h.storeTestKey(t, email)
+	started := make(chan struct{})
+	h.deps.dialServe = blockDial(started)
+	retry, _, err := h.dialWS(cookie, "https://ok.example.com")
+	if err != nil {
+		t.Fatalf("retry after adding a key: %v", err)
+	}
+	defer retry.Close()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry with a stored key never started")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -52,9 +53,16 @@ type Session struct {
 	// It gates only the enhancement pass, never the correction.
 	styleSuggestions bool
 	// keyHash identifies the per-key token bucket without storing the key.
-	// Shared-key stage: every session hashes to the same bucket. BYOK: each
-	// user's key gets its own bucket. Empty when no key is configured.
+	// BYOK: each user's key gets its own bucket. Empty only in a dev session
+	// that fell back to the platform key.
 	keyHash string
+	// userID is the authenticated account that owns this call. Set by the WS
+	// gate alongside the credentials; empty for offline harnesses.
+	userID string
+	// apiKey is the caller's Gemini key, injected by the WS gate after it is
+	// decrypted from the store. It is never logged and never reaches the
+	// browser. Empty means "no credentials yet": Start refuses the call.
+	apiKey string
 	// limiter is the per-key token budget. Defaults to the process-wide
 	// instance; tests inject a fresh one.
 	limiter *gemini.PerKeyLimiter
@@ -120,6 +128,10 @@ type Session struct {
 	clientBargeIn         bool
 	interruptCount        int
 	interruptSuspectCount int
+	// credentialsRejected is set when the provider refused the key outright.
+	// It stops the transparent-reconnect loop: re-dialing with the same key
+	// cannot succeed, and the learner needs to change it in Settings.
+	credentialsRejected atomic.Bool
 	// Resumption state: last token from SessionResumptionUpdate.
 	// Used for transparent reconnect when Google resets the connection
 	// (~10 minutes) without restarting context from scratch.
@@ -160,7 +172,7 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		voiceName:   voiceName,
 		personaName: personaName,
 		topic:       normalizeTopic(topic),
-		limiter:     gemini.DefaultPerKeyLimiter,
+		limiter:     gemini.NewPerKeyLimiter(rateLimitConfigFor(cfg)),
 	}
 	// Resolve the feedback profile once, per session. A session must never
 	// switch contract mid-conversation: the learner would see one turn with
@@ -176,6 +188,11 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		}
 	}
 	if cfg != nil && cfg.GeminiAPIKey != "" {
+		// Dev convenience only: a platform key, when present, becomes this
+		// session's credential. Deployed instances refuse to start with one
+		// (config.Validate), and the WS gate always overrides this with the
+		// caller's own key before Start.
+		s.apiKey = cfg.GeminiAPIKey
 		s.keyHash = gemini.KeyHash(cfg.GeminiAPIKey)
 	}
 	s.log = obs.NewLogger(cfg != nil && cfg.Debug).WithSession(s.sessionID)
@@ -186,6 +203,22 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 // Default OFF; the client persists it and sends it as ?style=1.
 func (s *Session) SetStyleSuggestions(on bool) { s.styleSuggestions = on }
 
+// SetCredentials attaches the authenticated caller and their decrypted Gemini
+// key. The WS gate calls this exactly once, after it resolves the key from the
+// store and before Start dials. The key is copied but never logged; only its
+// hash is used as the limiter bucket id.
+func (s *Session) SetCredentials(userID, apiKey string) {
+	s.userID = userID
+	s.apiKey = apiKey
+	if apiKey != "" {
+		s.keyHash = gemini.KeyHash(apiKey)
+	}
+}
+
+// HasCredentials reports whether a key was attached. The gate uses it to
+// refuse a keyless call before charging quota.
+func (s *Session) HasCredentials() bool { return s.apiKey != "" }
+
 // SetLimiter injects a token budget (tests only; production uses the shared one).
 func (s *Session) SetLimiter(l *gemini.PerKeyLimiter) {
 	if l != nil {
@@ -193,7 +226,9 @@ func (s *Session) SetLimiter(l *gemini.PerKeyLimiter) {
 	}
 }
 
-// limiterFor returns the session limiter, defaulting to the process-wide one.
+// limiterFor returns the session limiter. It is always set at construction
+// (config-derived) and replaced by the shared process limiter the server
+// injects, so no reader mutates it and ZIFLO_TPM_* values actually apply.
 func (s *Session) limiterFor() *gemini.PerKeyLimiter {
 	if s.limiter != nil {
 		return s.limiter
@@ -201,16 +236,19 @@ func (s *Session) limiterFor() *gemini.PerKeyLimiter {
 	return gemini.DefaultPerKeyLimiter
 }
 
-// rateLimitConfigFor builds the limiter config from session cfg with defaults.
-func (s *Session) rateLimitConfigFor() gemini.RateLimitConfig {
+// rateLimitConfigFor builds the limiter config for a session built against cfg.
+// It is the single translation from config to limiter knobs, so a session
+// created here and the process-wide limiter the server injects agree, and
+// ZIFLO_TPM_* values apply instead of silently reverting to the defaults.
+func rateLimitConfigFor(c *config.Config) gemini.RateLimitConfig {
 	cfg := gemini.RateLimitConfig{}
-	if s.cfg != nil {
+	if c != nil {
 		cfg = gemini.RateLimitConfig{
-			TPMCeiling:       s.cfg.TPMCeiling,
-			SafetyPct:        s.cfg.TPMSafetyPct,
-			MinTurnSpacingMs: s.cfg.TPMMinSpacingMs,
-			V2BudgetPct:      s.cfg.V2BudgetPct,
-			V2MaxConcurrent:  s.cfg.V2MaxConcurrent,
+			TPMCeiling:       c.TPMCeiling,
+			SafetyPct:        c.TPMSafetyPct,
+			MinTurnSpacingMs: c.TPMMinSpacingMs,
+			V2BudgetPct:      c.V2BudgetPct,
+			V2MaxConcurrent:  c.V2MaxConcurrent,
 		}
 	}
 	return cfg.WithDefaults()
@@ -724,7 +762,7 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 		voice = s.cfg.VoiceName
 	}
 	client := gemini.NewClient(
-		s.cfg.GeminiAPIKey,
+		s.apiKey,
 		s.cfg.GeminiModel,
 		voice,
 		callbacks,
@@ -882,10 +920,13 @@ func (s *Session) Start() error {
 		s.armLifetimeLimit(time.Duration(s.cfg.MaxSessionMins) * time.Minute)
 	}
 
-	if s.cfg.GeminiAPIKey == "" {
-		s.sendClientError("config_missing_key",
-			"The tutor service is not configured. Please contact support.", nil)
-		log.Println("[SESSION] Error: GEMINI_API_KEY is missing")
+	if s.apiKey == "" {
+		// BYOK: a call without a stored key never dials. The gate normally
+		// refuses this earlier with a key_required frame; this is the second
+		// line of defence for direct/harness callers.
+		s.sendClientError("key_required",
+			"Add your Gemini API key in Settings to start a call.", nil)
+		log.Println("[SESSION] Error: no API key for this call")
 		return errors.New("session: gemini api key missing")
 	}
 
@@ -994,6 +1035,14 @@ func (s *Session) Start() error {
 			if s.isSessionClosed() {
 				return
 			}
+			// A refused key is terminal: re-dialing with it can only fail
+			// again. The error card is already on screen from
+			// handleTransportError, so end the call instead of looping.
+			if s.credentialsRejectedNow() {
+				log.Println("[SESSION] Key refused by provider — not reconnecting")
+				s.Close()
+				return
+			}
 			// Gemini connection dropped (periodic reset ~10 min / network),
 			// but the browser is still connected -> resume, don't close the session.
 			s.geminiMu.Lock()
@@ -1071,8 +1120,7 @@ func (s *Session) Start() error {
 	client, err := s.connectGemini(callbacks, "")
 	if err != nil {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", obs.RedactSecrets(err.Error()))
-		s.sendClientError("upstream_unavailable",
-			"Failed to connect to the tutor service. Please retry.", err)
+		s.sendDialError(err)
 		return err
 	}
 	s.geminiMu.Lock()
@@ -1731,6 +1779,17 @@ func (s *Session) handleTransportError(err error) {
 	if err == nil {
 		return
 	}
+	// An auth failure is terminal: reconnecting with the same rejected key can
+	// only fail again, and a retry loop looks like an outage instead of
+	// "your key was refused". The Live API may deliver this as a close frame
+	// (1007 with "API key not valid") rather than a handshake 401, so the
+	// class — not the error shape — is what decides.
+	switch gemini.ClassifyProviderError(err) {
+	case gemini.ProviderErrorInvalidKey, gemini.ProviderErrorQuotaBilling:
+		s.markCredentialsRejected()
+		s.sendDialError(err)
+		return
+	}
 	// A transport read error / disconnect is followed by OnClose, which triggers
 	// a transparent reconnect — do not send a fatal error to the FE here.
 	if s.getResumeHandle() == "" {
@@ -1793,6 +1852,37 @@ func (s *Session) handleApiError(err error) {
 	}
 	s.sendClientError("upstream_error",
 		"The tutor service rejected the request. Please restart the call.", err)
+}
+
+// markCredentialsRejected records a provider refusal of this call's key.
+func (s *Session) markCredentialsRejected() { s.credentialsRejected.Store(true) }
+
+// credentialsRejectedNow reports whether the key was refused.
+func (s *Session) credentialsRejectedNow() bool { return s.credentialsRejected.Load() }
+
+// sendDialError maps an initial connect failure to the most specific card the
+// learner can act on. Before BYOK every dial failure read as
+// "upstream_unavailable", so a wrong key looked like an outage and the
+// existing settings copy could never appear. A 401/403 handshake means the key
+// itself was refused; a 404 means the key has no access to this model.
+func (s *Session) sendDialError(err error) {
+	switch gemini.ClassifyProviderError(err) {
+	case gemini.ProviderErrorInvalidKey:
+		s.sendClientError("upstream_invalid_key",
+			"The tutor service key is invalid. Please check the key in settings and try again.", err)
+	case gemini.ProviderErrorModelNotAvailable:
+		s.sendClientError("upstream_model_not_available",
+			"This tutor model is not available for the current key. Please check the model or key tier.", err)
+	case gemini.ProviderErrorQuotaBilling:
+		s.sendClientError("upstream_quota_or_billing",
+			"The tutor service quota is exhausted or billing is disabled. Please check billing and try again.", err)
+	case gemini.ProviderErrorRateLimited:
+		s.sendClientError("upstream_rate_limited",
+			"Kai is busy right now. Please wait a moment and keep talking.", err)
+	default:
+		s.sendClientError("upstream_unavailable",
+			"Failed to connect to the tutor service. Please retry.", err)
+	}
 }
 
 // sendClientError reports a failure with a stable code and a user-safe message.
