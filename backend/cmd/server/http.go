@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
+	"ziflo/backend/internal/gemini"
 	"ziflo/backend/internal/obs"
 )
 
@@ -44,6 +45,14 @@ type appDeps struct {
 	// adm owns the WS upgrade path (session, origin, token, caps). Kept on
 	// the deps so handleWSLive (ws_gate.go) and tests share one admission.
 	adm *admission
+	// geminiLimiter is the one process-wide token budget. It is built from
+	// config so ZIFLO_TPM_* values apply, and injected into every session so
+	// two calls on the same key share one bucket (BYOK: one bucket per user).
+	geminiLimiter *gemini.PerKeyLimiter
+	// secretBox seals and opens per-user API keys at rest. Nil when no KEK is
+	// configured (dev without BYOK): the key routes then answer 503 and the WS
+	// gate falls back to the platform key, if one exists.
+	secretBox *auth.SecretBox
 	// dialServe runs the provider leg for one admitted call and blocks until
 	// the call ends; a returned error means the call never connected (refund
 	// path). Nil selects defaultDialServe (sess.Start, whose non-nil return
@@ -75,6 +84,11 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("POST /me/corrections", csrfGuard(d.requireSession(d.handlePostCorrection)))
 	mux.Handle("DELETE /me/corrections/{id}", csrfGuard(d.requireSession(d.handleDeleteCorrection)))
 	mux.Handle("DELETE /me/account", csrfGuard(d.requireSession(d.handleDeleteAccount)))
+	// BYOK: the user's own Gemini key. Write routes need the CSRF header like
+	// every other mutation; GET only reports presence and last4.
+	mux.Handle("GET /me/api-key", d.requireSession(d.handleGetAPIKey))
+	mux.Handle("PUT /me/api-key", csrfGuard(d.requireSession(d.handlePutAPIKey)))
+	mux.Handle("DELETE /me/api-key", csrfGuard(d.requireSession(d.handleDeleteAPIKey)))
 	// Google OAuth start/callback are top-level GET navigations (no
 	// X-Requested-With header possible); the cookie/query state binding is
 	// the CSRF control, so no csrfGuard here.

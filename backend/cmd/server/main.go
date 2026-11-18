@@ -16,6 +16,7 @@ import (
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/db"
+	"ziflo/backend/internal/gemini"
 	"ziflo/backend/internal/obs"
 	"ziflo/backend/migrations"
 )
@@ -37,6 +38,7 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 	// An unparsable trusted-proxy CIDR already halted startup in
 	// config.Validate; trustedNets fails closed for hand-built test configs.
 	trusted := trustedNets(cfg)
+	tpmCeiling, safetyPct, minSpacingMs, v2BudgetPct, v2MaxConcurrent := cfg.LimiterConfig()
 	deps := &appDeps{
 		cfg:     cfg,
 		store:   store,
@@ -47,6 +49,20 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		live:    NewLiveRegistry(),
 		breaker: NewGlobalBreaker(cfg.DailyCallsGlobal),
 		adm:     adm,
+		// One limiter built from config: before this, the process instance was
+		// NewPerKeyLimiter(RateLimitConfig{}), so ZIFLO_TPM_* was ignored.
+		geminiLimiter: gemini.NewPerKeyLimiter(gemini.RateLimitConfig{
+			TPMCeiling:       tpmCeiling,
+			SafetyPct:        safetyPct,
+			MinTurnSpacingMs: minSpacingMs,
+			V2BudgetPct:      v2BudgetPct,
+			V2MaxConcurrent:  v2MaxConcurrent,
+		}),
+	}
+	// A malformed KEK already failed config.Validate; a nil box here (dev with
+	// no KEK) leaves the BYOK routes answering 503.
+	if box, err := auth.NewSecretBox(cfg.KeyEncryptionKey); err == nil {
+		deps.secretBox = box
 	}
 	// Google OAuth shares the store, the per-IP limiter bucket family, and
 	// the trusted-proxy nets. Its state store is per-process (in-memory,
@@ -79,9 +95,13 @@ func readinessPing(cfg *config.Config, store *auth.Store) func(context.Context) 
 	}
 }
 
-// readinessHandler keeps /ready DB-aware while /health stays DB-free. A key or
-// model gap and a DB gap both report 503 with a machine-readable reason so an
-// orchestrator holds traffic instead of proxying to a broken instance.
+// readinessHandler keeps /ready DB-aware while /health stays DB-free. A model
+// gap, a missing KEK, or a DB gap reports 503 with a machine-readable reason so
+// an orchestrator holds traffic instead of proxying to a broken instance.
+//
+// Pure BYOK: the platform Gemini key is NOT a readiness input. A deployed
+// instance without one is healthy as long as users can bring their own, and
+// config.Validate refuses to start with one outside dev anyway.
 func readinessHandler(cfg *config.Config, dbPing func(context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -89,7 +109,19 @@ func readinessHandler(cfg *config.Config, dbPing func(context.Context) error) ht
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "not-ready", "reason": reason})
 		}
-		if cfg.GeminiAPIKey == "" || cfg.GeminiModel == "" {
+		if cfg.GeminiModel == "" {
+			notReady("not_ready")
+			return
+		}
+		// Without a KEK no stored user key can be opened, so every call would
+		// fail at the gate: hold traffic instead of accepting sessions.
+		if cfg.Env != "dev" && cfg.KeyEncryptionKey == "" {
+			notReady("missing_key_encryption_key")
+			return
+		}
+		// Dev keeps the platform-key convenience path; a dev server with
+		// neither a platform key nor a KEK has no way to dial at all.
+		if cfg.Env == "dev" && cfg.GeminiAPIKey == "" && cfg.KeyEncryptionKey == "" {
 			notReady("not_ready")
 			return
 		}
@@ -140,6 +172,16 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 
 	deps.routes(mux)
 
+	// Single-origin staging: the pre-rendered Nuxt build is served by this
+	// same process. Registered last so every API route keeps priority.
+	if cfg.StaticDir != "" {
+		static, err := staticHandler(cfg.StaticDir)
+		if err != nil {
+			log.Fatalf("[SERVER] unusable ZIFLO_STATIC_DIR %q: %v", cfg.StaticDir, err)
+		}
+		mux.Handle("/", static)
+	}
+
 	return withSecurityHeaders(mux)
 }
 
@@ -155,19 +197,28 @@ func main() {
 	if _, err := strconv.Atoi(cfg.Port); err != nil {
 		log.Fatalf("[SERVER] Invalid PORT %q: must be numeric", cfg.Port)
 	}
-	if cfg.GeminiAPIKey == "" {
-		// Deploy safety: do not crash-loop. Stay up so /health succeeds and
-		// /ready returns 503 until the key is provided; orchestrator holds traffic.
-		log.Println("[SERVER] WARNING: GEMINI_API_KEY is missing — /ready will report not-ready until it is set")
+	// BYOK: no platform key is expected. Say which mode is in effect so a log
+	// reader can tell "users bring keys" from "dev fallback key configured".
+	if cfg.GeminiAPIKey != "" {
+		log.Println("[SERVER] GEMINI_API_KEY is set (dev fallback only; never used outside ZIFLO_ENV=dev)")
+	} else {
+		log.Println("[SERVER] BYOK mode: calls use each user's stored key")
 	}
 
+	logStaticDir(cfg.StaticDir)
 	log.Println("==================================================")
 	log.Println("  Ziflo - Live Language Tutor Server (Go)       ")
 	log.Println("==================================================")
 	log.Printf("Port        : %s\n", cfg.Port)
 	log.Printf("Model       : %s\n", cfg.GeminiModel)
 	log.Printf("Voice       : %s\n", cfg.VoiceName)
-	log.Println("Gemini Key  : Configured (masked)")
+	// Never print the value, and never claim a platform key exists when the
+	// deployment is pure BYOK (the only mode outside dev).
+	if cfg.GeminiAPIKey != "" {
+		log.Println("Gemini Key  : dev fallback configured (masked)")
+	} else {
+		log.Println("Gemini Key  : none (BYOK: each user supplies their own)")
+	}
 	log.Printf("Origins     : %v\n", cfg.AllowedOrigins)
 
 	// One registry per process; the scrape endpoint reads it (OBS-4).
