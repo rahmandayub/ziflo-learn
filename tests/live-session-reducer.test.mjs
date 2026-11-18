@@ -385,11 +385,12 @@ test('TopNav and WelcomeView implement Ziflo branding and desktop balance', () =
   const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
   const appContent = readFileSync('app/pages/app.vue', 'utf8')
 
-  // app.vue gates TopNav with !isInitialWelcome so Welcome view is clean
+  // TopNav is rendered inside the auth-guarded shell (inside v-else), so
+  // Sign out works before a conversation starts too.
   assert.match(
     appContent,
-    /<TopNav[\s\S]*v-if="!isInitialWelcome"/,
-    'app.vue must gate TopNav on !isInitialWelcome for header-less welcome'
+    /<div[\s\S]*v-if="pending"[\s\S]*<TopNav[\s\S]*>/s,
+    'app.vue must render TopNav inside the auth-guarded shell'
   )
 
   // WelcomeView includes Ziflo brand

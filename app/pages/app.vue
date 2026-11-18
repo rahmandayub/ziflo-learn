@@ -197,9 +197,10 @@ onUnmounted(() => {
         v-else
         class="bg-canvas text-ink h-screen flex flex-col justify-between selection:bg-coral/20 overflow-hidden"
     >
-        <!-- Top Nav: Rendered only during active sessions -->
+        <!-- Top Nav: always available once auth is ready, so Sign out works
+             before a conversation starts too. Default props keep it sensible
+             when idle (status/idle, phase undefined). -->
         <TopNav
-            v-if="!isInitialWelcome"
             :status="status"
             :phase="phase"
             :conversation-state="conversationState"
