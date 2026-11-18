@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestUserAPIKeyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSecretBox: %v", err)
 	}
-	plaintext := "AIzaTestKeyForRoundTripOnly123456"
+	plaintext := "test-fixture-key-not-a-credential-0005"
 	nonce, ct, err := box.Seal([]byte(plaintext), []byte(u.ID.String()))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
@@ -28,7 +29,7 @@ func TestUserAPIKeyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetUserAPIKey: %v", err)
 	}
-	if !meta.HasKey || meta.Last4 != "3456" {
+	if !meta.HasKey || meta.Last4 != Last4Of(plaintext) {
 		t.Fatalf("meta = %+v", meta)
 	}
 
@@ -125,16 +126,18 @@ func TestAccountDeleteCascadesKey(t *testing.T) {
 }
 
 func TestValidateAPIKeyFormat(t *testing.T) {
-	good := "AIzaSyA1234567890abcdefghijklmnopqrstu"
+	// Built at runtime so no literal here resembles a real provider key; the
+	// format gate only checks charset and length, not the AIza prefix.
+	good := "AIza" + strings.Repeat("x", 35)
 	if err := ValidateAPIKeyFormat(good); err != nil {
 		t.Fatalf("valid key rejected: %v", err)
 	}
 	for name, bad := range map[string]string{
 		"short":      "AIza123",
 		"empty":      "",
-		"whitespace": "AIzaSyA1234567890abc defghijklmnop",
-		"newline":    "AIzaSyA1234567890abcdefghijklmnopqrstu\n",
-		"too long":   good + good + good + good + good + good + good + good,
+		"whitespace": "AIza" + strings.Repeat("x", 20) + " " + strings.Repeat("y", 10),
+		"newline":    good + "\n",
+		"too long":   strings.Repeat(good, 8),
 	} {
 		if err := ValidateAPIKeyFormat(bad); !errors.Is(err, ErrInvalidAPIKey) {
 			t.Errorf("%s: err = %v, want ErrInvalidAPIKey", name, err)

@@ -22,6 +22,7 @@ logs
 .env
 .env.*
 !.env.example
+!.env.staging.example
 
 # Agents
 .agents
@@ -48,3 +49,5 @@ tools/**/results/
 *.swp
 *~
 .vscode/
+# Staging env (contains the KEK and DB password)
+.env.staging

@@ -104,12 +104,15 @@ tiers lack the model (auto-fallback to v1 with a user-visible reason).
 
 BYOK pre-flight checklist (additive, not replacing the above):
 
-- [ ] Invalid-key flow: `upstream_invalid_key` renders actionable copy, no retry.
+- [x] Invalid-key flow: `upstream_invalid_key` renders actionable copy, no retry.
+      Initial dial failures now classify (401/403 -> invalid key, 404 -> model),
+      instead of collapsing to `upstream_unavailable`.
 - [ ] Per-key limits: burst + 429 + mixed v1/v2 load verified, degradation
-      order holds (enhancement → v1 → skip), no retry storm.
+      order holds (enhancement → v1 → skip), no retry storm. The limiter now
+      honours `ZIFLO_TPM_*`; the ceiling is still process-wide, not per tier.
 - [ ] Cost disclosure: Settings shows "Uses about 1,000 extra tokens per turn."
-- [ ] Key-tier fallback: low-tier/inaccessible-model keys auto-select v1 and
-      the user is told why.
+- [x] Key-tier fallback: low-tier/inaccessible-model keys auto-select v1 and
+      the user is told why (unchanged code path, now reachable via BYOK).
 
 ## Rollback
 

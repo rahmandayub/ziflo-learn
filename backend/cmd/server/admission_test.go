@@ -46,7 +46,7 @@ func testCfg() *config.Config {
 const testKEK = "emlmbG8tdGVzdC1rZWstMzItYnl0ZXMtbG9uZyEhISE="
 
 // testGeminiKey is a format-valid fake provider key. It is never dialed.
-const testGeminiKey = "AIzaTESTFIXTURE0000000000000000000000"
+const testGeminiKey = "test-fixture-key-not-a-credential-0001"
 
 // admissionAuthed builds an isolated-DB store and a session cookie for it,
 // so the transport guards are asserted through the same mandatory-session

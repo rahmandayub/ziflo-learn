@@ -47,7 +47,7 @@ func TestAPIKeyStoredAndNeverReturned(t *testing.T) {
 		t.Fatal("GET before storing reported has_key=true")
 	}
 
-	const key = "AIzaTESTFIXTURE0000000000000000000000"
+	const key = "test-fixture-key-not-a-credential-0002"
 	rr = doAuthRequest(t, h, http.MethodPut, "/me/api-key", `{"api_key":"`+key+`"}`, cookie, true)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT = %d (%s)", rr.Code, rr.Body.String())
@@ -65,7 +65,7 @@ func TestAPIKeyStoredAndNeverReturned(t *testing.T) {
 	if strings.Contains(rr.Body.String(), key) {
 		t.Fatal("GET echoed the key")
 	}
-	if got := decodeAPIKey(t, rr.Body.String()); !got.HasKey || got.Last4 != "0000" {
+	if got := decodeAPIKey(t, rr.Body.String()); !got.HasKey || got.Last4 != key[len(key)-4:] {
 		t.Fatalf("GET after PUT = %+v", got)
 	}
 
@@ -78,7 +78,7 @@ func TestAPIKeyStoredAndNeverReturned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetUserAPIKey: %v", err)
 	}
-	if string(row.Ciphertext) == key || strings.Contains(string(row.Ciphertext), "AIzaTEST") {
+	if string(row.Ciphertext) == key || strings.Contains(string(row.Ciphertext), "test-fixture") {
 		t.Fatal("plaintext key found at rest")
 	}
 	box, err := auth.NewSecretBox(testKEK)
@@ -102,7 +102,7 @@ func TestAPIKeyMeReportsPresence(t *testing.T) {
 		t.Fatalf("/auth/me before key = %s", rr.Body.String())
 	}
 	rr = doAuthRequest(t, h, http.MethodPut, "/me/api-key",
-		`{"api_key":"AIzaTESTFIXTURE0000000000000000000000"}`, cookie, true)
+		`{"api_key":"test-fixture-key-not-a-credential-0002"}`, cookie, true)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT = %d", rr.Code)
 	}
@@ -114,11 +114,11 @@ func TestAPIKeyMeReportsPresence(t *testing.T) {
 
 func TestAPIKeyReplaceAndDelete(t *testing.T) {
 	_, h, cookie := apiKeyFixture(t)
-	const first = "AIzaTESTFIXTURE1111111111111111111111"
-	const second = "AIzaTESTFIXTURE2222222222222222222222"
+	const first = "test-fixture-key-not-a-credential-0003"
+	const second = "test-fixture-key-not-a-credential-0004"
 	doAuthRequest(t, h, http.MethodPut, "/me/api-key", `{"api_key":"`+first+`"}`, cookie, true)
 	rr := doAuthRequest(t, h, http.MethodPut, "/me/api-key", `{"api_key":"`+second+`"}`, cookie, true)
-	if got := decodeAPIKey(t, rr.Body.String()); got.Last4 != "2222" {
+	if got := decodeAPIKey(t, rr.Body.String()); got.Last4 != second[len(second)-4:] {
 		t.Fatalf("replace last4 = %q", got.Last4)
 	}
 	rr = doAuthRequest(t, h, http.MethodDelete, "/me/api-key", "", cookie, true)
@@ -142,7 +142,7 @@ func TestAPIKeyReplaceAndDelete(t *testing.T) {
 func TestAPIKeyRequiresCSRFOnMutations(t *testing.T) {
 	_, h, cookie := apiKeyFixture(t)
 	rr := doAuthRequest(t, h, http.MethodPut, "/me/api-key",
-		`{"api_key":"AIzaTESTFIXTURE0000000000000000000000"}`, cookie, false)
+		`{"api_key":"test-fixture-key-not-a-credential-0002"}`, cookie, false)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("PUT without CSRF = %d, want 403", rr.Code)
 	}
@@ -156,7 +156,7 @@ func TestAPIKeyRequiresSession(t *testing.T) {
 	_, h, _ := apiKeyFixture(t)
 	for _, tc := range []struct{ method, body string }{
 		{http.MethodGet, ""},
-		{http.MethodPut, `{"api_key":"AIzaTESTFIXTURE0000000000000000000000"}`},
+		{http.MethodPut, `{"api_key":"test-fixture-key-not-a-credential-0002"}`},
 		{http.MethodDelete, ""},
 	} {
 		rr := doAuthRequest(t, h, tc.method, "/me/api-key", tc.body, nil, true)
@@ -182,7 +182,7 @@ func TestAPIKeyRejectsBadFormat(t *testing.T) {
 	}
 	// A trailing newline from a paste is trimmed, not rejected.
 	rr := doAuthRequest(t, h, http.MethodPut, "/me/api-key",
-		`{"api_key":"AIzaTESTFIXTURE0000000000000000000000\n"}`, cookie, true)
+		`{"api_key":"test-fixture-key-not-a-credential-0002\n"}`, cookie, true)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("trailing newline rejected: %d (%s)", rr.Code, rr.Body.String())
 	}

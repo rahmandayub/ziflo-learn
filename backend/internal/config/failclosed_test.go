@@ -135,7 +135,7 @@ func TestUnsetEnvIsProduction(t *testing.T) {
 // Pure BYOK: a deployed instance must never carry a platform key.
 func TestProductionRefusesPlatformGeminiKey(t *testing.T) {
 	prodEnv(t)
-	t.Setenv("GEMINI_API_KEY", "AIzaTESTONLYPLACEHOLDER000000")
+	t.Setenv("GEMINI_API_KEY", "test-platform-key-not-a-credential")
 	if err := LoadConfig().Validate(); err == nil {
 		t.Fatal("production with GEMINI_API_KEY set must refuse startup (pure BYOK)")
 	}
@@ -155,7 +155,7 @@ func TestProductionRequiresKeyEncryptionKey(t *testing.T) {
 // make local development impossible.
 func TestDevAllowsPlatformKey(t *testing.T) {
 	t.Setenv("ZIFLO_ENV", "dev")
-	t.Setenv("GEMINI_API_KEY", "AIzaTESTONLYPLACEHOLDER000000")
+	t.Setenv("GEMINI_API_KEY", "test-platform-key-not-a-credential")
 	t.Setenv("ZIFLO_KEY_ENCRYPTION_KEY", "")
 	if err := LoadConfig().Validate(); err != nil {
 		t.Fatalf("dev must accept a platform key: %v", err)

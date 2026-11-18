@@ -2,6 +2,23 @@
 
 Ziflo is an English-speaking-practice app built around a live voice conversation with Kai, an AI tutor. The frontend is Nuxt/Vue, the backend is Go, and they talk over a single WebSocket that proxies one bidirectional Gemini Live session.
 
+## Bring your own key (BYOK)
+
+Every call uses **the signed-in user's own Gemini API key**. The server keeps no
+platform key: a deployed instance refuses to start if `GEMINI_API_KEY` is set.
+
+- The key is entered in **Settings → Gemini API key**, sent once over the
+  authenticated session, and sealed with **AES-256-GCM** before it reaches
+  Postgres (`user_api_keys`). No endpoint returns it — only `has_key` and the
+  last four characters.
+- A call without a stored key is refused with `key_required` **before** any
+  quota is charged.
+- A key that the provider rejects surfaces as `upstream_invalid_key` on the
+  first call, so the learner gets actionable copy instead of a generic outage.
+
+`make keygen` mints the key-encryption key (`ZIFLO_KEY_ENCRYPTION_KEY`). Losing
+it makes stored keys unreadable; users must re-enter them.
+
 ## Single model
 
 Ziflo uses exactly one model: `gemini-3.8-live` over one bidirectional Live streaming session. There is no second model, no REST text-model call, and no secondary grammar service. Grammar correction happens only through the `report_learning_feedback` tool call inside the Live session.
@@ -16,11 +33,12 @@ A "sidecar" second-model experiment was prototyped and rejected by product const
 ## Run
 
 Login is mandatory: a call cannot start without an authenticated session cookie.
-The backend needs Postgres and `GEMINI_API_KEY` in `backend/.env` (copy from
-`backend/.env.example`).
+The backend needs Postgres in `backend/.env` (copy from `backend/.env.example`).
+Local development may set `GEMINI_API_KEY` as a convenience fallback; deployed
+instances use BYOK only and refuse a platform key.
 
 ```bash
-cp backend/.env.example backend/.env   # then set GEMINI_API_KEY and ZIFLO_SEED_PASSWORD
+cp backend/.env.example backend/.env   # set ZIFLO_SEED_PASSWORD (+ optional GEMINI_API_KEY)
 make db-up                             # start dev Postgres (docker compose) and wait for readiness
 make db-migrate                        # apply backend/migrations/*.sql to the dev DB
 make seed                              # create dev users (needs ZIFLO_SEED_PASSWORD; refuses CI)
@@ -32,9 +50,13 @@ at startup. Migrations are in `backend/migrations/`.
 
 ### Auth/session environment variables
 
-On top of `GEMINI_API_KEY`, the auth/session layer adds (all documented in
+Beyond the BYOK variables above, the auth/session layer adds (all documented in
 `backend/.env.example`):
 
+- `ZIFLO_KEY_ENCRYPTION_KEY` — AES-256 KEK sealing each user's key at rest
+  (`make keygen`); required outside `ZIFLO_ENV=dev`.
+- `ZIFLO_STATIC_DIR` — serve the pre-rendered Nuxt build from the Go server
+  (one origin); used by the staging image.
 - `ZIFLO_DATABASE_URL` — Postgres DSN (dev default
   `postgres://ziflo:ziflo_dev_pw@localhost:5433/ziflo?sslmode=disable`; the
   compose file publishes on host port 5433 so it does not collide with a
@@ -67,6 +89,17 @@ On the frontend, signed-out visitors land on `/`, the auth form lives at
   token is written to `backend/.seed-session` (mode 0600, never stdout).
 
 Both get default preferences and three sample corrections.
+
+## Staging
+
+A single-origin stack (Go serving the pre-rendered SPA + Postgres) runs with:
+
+```bash
+cp .env.staging.example .env.staging   # fill the DB password and `make keygen`
+make staging-up                        # docker compose build + start
+```
+
+Full runbook, smoke test and operations: `docs/STAGING.md`.
 
 ## Tests
 
