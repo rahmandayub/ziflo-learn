@@ -2,6 +2,10 @@ package config
 
 import "testing"
 
+// testKEK is a fixed, valid base64 32-byte KEK. It is a test constant, not a
+// credential: it never protects real data.
+const testKEK = "emlmbG8tdGVzdC1rZWstMzItYnl0ZXMtbG9uZyEhISE="
+
 // prodEnv establishes a fully valid production configuration. Each test below
 // breaks exactly one rule so the fail-closed refusal can be attributed to that
 // rule alone. Env is restored automatically by t.Setenv.
@@ -13,6 +17,9 @@ func prodEnv(t *testing.T) {
 	t.Setenv("ZIFLO_ALLOWED_ORIGINS", "https://app.example.com")
 	t.Setenv("ZIFLO_ALLOW_NO_ORIGIN", "0")
 	t.Setenv("ZIFLO_TRUSTED_PROXY_CIDR", "")
+	t.Setenv("ZIFLO_KEY_ENCRYPTION_KEY", testKEK)
+	// Pure BYOK: no platform key may exist outside dev.
+	t.Setenv("GEMINI_API_KEY", "")
 	// The legacy key is cleared so it cannot mask a missing ZIFLO_* value.
 	t.Setenv("ALLOWED_ORIGINS", "")
 }
@@ -122,5 +129,35 @@ func TestUnsetEnvIsProduction(t *testing.T) {
 	t.Setenv("ZIFLO_DATABASE_URL", "")
 	if err := LoadConfig().Validate(); err == nil {
 		t.Fatal("unset ZIFLO_ENV must be treated as production")
+	}
+}
+
+// Pure BYOK: a deployed instance must never carry a platform key.
+func TestProductionRefusesPlatformGeminiKey(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("GEMINI_API_KEY", "AIzaTESTONLYPLACEHOLDER000000")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("production with GEMINI_API_KEY set must refuse startup (pure BYOK)")
+	}
+}
+
+// Per-user keys cannot be sealed without a KEK, so a deploy without one is
+// unusable: refuse at startup rather than fail every decrypt at runtime.
+func TestProductionRequiresKeyEncryptionKey(t *testing.T) {
+	prodEnv(t)
+	t.Setenv("ZIFLO_KEY_ENCRYPTION_KEY", "")
+	if err := LoadConfig().Validate(); err == nil {
+		t.Fatal("production without ZIFLO_KEY_ENCRYPTION_KEY must refuse startup")
+	}
+}
+
+// Dev keeps the platform key as a convenience, so the BYOK gate must not
+// make local development impossible.
+func TestDevAllowsPlatformKey(t *testing.T) {
+	t.Setenv("ZIFLO_ENV", "dev")
+	t.Setenv("GEMINI_API_KEY", "AIzaTESTONLYPLACEHOLDER000000")
+	t.Setenv("ZIFLO_KEY_ENCRYPTION_KEY", "")
+	if err := LoadConfig().Validate(); err != nil {
+		t.Fatalf("dev must accept a platform key: %v", err)
 	}
 }

@@ -169,6 +169,21 @@ type Config struct {
 	// (cmd/seed). Required in the environment — never committed. Env
 	// ZIFLO_SEED_PASSWORD.
 	SeedPassword string
+
+	// --- BYOK: per-user credentials ------------------------------------------
+	// Pure BYOK: GeminiAPIKey above is a development-only convenience and is
+	// never used for a browser call. Production refuses to start with a
+	// platform key set, so no deploy can silently spend the operator's quota.
+	// KeyEncryptionKey is the base64 AES-256 KEK that seals each user key at
+	// rest (internal/auth/secretbox.go). Required outside dev; a malformed
+	// value halts startup in every environment. Env ZIFLO_KEY_ENCRYPTION_KEY.
+	KeyEncryptionKey string
+	// StaticDir, when set, is the directory holding the pre-rendered Nuxt
+	// build (".output/public"). The Go server then serves the SPA alongside
+	// the API on one origin, so the session cookie and /ws/live stay
+	// same-origin. Empty serves the API only (dev uses the Nuxt dev server).
+	// Env ZIFLO_STATIC_DIR.
+	StaticDir string
 }
 
 func LoadConfig() *Config {
@@ -267,6 +282,8 @@ func LoadConfig() *Config {
 		TrustedProxyCIDR:     strings.TrimSpace(os.Getenv("ZIFLO_TRUSTED_PROXY_CIDR")),
 		AllowNoOrigin:        boolEnv("ZIFLO_ALLOW_NO_ORIGIN"),
 		SeedPassword:         os.Getenv("ZIFLO_SEED_PASSWORD"),
+		KeyEncryptionKey:     strings.TrimSpace(os.Getenv("ZIFLO_KEY_ENCRYPTION_KEY")),
+		StaticDir:            strings.TrimSpace(os.Getenv("ZIFLO_STATIC_DIR")),
 	}
 }
 
@@ -312,8 +329,19 @@ func (c *Config) Validate() error {
 	if _, err := c.TrustedProxies(); err != nil {
 		return fmt.Errorf("config: invalid ZIFLO_TRUSTED_PROXY_CIDR: %w", err)
 	}
+	// The KEK is validated at startup by cmd/server (auth.ValidateKeyEncryptionKey).
+	// config cannot import auth: auth -> session -> config would cycle.
 	if c.Env == "dev" {
 		return nil
+	}
+	// Pure BYOK: a deployed instance must not carry a platform credential.
+	// Startup refuses one so an operator cannot accidentally serve calls on
+	// their own quota after flipping BYOK on.
+	if c.GeminiAPIKey != "" {
+		return fmt.Errorf("config: GEMINI_API_KEY must not be set outside dev (pure BYOK: each user supplies their own key)")
+	}
+	if c.KeyEncryptionKey == "" {
+		return fmt.Errorf("config: ZIFLO_KEY_ENCRYPTION_KEY is required outside dev")
 	}
 	if c.DatabaseURL == "" {
 		return fmt.Errorf("config: ZIFLO_DATABASE_URL is required outside dev")
@@ -675,4 +703,12 @@ func intEnv(key string, def, min, max int) int {
 		return def
 	}
 	return n
+}
+
+// LimiterConfig projects the token-budget knobs onto the values internal/gemini
+// consumes. It exists so the server can build one process-wide limiter from
+// configuration without importing the session package (which would cycle).
+// Every field is already defaulted by LoadConfig, so no re-defaulting happens.
+func (c *Config) LimiterConfig() (tpmCeiling, safetyPct, minSpacingMs, v2BudgetPct, v2MaxConcurrent int) {
+	return c.TPMCeiling, c.TPMSafetyPct, c.TPMMinSpacingMs, c.V2BudgetPct, c.V2MaxConcurrent
 }
