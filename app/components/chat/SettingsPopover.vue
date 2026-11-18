@@ -11,6 +11,7 @@ import {
 } from '~/utils/authStorage'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
+import ApiKeyPanel from '~/components/settings/ApiKeyPanel.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -220,6 +221,9 @@ const selectClass =
           }}
         </p>
       </div>
+
+      <!-- BYOK: the user's own Gemini key gates every call. -->
+      <ApiKeyPanel v-if="!props.minimal" />
 
       <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
 
