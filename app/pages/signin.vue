@@ -17,14 +17,8 @@ const initialTab = computed(() => (route.query.tab === 'register' ? 'register' :
 // every other query param (linked_password_cleared, view, ...) survives.
 const router = useRouter()
 onMounted(() => {
-  if (!import.meta.client) return
-  watchEffect(
-    () => {
-      if (pending.value || route.query.tab === undefined) return
-      router.replace({ query: { ...route.query, tab: undefined } })
-    },
-    { flush: 'post' }
-  )
+  if (!import.meta.client || route.query.tab === undefined) return
+  router.replace({ query: { ...route.query, tab: undefined } })
 })
 </script>
 

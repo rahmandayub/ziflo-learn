@@ -31,5 +31,15 @@ import { t } from '~/utils/i18n'
     <div class="w-full mt-2 bg-coral-soft text-ink border border-coral/30 rounded-xl px-3 py-2 text-sm">
       <span class="font-semibold text-coral mr-1.5">✎</span>{{ t('landing.mockup.correction') }}
     </div>
+
+    <!-- Two topic chips, echoing the starters a signed-in learner sees. -->
+    <div class="flex items-center gap-2 mt-3">
+      <span class="bg-surface-soft border border-border rounded-full px-3 py-1.5 text-xs text-ink-muted">
+        {{ t('landing.mockup.topic1') }}
+      </span>
+      <span class="bg-surface-soft border border-border rounded-full px-3 py-1.5 text-xs text-ink-muted">
+        {{ t('landing.mockup.topic2') }}
+      </span>
+    </div>
   </div>
 </template>

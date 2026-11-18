@@ -167,6 +167,8 @@ const en: Messages = {
   'landing.value.progress.body': 'Every correction is kept, so you can revisit what tripped you up.',
   'landing.mockup.userLine': 'I go to cafe yesterday',
   'landing.mockup.correction': 'I went to the café yesterday',
+  'landing.mockup.topic1': 'Order coffee',
+  'landing.mockup.topic2': 'Travel plans',
   'landing.mockup.alt':
     'Example exchange: a learner says "I go to cafe yesterday" and Kai shows the corrected sentence "I went to the café yesterday".',
   'landing.footer': 'Ziflo · Practice English out loud with Kai.',

@@ -42,6 +42,8 @@ test('the Kai mockup is decorative and not clickable', () => {
   assert.match(code, /aria-hidden/, 'the mockup must be hidden from assistive tech')
   assert.doesNotMatch(code, /<button|<a\s|<NuxtLink/, 'the mockup carries no actions')
   assert.match(code, /landing\.mockup\./, 'sample text must come from i18n')
+  assert.match(code, /landing\.mockup\.topic1/, 'the mockup must show a first topic chip')
+  assert.match(code, /landing\.mockup\.topic2/, 'the mockup must show a second topic chip')
 })
 
 test('every landing string is present', () => {
@@ -59,6 +61,8 @@ test('every landing string is present', () => {
     'landing.value.progress.body',
     'landing.mockup.userLine',
     'landing.mockup.correction',
+    'landing.mockup.topic1',
+    'landing.mockup.topic2',
     'landing.mockup.alt',
     'landing.footer',
   ]) {
