@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 test('AuthView renders login/register tabs and the Google button', () => {
-  const code = readFileSync('app/components/chat/AuthView.vue', 'utf8')
+  const code = readFileSync('app/components/auth/AuthView.vue', 'utf8')
   assert.match(code, /useAuth/, 'AuthView must drive the auth composable')
   assert.match(code, /tab/i, 'AuthView must offer login/register tabs')
   assert.match(code, /login|sign in/i, 'AuthView must render a login form')
@@ -13,16 +13,49 @@ test('AuthView renders login/register tabs and the Google button', () => {
   assert.match(code, /from '~\/utils\/i18n'/, 'auth copy must come from the i18n catalogue')
   assert.match(code, /@submit|@click/, 'AuthView must wire its submit handlers')
   assert.doesNotMatch(code, /defineEmits/, 'AuthView emits nothing')
+  assert.match(code, /initialTab/, 'AuthView must accept a display-only initial tab')
+  assert.match(code, /initialTab:\s*'login'/, 'the default tab must be login')
+  assert.match(code, /ref<[^>]*>\(props\.initialTab\)/, 'the prop may only seed the active tab')
 })
 
-test('ChatPage blocks startCall until auth state is ready', () => {
-  const code = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
-  assert.match(code, /useAuth/, 'ChatPage must read the auth state')
-  assert.match(code, /AuthView/, 'ChatPage must render AuthView when logged out')
-  assert.match(code, /state\.value !== 'ready'/, 'startCall must be guarded by the ready state')
-  assert.match(code, /animate-spin|spinner|Loading/i, 'a spinner must show while auth is loading')
-  assert.match(code, /v-if="auth\.state\.value === 'loading'"/, 'loading gate must render the spinner')
-  assert.match(code, /v-else-if="auth\.state\.value === 'loggedOut'"/, 'loggedOut gate must render AuthView')
+test('the signin page renders AuthView and honours ?tab=register', () => {
+  const code = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(code, /AuthView/, 'the signin page must render the auth component')
+  assert.match(code, /tab/, 'the signin page must read the tab display hint')
+  assert.match(code, /'register'/, 'the register hint must map to the register tab')
+  assert.match(code, /from '~\/utils\/i18n'|useAuthRouteGuard/, 'the signin page must stay inside the app conventions')
+})
+
+test('the signin page strips the spent ?tab hint so Back cannot reseed it', () => {
+  const code = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(code, /router\.replace\(/, 'the signin page must rewrite the URL in place')
+  assert.match(
+    code,
+    /query:\s*\{[^}]*\.\.\.route\.query[^}]*tab:\s*undefined/,
+    'only tab is stripped; the other query params must survive'
+  )
+  assert.match(
+    code,
+    /import\.meta\.client/,
+    'the rewrite is client-only and must not run during SSR'
+  )
+  assert.doesNotMatch(
+    code,
+    /watch\(/,
+    'no watcher may reseed AuthView\'s tab from the prop'
+  )
+})
+
+test('auth is gated by routes, not by ChatPage', () => {
+  const chatPage = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
+  assert.doesNotMatch(chatPage, /AuthView/, 'ChatPage must not render the auth form any more')
+  assert.match(chatPage, /state\.value !== 'ready'/, 'startCall must stay guarded by the ready state')
+  assert.match(chatPage, /loginRequired/, 'a 401 pre-flight must still raise the login signal')
+  const appPage = readFileSync('app/pages/app.vue', 'utf8')
+  assert.match(appPage, /ChatPage/, 'the app page must render ChatPage')
+  assert.match(appPage, /useAuthRouteGuard\('ready'\)/, 'the app page must require a session')
+  const signin = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(signin, /useAuthRouteGuard\('loggedOut'\)/, 'the signin page must bounce signed-in users to /app')
 })
 
 test('linked_password_cleared=1 shows the notice once and strips the query', async () => {

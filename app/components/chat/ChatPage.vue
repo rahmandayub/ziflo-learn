@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import WelcomeView from './WelcomeView.vue'
-import AuthView from './AuthView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
 import DesktopSidePanel from './DesktopSidePanel.vue'
@@ -320,22 +319,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
     class="w-full flex-1 flex flex-col overflow-hidden h-full"
   >
     <div
-      v-if="auth.state.value === 'loading'"
-      class="w-full flex-1 h-full flex flex-col items-center justify-center gap-3"
-      role="status"
-      aria-live="polite"
-    >
-      <span
-        class="animate-spin w-9 h-9 rounded-full border-2 border-border border-t-coral"
-        aria-hidden="true"
-      ></span>
-      <p class="text-sm text-ink-muted">Loading…</p>
-    </div>
-
-    <AuthView v-else-if="auth.state.value === 'loggedOut'" />
-
-    <template v-else>
-    <div
       v-if="auth.notice.value"
       role="status"
       class="w-full shrink-0 mx-auto max-w-[720px] px-4 sm:px-6 pt-2"
@@ -545,7 +528,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
           </div>
         </div>
       </div>
-    </template>
     </template>
   </main>
 </template>

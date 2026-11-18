@@ -346,7 +346,8 @@ func (o *OAuth) loggedInUser(r *http.Request) (userID uuid.UUID, ok bool) {
 // Start creates a server-side one-time state entry (PKCE verifier + nonce +
 // return enum + starting user), sets the state-only cookie, and redirects to
 // Google's consent screen. `return` is a fixed enum (delete-account), never
-// a path: the SPA has no router and there is no open-redirect surface.
+// a path the client chooses: the callback maps it to a known query hint, so
+// there is no open-redirect surface.
 func (o *OAuth) Start(w http.ResponseWriter, r *http.Request) {
 	if !o.Configured() {
 		oauthError(w, http.StatusServiceUnavailable, "oauth_not_configured", "google sign-in is not configured")
@@ -503,7 +504,7 @@ func (o *OAuth) clearStateCookie(w http.ResponseWriter) {
 // Callback completes the Google flow: it requires cookie state == query
 // state, consumes the one-time entry, exchanges the code with the stored
 // PKCE verifier, verifies the ID token, creates/links the user, mints a
-// session, and redirects to / with the entry's enum as a query hint.
+// session, and redirects to /app with the entry's enum as a query hint.
 func (o *OAuth) Callback(w http.ResponseWriter, r *http.Request) {
 	if !o.Configured() {
 		oauthError(w, http.StatusServiceUnavailable, "oauth_not_configured", "google sign-in is not configured")
@@ -589,7 +590,7 @@ func (o *OAuth) Callback(w http.ResponseWriter, r *http.Request) {
 		// delete-account view must not open for the wrong account.
 		params.Set("reauth_mismatch", "1")
 	}
-	loc := "/"
+	loc := "/app"
 	if len(params) > 0 {
 		loc += "?" + params.Encode()
 	}

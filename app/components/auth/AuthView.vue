@@ -5,7 +5,12 @@ import { t } from '~/utils/i18n'
 
 const auth = useAuth()
 
-const activeTab = ref<'login' | 'register'>('login')
+// Display-only hint (e.g. `?tab=register` from the landing page). It seeds the
+// starting tab once; the submit path still reads `activeTab` only.
+const props = withDefaults(defineProps<{ initialTab?: 'login' | 'register' }>(), {
+  initialTab: 'login',
+})
+const activeTab = ref<'login' | 'register'>(props.initialTab)
 const name = ref('')
 const email = ref('')
 const password = ref('')

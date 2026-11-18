@@ -289,7 +289,7 @@ test('PTT turn is voice-gated: pressing without speaking leaves no bubble and se
 
 test('TopNav fuses tutor session identity and in-call hang up button', () => {
   const topNavContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
-  const appContent = readFileSync('app/app.vue', 'utf8')
+  const appContent = readFileSync('app/pages/app.vue', 'utf8')
 
   // TopNav defines in-call props
   assert.match(
@@ -383,7 +383,7 @@ test('WelcomeView streamlines into ambient hero matching design reference', () =
 test('TopNav and WelcomeView implement Ziflo branding and desktop balance', () => {
   const topNavContent = readFileSync('app/components/chat/TopNav.vue', 'utf8')
   const welcomeContent = readFileSync('app/components/chat/WelcomeView.vue', 'utf8')
-  const appContent = readFileSync('app/app.vue', 'utf8')
+  const appContent = readFileSync('app/pages/app.vue', 'utf8')
 
   // app.vue gates TopNav with !isInitialWelcome so Welcome view is clean
   assert.match(

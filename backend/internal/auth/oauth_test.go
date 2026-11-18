@@ -459,3 +459,32 @@ func TestGoogleRoutesUnconfiguredReturn503(t *testing.T) {
 		t.Fatalf("unconfigured callback code = %q, want oauth_not_configured", got)
 	}
 }
+
+func TestCallbackRedirectsToAppRoute(t *testing.T) {
+	ctx := context.Background()
+	s, o := testOAuth(t, func(o *OAuth) {
+		o.Verify = func(ctx context.Context, raw, nonce string) (GoogleClaims, error) {
+			return GoogleClaims{
+				Sub: "google-sub-approute", Email: "approute@example.com",
+				EmailVerified: true, Name: "App Route User", Nonce: nonce,
+			}, nil
+		}
+	})
+	hash, err := HashPassword("correct horse battery staple")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if _, err := s.CreateUser(ctx, "approute@example.com", hash, "App Route User"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	rr := doOAuthStart(t, o, "", nil)
+	stateCookie := oauthStateCookieFrom(t, rr)
+	cb := doOAuthCallback(t, o, "?state="+stateCookie.Value+"&code=c", stateCookie)
+	if cb.Code != http.StatusFound {
+		t.Fatalf("callback = %d, want 302 (body %q)", cb.Code, cb.Body.String())
+	}
+	loc := cb.Result().Header.Get("Location")
+	if !strings.HasPrefix(loc, "/app") {
+		t.Fatalf("callback redirect %q must land on the app route, not the landing page", loc)
+	}
+}

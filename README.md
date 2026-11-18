@@ -55,6 +55,9 @@ On top of `GEMINI_API_KEY`, the auth/session layer adds (all documented in
 - `ZIFLO_REGISTER_PER_IP_PER_HOUR`, `ZIFLO_TRUSTED_PROXY_CIDR`,
   `ZIFLO_ALLOW_NO_ORIGIN` — rate limiting / proxy / test-escape controls.
 
+On the frontend, signed-out visitors land on `/`, the auth form lives at
+`/signin`, and the app lives at `/app`; `/auth/*` remains the backend API prefix.
+
 ### Seeded dev users
 
 `make seed` idempotently creates:
