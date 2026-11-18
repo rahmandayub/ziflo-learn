@@ -26,6 +26,26 @@ test('the signin page renders AuthView and honours ?tab=register', () => {
   assert.match(code, /from '~\/utils\/i18n'|useAuthRouteGuard/, 'the signin page must stay inside the app conventions')
 })
 
+test('the signin page strips the spent ?tab hint so Back cannot reseed it', () => {
+  const code = readFileSync('app/pages/signin.vue', 'utf8')
+  assert.match(code, /router\.replace\(/, 'the signin page must rewrite the URL in place')
+  assert.match(
+    code,
+    /query:\s*\{[^}]*\.\.\.route\.query[^}]*tab:\s*undefined/,
+    'only tab is stripped; the other query params must survive'
+  )
+  assert.match(
+    code,
+    /import\.meta\.client/,
+    'the rewrite is client-only and must not run during SSR'
+  )
+  assert.doesNotMatch(
+    code,
+    /watch\(/,
+    'no watcher may reseed AuthView\'s tab from the prop'
+  )
+})
+
 test('auth is gated by routes, not by ChatPage', () => {
   const chatPage = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
   assert.doesNotMatch(chatPage, /AuthView/, 'ChatPage must not render the auth form any more')

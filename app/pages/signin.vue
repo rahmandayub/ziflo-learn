@@ -10,6 +10,22 @@ const { pending } = useAuthRouteGuard('loggedOut')
 // (including no query) opens login. AuthView still owns every tab change.
 const route = useRoute()
 const initialTab = computed(() => (route.query.tab === 'register' ? 'register' : 'login'))
+
+// The hint is spent once AuthView has been seeded with it, so drop `tab` from
+// the URL in place: Back then returns to the landing page instead of replaying
+// a `?tab=register` that no longer describes the visible tab. Only `tab` goes;
+// every other query param (linked_password_cleared, view, ...) survives.
+const router = useRouter()
+onMounted(() => {
+  if (!import.meta.client) return
+  watchEffect(
+    () => {
+      if (pending.value || route.query.tab === undefined) return
+      router.replace({ query: { ...route.query, tab: undefined } })
+    },
+    { flush: 'post' }
+  )
+})
 </script>
 
 <template>
