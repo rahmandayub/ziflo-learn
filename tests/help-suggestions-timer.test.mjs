@@ -132,10 +132,12 @@ test('useHelpSuggestions falls back to local suggestions when turnSuggestions is
 test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and Give me more time button', async () => {
   const fs = await import('node:fs')
   const content = fs.readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf-8')
+  const page = fs.readFileSync('app/components/chat/ChatPage.vue', 'utf-8')
 
-  // Max height limit on mobile (Tahap1 compact: 28vh, legacy 35vh both ok) + 24px gap from mic
-  assert.match(content, /max-h-\[28vh\]|max-h-\[35vh\]/, 'Help panel must cap height with internal scroll')
-  assert.match(content, /mb-6/, 'Hint panel must keep >=24px spacing from mic')
+  // Height cap now lives on the mobile hint sheet (peek/half/full stops);
+  // the sheet body scrolls internally. Desktop keeps the classic panel.
+  assert.match(page, /hintMaxHeight/, 'Hint sheet must cap height via its stops')
+  assert.match(page, /overflow-y-auto/, 'Hint sheet body must scroll internally')
 
   // Stage labels: Stage 1 = Hint, Stage 2 = Start with…, Stage 3 = Try saying…
   assert.match(content, /Hint/, 'Stage 1 must be labeled Hint')

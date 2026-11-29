@@ -141,6 +141,58 @@ const sheetDragging = ref(false)
 const sheetCloseBtn = ref<HTMLButtonElement | null>(null)
 const sheetTriggerBtn = ref<HTMLButtonElement | null>(null)
 
+// Hint sheet: twin of the notes sheet (<xl only). Minimal pill in the live
+// view; the full suggestions live here. Mutually exclusive with notes.
+const showHintSheet = ref(false)
+const hintStop = ref<SheetStop>('half')
+const hintDragY = ref(0)
+const hintDragging = ref(false)
+const hintCloseBtn = ref<HTMLButtonElement | null>(null)
+
+let hintDragStartY: number | null = null
+let hintDragLastY: number | null = null
+
+const onHintDragStart = (e: TouchEvent) => {
+  const t = e.touches[0]
+  hintDragStartY = t ? t.clientY : null
+  hintDragLastY = hintDragStartY
+  hintDragging.value = true
+  hintDragY.value = 0
+}
+const onHintDragMove = (e: TouchEvent) => {
+  if (hintDragStartY === null) return
+  const t = e.touches[0]
+  if (!t) return
+  hintDragLastY = t.clientY
+  hintDragY.value = Math.max(0, Math.min(600, t.clientY - hintDragStartY))
+}
+const snapHintSheet = () => {
+  if (!hintDragging.value) return
+  hintDragging.value = false
+  const dy = hintDragY.value
+  const startY = hintDragStartY ?? 0
+  const lastY = hintDragLastY ?? startY
+  const velocity = lastY - startY
+  hintDragY.value = 0
+  hintDragStartY = null
+  hintDragLastY = null
+  if (dy > 220 || (dy > 40 && velocity > 30)) {
+    if (hintStop.value === 'full') hintStop.value = 'half'
+    else if (hintStop.value === 'half') hintStop.value = 'peek'
+    else closeHintSheet()
+    return
+  }
+  if (dy < 24) return
+  if (hintStop.value === 'peek' && dy > 80) {
+    closeHintSheet()
+  }
+}
+
+const hintBackdropOpacity = computed(() => (hintStop.value === 'peek' ? 0 : 1))
+const hintMaxHeight = computed(() =>
+  hintStop.value === 'full' ? 'max-h-[85dvh]' : hintStop.value === 'half' ? 'max-h-[50dvh]' : 'max-h-[112px]'
+)
+
 // Count of notes turns for the mobile sheet header / trigger badge.
 // Same predicate as the panel's sessionCorrections (DesktopSidePanel):
 // a correction, an enhancement placeholder, or enhancement alternatives.
@@ -157,10 +209,22 @@ const mobileNotesCount = computed(
     ).length
 )
 
+const openHintSheet = (stop: SheetStop = 'half') => {
+  // One sheet at a time: the hint sheet replaces the notes sheet.
+  showMobileNotes.value = false
+  hintStop.value = stop
+  showHintSheet.value = true
+}
+
+const closeHintSheet = () => {
+  showHintSheet.value = false
+}
+
 const openMobileNotes = (stop: SheetStop = 'half') => {
   // The sheet is the deep-dive; the hint panel is the quick suggestion.
   // They never stay expanded together over the mic.
   dismissHelp()
+  showHintSheet.value = false
   sheetStop.value = stop
   showMobileNotes.value = true
   // Everything on screen is now seen.
@@ -180,10 +244,20 @@ const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.va
 // close button); closing returns it to the trigger that opened it.
 watch([showMobileNotes, sheetStop], ([open, stop]) => {
   if (typeof document === 'undefined') return
-  document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
+  if (!showHintSheet.value) document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
   if (open) {
     nextTick(() => sheetCloseBtn.value?.focus())
-  } else {
+  } else if (!showHintSheet.value) {
+    nextTick(() => sheetTriggerBtn.value?.focus())
+  }
+})
+
+watch([showHintSheet, hintStop], ([open, stop]) => {
+  if (typeof document === 'undefined') return
+  if (!showMobileNotes.value) document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
+  if (open) {
+    nextTick(() => hintCloseBtn.value?.focus())
+  } else if (!showMobileNotes.value) {
     nextTick(() => sheetTriggerBtn.value?.focus())
   }
 })
@@ -243,12 +317,13 @@ const sheetMaxHeight = computed(() =>
   sheetStop.value === 'full' ? 'max-h-[85dvh]' : sheetStop.value === 'half' ? 'max-h-[50dvh]' : 'max-h-[112px]'
 )
 
-// ESC closes the sheet. Registered once; guarded by the ref.
+// ESC closes whichever sheet is open. Registered once; guarded by the refs.
 const onSheetKeyDown = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return
-  if (!showMobileNotes.value) return
+  if (!showMobileNotes.value && !showHintSheet.value) return
   e.stopPropagation()
-  closeMobileNotes()
+  if (showHintSheet.value) closeHintSheet()
+  else closeMobileNotes()
 }
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
@@ -548,6 +623,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 
           <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens -->
           <HelpSuggestionsBar
+            mode="pill"
             v-if="status !== 'idle' && status !== 'error' && isOnline"
             :suggestions="currentSuggestions"
             :stage="currentStage"
@@ -568,7 +644,92 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @toggle-indonesian="showIndonesian = !showIndonesian"
             @play-audio="playSuggestionAudio"
             @manual-trigger="triggerHelpManually"
+            @open-sheet="openHintSheet()"
           />
+
+          <!-- Mobile Hint sheet (<xl): twin of the Live Notes sheet. The pill
+               above is the only live hint view; the full suggestions live here. -->
+          <div
+            v-if="showHintSheet"
+            class="xl:hidden fixed inset-0 z-30 bg-ink/40 hint-backdrop transition-opacity duration-300"
+            :class="hintBackdropOpacity === 0 ? 'opacity-0 pointer-events-none' : 'opacity-100'"
+            aria-hidden="true"
+            @click="closeHintSheet()"
+          ></div>
+          <div
+            v-if="showHintSheet"
+            class="hint-sheet-panel xl:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            :class="[hintMaxHeight, hintDragging ? 'transition-none' : 'transition-transform duration-[280ms] ease-[cubic-bezier(.32,.72,.35,1)]']"
+            :style="hintDragging && hintDragY > 0 ? { transform: `translateY(${hintDragY}px)` } : {}"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hint bottom sheet"
+          >
+            <div
+              class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber cursor-grab active:cursor-grabbing"
+              aria-hidden="true"
+              @touchstart="onHintDragStart"
+              @touchmove="onHintDragMove"
+              @touchend="snapHintSheet"
+              @touchcancel="snapHintSheet"
+            >
+              <span class="h-1.5 w-12 rounded-full bg-border"></span>
+            </div>
+            <div
+              class="shrink-0 px-4 pb-2 pt-1 flex items-center justify-between border-b border-border/60"
+              @touchstart="onHintDragStart"
+              @touchmove="onHintDragMove"
+              @touchend="snapHintSheet"
+              @touchcancel="snapHintSheet"
+            >
+              <button
+                type="button"
+                class="text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
+                :aria-label="hintStop === 'full' ? 'Minimize Hint' : 'Expand Hint'"
+                @click="hintStop = hintStop === 'full' ? 'half' : hintStop === 'half' ? 'peek' : 'half'"
+              >
+                💡 Hint ({{ currentStage }}/3)
+              </button>
+              <button
+                ref="hintCloseBtn"
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                aria-label="Close Hint"
+                @click="closeHintSheet()"
+              >
+                <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+            <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
+              <HelpSuggestionsBar
+                mode="detail"
+                v-if="status !== 'idle' && status !== 'error' && isOnline"
+                :suggestions="currentSuggestions"
+                :stage="currentStage"
+                :is-visible="isHelpVisible"
+                :is-requesting="isRequesting"
+                :user-level="userLevel"
+                :try-without-help="tryWithoutHelp"
+                :active-read-text="activeSuggestionToRead"
+                :active-read-translation="activeSuggestionTranslation"
+                :show-indonesian="showIndonesian"
+                :screen-state="screenState"
+                :hints-remaining="hintsRemaining"
+                :hints-exhausted="hintsExhausted"
+                @select-suggestion="selectSuggestionToRead"
+                @advance-stage="advanceStage"
+                @dismiss="dismissHelp"
+                @toggle-try-without-help="toggleTryWithoutHelp"
+                @toggle-indonesian="showIndonesian = !showIndonesian"
+                @play-audio="playSuggestionAudio"
+                @manual-trigger="triggerHelpManually"
+                @open-sheet="openHintSheet()"
+              />
+            </div>
+          </div>
 
           <!-- Voice-First Bottom Controls Footer -->
           <footer class="w-full shrink-0 bg-canvas pt-1 pb-4 max-w-[700px] mx-auto">

@@ -161,3 +161,32 @@ test('live notes trigger shows count and new-correction dot', () => {
     'trigger meets the 44px touch target'
   )
 })
+
+// --- Hint sheet: minimal pill + drag twin ----------------------------------
+
+test('hint live view is a minimal pill, detail lives in the sheet', () => {
+  const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
+  assert.ok(h.includes('hint-sheet') || h.includes('hintSheet'), 'pill opens the hint sheet')
+  assert.doesNotMatch(h, /max-h-\[28vh\]/, 'inline tall hint panel is gone')
+})
+
+test('hint sheet mirrors the notes sheet stops and drag', () => {
+  const p = page()
+  assert.match(p, /hintStop/, 'hint sheet tracks its stop')
+  assert.match(p, /snapHintSheet/, 'hint sheet snaps on release')
+  assert.match(p, /hintBackdropOpacity/, 'hint sheet fades its backdrop')
+})
+
+test('opening one sheet closes the other', () => {
+  const p = page()
+  assert.match(p, /closeHintSheet/, 'hint closer exists')
+  assert.match(p, /closeMobileNotes/, 'notes closer exists')
+  const openNotes = p.match(/const openMobileNotes[\s\S]{0,400}/)
+  assert.ok(openNotes, 'openMobileNotes exists')
+  assert.ok(openNotes[0].includes('Hint') || openNotes[0].includes('hint'), 'opening notes folds the hint sheet')
+})
+
+test('hint pill meets the 44px touch target', () => {
+  const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
+  assert.ok(h.includes('min-h-[44px]'), 'hint pill meets the 44px touch target')
+})

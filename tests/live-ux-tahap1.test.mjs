@@ -29,14 +29,14 @@ test('Recording hides corrections/tips in center', () => {
   assert.match(page, /screenState/, 'ChatPage must provide screenState')
 })
 
-// Item 4: compact hint anchored above mic with 24px spacing
-test('Hint is compact button anchored above mic with spacing', () => {
+// Item 4: minimal hint pill; detail lives in the drag sheet (mobile)
+test('Hint is a minimal pill, detail lives in the sheet', () => {
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   const page = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
   const input = readFileSync('app/components/chat/InputBar.vue', 'utf8')
   const all = help + page + input
   assert.match(all, /Hint/, 'must have compact Hint button')
-  assert.match(all, /mb-6|mt-6|gap-6|24px|space.*24/, 'hint panel must keep >=24px spacing from mic (mb-6 etc)')
+  assert.match(page, /hint-sheet-panel|showHintSheet/, 'hint detail must live in a mobile sheet')
   assert.match(all, /More help/, 'must keep More help label')
   assert.match(all, /Give me more time/, 'must keep Give me more time label')
   assert.match(all, /title=.*(more|time|help)/i, 'hint actions must have tooltips')

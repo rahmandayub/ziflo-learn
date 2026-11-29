@@ -19,8 +19,11 @@ const props = withDefaults(
     // Remaining explicit Hint presses (P3.14). 0 disables the affordance.
     hintsRemaining?: number
     hintsExhausted?: boolean
+    // Render mode: 'pill' shows only the minimal pill (live view),
+    // 'detail' shows only the full suggestions + say-this card (in sheet).
+    mode?: 'pill' | 'detail'
   }>(),
-  { screenState: '', hintsRemaining: 0, hintsExhausted: false }
+  { screenState: '', hintsRemaining: 0, hintsExhausted: false, mode: 'pill' }
 )
 
 const emit = defineEmits<{
@@ -31,6 +34,8 @@ const emit = defineEmits<{
   (e: 'toggle-indonesian'): void
   (e: 'play-audio', text: string): void
   (e: 'manual-trigger'): void
+  // Minimal-pill tap: request + open the hint sheet (mobile) or zone (desktop).
+  (e: 'open-sheet'): void
 }>()
 
 const levelKey = computed(() =>
@@ -113,11 +118,12 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact hint panel anchored above mic: mb-6 keeps >=24px from mic button. Stays mounted while recording (dimmed, layout-stable) so mic-on never collapses it. -->
+    <!-- Hint detail content: rendered inside the mobile sheet (or desktop
+         popover zone). The sheet provides the chrome; this is just content. -->
     <div
       v-if="isVisible && suggestions.length > 0"
-      class="w-full max-w-[680px] mx-auto mb-6 bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 shadow-md space-y-2.5 animate-fade-in max-h-[28vh] overflow-y-auto"
-      :class="screenState === 'recording' ? 'opacity-90' : ''"
+      class="hint-sheet w-full space-y-2.5"
+      :class="mode === 'pill' ? 'hidden xl:block' : ''"
       role="region"
       aria-label="Suggested responses"
       aria-live="polite"
@@ -236,17 +242,17 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact Hint button near mic when help hidden. Shows how many explicit
-         hints are left; when the budget is spent the affordance stays visible
-         but inert, with the reason on the label. -->
+    <!-- Minimal Hint pill: the only live hint view. Tapping it opens the hint
+         sheet with the full suggestions. Shows remaining manual hints. -->
     <div
-      v-else-if="!activeReadText"
+      v-if="!activeReadText"
       class="flex items-center justify-center min-h-[30px]"
+      :class="mode === 'detail' ? 'hidden' : 'xl:hidden'"
     >
       <button
         id="hintBtn"
         type="button"
-        class="text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="min-h-[44px] text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
         :class="
           hintsExhausted
             ? 'text-ink-muted/70 bg-surface-soft border-border/60 cursor-not-allowed'
@@ -256,7 +262,7 @@ const formatSuggestionText = (text: string) => {
         :aria-disabled="hintsExhausted ? 'true' : 'false'"
         :title="hintsExhausted ? t('hint.exhaustedTitle') : t('hint.showTitle')"
         :aria-label="hintsExhausted ? t('hint.exhausted') : t('hint.show', { count: hintsRemaining })"
-        @click="emit('manual-trigger')"
+        @click="emit('manual-trigger'); emit('open-sheet')"
       >
         <span class="select-none" aria-hidden="true">💡</span>
         <span>{{ t('hint.label') }}</span>
