@@ -843,3 +843,60 @@ func TestGoAwayOldClosesBeforeReplacementSetupAndBuffersText(t *testing.T) {
 	}
 }
 
+func TestStandbyResumeFailureEmitsReconnectingThenListening(t *testing.T) {
+	sess, rec := newResumptionSession(t)
+	fakeCh := make(chan *fakeProviderClient, 2)
+	var dialCount atomic.Int32
+
+	sess.dialProvider = func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+		n := dialCount.Add(1)
+		// Attempt 1 (tok-1) and fallback Attempt 2 ("") in resumeFromStandby both fail,
+		// triggering reconnectLoopFrom(gen, 1, false). Attempt 3 succeeds.
+		if n <= 2 {
+			return nil, errors.New("transient network failure")
+		}
+		f := &fakeProviderClient{callbacks: cb}
+		fakeCh <- f
+		return f, nil
+	}
+	sess.setResumeHandle("tok-1")
+	sess.geminiMu.Lock()
+	sess.firstSetupDone = true
+	sess.providerState = providerStandby
+	sess.geminiMu.Unlock()
+
+	var turnStart gemini.ClientMessage
+	if err := json.Unmarshal([]byte(`{"type":"turn_start","turn_id":6}`), &turnStart); err != nil {
+		t.Fatal(err)
+	}
+	sess.handleClientMessage(turnStart, time.Now())
+
+	var fake2 *fakeProviderClient
+	select {
+	case fake2 = <-fakeCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for reconnectLoopFrom retry dial")
+	}
+
+	if !rec.hasStatus("reconnecting") {
+		t.Fatalf("expected status:reconnecting before retry dial, got %+v", rec.snapshot())
+	}
+
+	fake2.callbacks.OnSetupComplete()
+	waitUntil(t, time.Second, "providerActive and listening status sent", func() bool {
+		return sess.getProviderState() == providerActive && rec.hasStatus("listening")
+	})
+
+	msgs := rec.snapshot()
+	var statuses []string
+	for _, m := range msgs {
+		if m.Type == "status" {
+			statuses = append(statuses, m.Status)
+		}
+	}
+	if len(statuses) != 2 || statuses[0] != "reconnecting" || statuses[1] != "listening" {
+		t.Fatalf("expected [reconnecting listening], got %v", statuses)
+	}
+}
+
+

@@ -630,7 +630,7 @@ func (s *Session) resumeFromStandby(gen int) {
 		return
 	}
 	log.Printf("[SESSION] Standby lazy resume failed: %v (falling back to reconnectLoop)", obs.RedactSecrets(err.Error()))
-	s.reconnectLoopFrom(gen, 1, true)
+	s.reconnectLoopFrom(gen, 1, false)
 }
 
 func (s *Session) proactiveGoAwaySwap(gen int) {
