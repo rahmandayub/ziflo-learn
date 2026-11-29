@@ -27,6 +27,7 @@ logs
 # Agents
 .agents
 .claude
+.zcode
 
 # Go build outputs
 backend/server
