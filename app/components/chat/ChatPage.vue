@@ -153,10 +153,11 @@ const mobileNotesCount = computed(
     ).length
 )
 
-const openMobileNotes = () => {
+const openMobileNotes = (stop: SheetStop = 'half') => {
   // The sheet is the deep-dive; the hint panel is the quick suggestion.
   // They never stay expanded together over the mic.
   dismissHelp()
+  sheetStop.value = stop
   showMobileNotes.value = true
   // Everything on screen is now seen.
   seenNotesCount.value = mobileNotesCount.value
@@ -170,12 +171,12 @@ const closeMobileNotes = () => {
 const seenNotesCount = ref(0)
 const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.value)
 
-// Lock background scroll while the sheet is open; never leak it on
-// unmount or route change. Opening moves focus into the dialog (the close
-// button); closing returns it to the trigger that opened it.
-watch(showMobileNotes, (open) => {
+// Lock background scroll while the sheet is open past peek; never leak it
+// on unmount or route change. Opening moves focus into the dialog (the
+// close button); closing returns it to the trigger that opened it.
+watch([showMobileNotes, sheetStop], ([open, stop]) => {
   if (typeof document === 'undefined') return
-  document.body.style.overflow = open ? 'hidden' : ''
+  document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
   if (open) {
     nextTick(() => sheetCloseBtn.value?.focus())
   } else {
@@ -183,19 +184,65 @@ watch(showMobileNotes, (open) => {
   }
 })
 
-// Swipe-down on the grabber/header dismisses the sheet (touch only).
-let sheetTouchY: number | null = null
-const onSheetTouchStart = (e: TouchEvent) => {
+// --- Drag-to-minimize sheet: peek / half / full stops ----------------------
+// The sheet opens at half for a quick look (mic still visible behind the
+// backdrop fade) and at full when seeking a specific card. Dragging the
+// grabber/header follows the finger; release snaps to the nearest stop in
+// the drag direction. Below peek the sheet closes.
+type SheetStop = 'peek' | 'half' | 'full'
+const sheetStop = ref<SheetStop>('half')
+const sheetDragY = ref(0)
+const sheetDragging = ref(false)
+
+let sheetDragStartY: number | null = null
+let sheetDragLastY: number | null = null
+
+const onSheetDragStart = (e: TouchEvent) => {
   const t = e.touches[0]
-  sheetTouchY = t ? t.clientY : null
+  sheetDragStartY = t ? t.clientY : null
+  sheetDragLastY = sheetDragStartY
+  sheetDragging.value = true
+  sheetDragY.value = 0
 }
-const onSheetTouchEnd = (e: TouchEvent) => {
-  if (sheetTouchY === null) return
-  const t = e.changedTouches[0]
-  const dy = t ? t.clientY - sheetTouchY : 0
-  sheetTouchY = null
-  if (dy > 80) closeMobileNotes()
+const onSheetDragMove = (e: TouchEvent) => {
+  if (sheetDragStartY === null) return
+  const t = e.touches[0]
+  if (!t) return
+  sheetDragLastY = t.clientY
+  // Only downward drag moves the sheet; upward drag stays pinned (the body
+  // scrolls instead). Clamp so the sheet never flies off-screen.
+  sheetDragY.value = Math.max(0, Math.min(600, t.clientY - sheetDragStartY))
 }
+const snapSheet = () => {
+  if (!sheetDragging.value) return
+  sheetDragging.value = false
+  const dy = sheetDragY.value
+  const startY = sheetDragStartY ?? 0
+  const lastY = sheetDragLastY ?? startY
+  const velocity = lastY - startY
+  sheetDragY.value = 0
+  sheetDragStartY = null
+  sheetDragLastY = null
+  // Fast flick down always minimizes one stop; slow drag snaps by distance.
+  if (dy > 220 || (dy > 40 && velocity > 30)) {
+    if (sheetStop.value === 'full') sheetStop.value = 'half'
+    else if (sheetStop.value === 'half') sheetStop.value = 'peek'
+    else closeMobileNotes()
+    return
+  }
+  if (dy < 24) return
+  // Medium drag from peek closes; from half/full settles back.
+  if (sheetStop.value === 'peek' && dy > 80) {
+    closeMobileNotes()
+  }
+}
+
+// Fraction 0 (peek) → 1 (half+) drives the backdrop fade. Full shares the
+// half backdrop so reading stays focused.
+const sheetBackdropOpacity = computed(() => (sheetStop.value === 'peek' ? 0 : 1))
+const sheetMaxHeight = computed(() =>
+  sheetStop.value === 'full' ? 'max-h-[85dvh]' : sheetStop.value === 'half' ? 'max-h-[50dvh]' : 'max-h-[112px]'
+)
 
 // ESC closes the sheet. Registered once; guarded by the ref.
 const onSheetKeyDown = (e: KeyboardEvent) => {
@@ -217,7 +264,7 @@ const onSeekCorrection = (id: number) => {
   // On mobile the notes live in a bottom sheet; open it so the seek has a
   // visible destination instead of scrolling to a card that is not mounted.
   if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1280px)').matches) {
-    openMobileNotes()
+    openMobileNotes('full')
   }
   if (typeof document === 'undefined') return
   nextTick(() => {
@@ -577,37 +624,49 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @hover-correction="onHoverCorrection"
           />
         </div>
-        <!-- Mobile bottom sheet for Live Notes (<xl): a true modal docked to
-             the bottom edge, with backdrop + grabber + sticky header. -->
+        <!-- Mobile bottom sheet for Live Notes (<xl): drag-to-minimize with
+             peek / half / full stops, backdrop fade, sticky header. -->
         <div
           v-if="showMobileNotes"
-          class="xl:hidden fixed inset-0 z-30 bg-ink/40 backdrop"
+          class="xl:hidden fixed inset-0 z-30 bg-ink/40 backdrop transition-opacity duration-300"
+          :class="sheetBackdropOpacity === 0 ? 'opacity-0 pointer-events-none' : 'opacity-100'"
           aria-hidden="true"
           @click="closeMobileNotes()"
         ></div>
         <div
           v-if="showMobileNotes"
-          class="xl:hidden fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          class="sheet-panel xl:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          :class="[sheetMaxHeight, sheetDragging ? 'transition-none' : 'transition-transform duration-[280ms] ease-[cubic-bezier(.32,.72,.35,1)]']"
+          :style="sheetDragging && sheetDragY > 0 ? { transform: `translateY(${sheetDragY}px)` } : {}"
           role="dialog"
           aria-modal="true"
           aria-label="Live Notes bottom sheet"
         >
           <div
-            class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber"
+            class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber cursor-grab active:cursor-grabbing"
             aria-hidden="true"
-            @touchstart="onSheetTouchStart"
-            @touchend="onSheetTouchEnd"
+            @touchstart="onSheetDragStart"
+            @touchmove="onSheetDragMove"
+            @touchend="snapSheet"
+            @touchcancel="snapSheet"
           >
             <span class="h-1.5 w-12 rounded-full bg-border"></span>
           </div>
           <div
             class="shrink-0 px-4 pb-2 pt-1 flex items-center justify-between border-b border-border/60"
-            @touchstart="onSheetTouchStart"
-            @touchend="onSheetTouchEnd"
+            @touchstart="onSheetDragStart"
+            @touchmove="onSheetDragMove"
+            @touchend="snapSheet"
+            @touchcancel="snapSheet"
           >
-            <p class="text-xs font-bold uppercase tracking-wider text-ink">
+            <button
+              type="button"
+              class="text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
+              :aria-label="sheetStop === 'full' ? 'Minimize Live Notes' : 'Expand Live Notes'"
+              @click="sheetStop = sheetStop === 'full' ? 'half' : sheetStop === 'half' ? 'peek' : 'half'"
+            >
               📝 Live Notes ({{ mobileNotesCount }})
-            </p>
+            </button>
             <button
               ref="sheetCloseBtn"
               type="button"
@@ -657,6 +716,13 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 @media (min-width: 1920px) {
   .chat-column {
     max-width: 860px;
+  }
+}
+
+/* Reduced motion: sheet snaps instantly, no spring. */
+@media (prefers-reduced-motion: reduce) {
+  .sheet-panel {
+    transition: none !important;
   }
 }
 </style>

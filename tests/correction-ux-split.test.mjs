@@ -18,10 +18,13 @@ test('chat bubble shows the sentence and a chip; panel shows the corrected sente
   const c = chat()
   // Bubble: original sentence only, with marked errors and a count chip.
   // The corrected sentence may appear inline, but only inside the collapsed-by-
-  // default peek block (isPeekOpen / expandedPeekId / notes.better).
+  // default peek block (isPeekOpen / expandedPeekId): the fixed sentence
+  // itself is the link, with no label above it.
   assert.match(c, /getCorrectionSegments\(msg\)\.originalSegments/, 'bubble renders the learner sentence')
   assert.match(c, /isPeekOpen|expandedPeekId/, 'inline correction lives behind a peek toggle')
-  assert.match(c, /notes\.better/, 'peek labels the corrected sentence via i18n')
+  assert.doesNotMatch(c, /notes\.better/, 'peek has no BETTER label')
+  assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
+  assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
   assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
   assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
 
@@ -31,10 +34,10 @@ test('chat bubble shows the sentence and a chip; panel shows the corrected sente
   assert.match(p, /notes\.why/, 'panel owns the explanation')
 })
 
-test('the bubble chip names a count, not the category alone', () => {
+test('the bubble chip is quiet: count only, no category', () => {
   const c = chat()
-  assert.match(c, /correctionCountLabel\(correctionCount\(msg\)\)/, 'chip shows how many corrections exist')
-  assert.match(c, /formatCategoryChip\(msg\)/, 'chip also names the category')
+  assert.match(c, /fixCountLabel/, 'chip shows the short fix label')
+  assert.doesNotMatch(c, /formatCategoryChip\(msg\)/, 'chip does not name the category')
 })
 
 // --- P1: cross-highlight ---------------------------------------------------

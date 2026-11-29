@@ -5,15 +5,15 @@ import { readFileSync } from 'node:fs'
 test('Correction bubble is a light indicator: marked sentence plus a count chip', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
-  // The bubble marks the wrong words in the learner's sentence and shows how
-  // many corrections exist. The corrected sentence may appear inline, but only
-  // inside the collapsed-by-default peek (BETTER + detail link); the rule and
-  // examples still live in Live Notes only.
+  // The bubble marks the wrong words in the learner's sentence and shows a
+  // quiet fix chip. The corrected sentence may appear inline, but only
+  // inside the collapsed-by-default peek (fixed sentence as link); the rule
+  // and examples still live in Live Notes only.
   assert.match(content, /correction-mark/, 'Wrong words must be marked inline')
-  assert.match(content, /correctionCountLabel/, 'Bubble must show a correction count chip')
+  assert.match(content, /fixCountLabel/, 'Bubble shows the short fix label')
   assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
   assert.match(content, /isPeekOpen|expandedPeekId/, 'Corrected sentence lives behind a peek toggle')
-  assert.match(content, /notes\.better/, 'Peek labels the corrected sentence via i18n')
+  assert.doesNotMatch(content, /notes\.better/, 'Peek has no BETTER label')
   assert.doesNotMatch(
     content,
     /getRule\(/,

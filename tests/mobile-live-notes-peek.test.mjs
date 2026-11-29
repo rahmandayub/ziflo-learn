@@ -7,15 +7,14 @@ import { readFileSync } from 'node:fs'
 const chat = () => readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 const page = () => readFileSync('app/components/chat/ChatPage.vue', 'utf8')
 
-test('bubble peek shows BETTER inline, collapsed by default', () => {
+test('bubble peek shows the fixed sentence inline, collapsed by default', () => {
   const c = chat()
   assert.match(c, /expandedPeekId/, 'bubble tracks which peek is open')
   assert.match(c, /togglePeek|isPeekOpen/, 'bubble can toggle the peek')
-  assert.match(c, /notes\.better/, 'peek shows the BETTER label inline via i18n')
   assert.match(c, /correctedSegments/, 'peek renders the corrected sentence')
   assert.match(c, /aria-expanded/, 'peek toggle exposes expanded state')
-  assert.match(c, /notes\.detailLink/, 'peek links to the full notes detail via i18n')
-  assert.match(c, /emit\('seek-correction', msg\.id\)/, 'detail link seeks the correction')
+  assert.doesNotMatch(c, /notes\.better/, 'peek has no BETTER label')
+  assert.match(c, /emit\('seek-correction', msg\.id\)/, 'fixed sentence seeks the correction')
 })
 
 test('bubble correction stays visible while hint panel is open', () => {
@@ -83,8 +82,19 @@ test('sheet header count matches the cards the panel shows', () => {
 test('bubble peek copy uses i18n keys, not hardcoded English', () => {
   const c = chat()
   assert.doesNotMatch(c, />BETTER</, 'peek label is not hardcoded')
-  assert.match(c, /notes\.better/, 'peek label uses the notes.better key')
-  assert.doesNotMatch(c, /Detail in Live Notes >/, 'detail link is not hardcoded')
+  assert.match(c, /fixCountLabel/, 'peek uses the short fix label via i18n')
+  assert.doesNotMatch(c, /Detail in Live Notes/, 'detail link is not hardcoded')
+})
+
+// --- Drag-to-minimize 3-stop sheet + quiet bubble ---------------------------
+
+test('sheet supports peek/half/full stops with drag snapping', () => {
+  const p = page()
+  assert.match(p, /sheetStop/, 'sheet tracks its stop (peek/half/full)')
+  assert.match(p, /sheetTranslateY|sheetDragY/, 'sheet follows the drag offset')
+  assert.match(p, /snapSheet|snapToStop/, 'sheet snaps to the nearest stop on release')
+  assert.match(p, /cubic-bezier|spring|transition/, 'sheet animates with a spring easing')
+  assert.match(p, /sheetBackdropOpacity|backdropOpacity/, 'backdrop fades with the sheet fraction')
 })
 
 test('dialog sheet moves and restores focus', () => {
@@ -97,6 +107,21 @@ test('dialog sheet moves and restores focus', () => {
     p.includes('.focus()'),
     'sheet moves focus on open and restores it on close'
   )
+})
+
+test('bubble chip is quiet: count only, no category name', () => {
+  const c = chat()
+  const chipBlock = c.match(/correction-chip[\s\S]{0,1200}/)
+  assert.ok(chipBlock, 'chip block exists')
+  assert.doesNotMatch(chipBlock[0], /formatCategoryChip/, 'chip shows no category name')
+  assert.match(c, /fixCountLabel/, 'chip uses the short fix label via i18n')
+})
+
+test('peek shows the fixed sentence as the link, no extra labels', () => {
+  const c = chat()
+  assert.doesNotMatch(c, /notes\.better/, 'peek has no BETTER label')
+  assert.doesNotMatch(c, /notes\.detailLink/, 'peek has no separate detail link')
+  assert.match(c, /seek-correction/, 'tapping the fixed sentence seeks the correction')
 })
 
 test('peek toggle meets the 44px touch target', () => {

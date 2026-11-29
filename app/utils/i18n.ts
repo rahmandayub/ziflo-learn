@@ -43,6 +43,9 @@ const en: Messages = {
   // --- Correction chip ----------------------------------------------------
   'correction.count.one': '1 correction',
   'correction.count.other': '{count} corrections',
+  // Short quiet label for the bubble chip: "1 fix", "3 fixes".
+  'correction.fix.one': '1 fix',
+  'correction.fix.other': '{count} fixes',
   'correction.chipHint': 'See the explanation in Live Notes',
   'correction.screenReader': 'You said {text}. {count} in Live Notes.',
 
@@ -57,8 +60,6 @@ const en: Messages = {
   'notes.saved': 'Saved',
   'notes.save': 'Save',
   'notes.noErrors': 'No errors yet! Speaking fluently. 🌱',
-  // Peek link in the chat bubble: opens the full correction in Live Notes.
-  'notes.detailLink': 'Detail in Live Notes >',
 
   // --- Repeat marker ------------------------------------------------------
   // Shown when the same category keeps coming back in one session.
