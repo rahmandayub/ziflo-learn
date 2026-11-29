@@ -836,18 +836,31 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             >
               📝 Live Notes ({{ mobileNotesCount }})
             </button>
-            <button
-              ref="sheetCloseBtn"
-              type="button"
-              class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
-              aria-label="Close Live Notes"
-              @click="closeMobileNotes()"
-            >
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                title="Open Saved Corrections"
+                aria-label="Open Saved Corrections"
+                @click="emit('open-saved')"
+              >
+                <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                </svg>
+              </button>
+              <button
+                ref="sheetCloseBtn"
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                aria-label="Close Live Notes"
+                @click="closeMobileNotes()"
+              >
               <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
               </svg>
             </button>
+            </div>
           </div>
           <!-- The sheet scrolls its own body, so the last card's Why? row is
                never covered. The panel is height-auto here (not h-full) so

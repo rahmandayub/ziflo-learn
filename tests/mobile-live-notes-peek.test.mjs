@@ -198,6 +198,16 @@ test('hint sheet has one header: single bulb and single close', () => {
   assert.equal(panelBulbs, 1, 'pill keeps its single bulb affordance')
 })
 
+test('notes sheet has one count header, no doubled corrections row', () => {
+  const panel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
+  const pg = page()
+  // Sheet header owns the count; the panel row hides in sheet mode.
+  assert.ok(pg.includes('Live Notes (') || pg.includes('mobileNotesCount'), 'sheet header shows the count')
+  assert.ok(pg.includes('Open Saved Corrections'), 'sheet header reaches saved list')
+  const row = panel.match(/<div[^>]*class="flex items-center justify-between"[^>]*>[\s\S]{0,400}/)
+  assert.ok(row && row[0].includes('hideHeader'), 'corrections/saved row is desktop-only')
+})
+
 test('hint pill meets the 44px touch target', () => {
   const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   assert.ok(h.includes('min-h-[44px]'), 'hint pill meets the 44px touch target')
