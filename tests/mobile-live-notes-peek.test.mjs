@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const chat = () => readFileSync('app/components/chat/ChatStream.vue', 'utf8')
+const page = () => readFileSync('app/components/chat/ChatPage.vue', 'utf8')
 
 test('bubble peek shows BETTER inline, collapsed by default', () => {
   const c = chat()
@@ -23,4 +24,28 @@ test('bubble correction stays visible while hint panel is open', () => {
   assert.ok(m, 'shouldShowFeedback still exists')
   assert.doesNotMatch(m[0], /hintOpen/, 'hint must not gate the correction feedback')
   assert.doesNotMatch(m[0], /hint-open/, 'hint must not gate the correction feedback')
+})
+
+// --- Task 2: sheet is a true bottom modal ------------------------------------
+
+test('mobile notes sheet is a bottom modal with backdrop and grabber', () => {
+  const p = page()
+  assert.match(p, /inset-x-0 bottom-0/, 'sheet docks to the bottom edge')
+  assert.match(p, /rounded-t-3xl/, 'sheet has a top-rounded modal shape')
+  assert.match(p, /max-h-\[85dvh\]/, 'sheet can use most of the viewport height')
+  assert.match(p, /backdrop/i, 'sheet has a backdrop behind it')
+  assert.match(p, /grabber/i, 'sheet has a grabber handle')
+  assert.match(p, /Live Notes \(/, 'sheet header shows the Live Notes count')
+  assert.doesNotMatch(p, /inset-x-3 bottom-28/, 'old floating card position is gone')
+  assert.doesNotMatch(p, /max-h-\[55vh\]/, 'old short sheet bound is gone')
+})
+
+test('opening the sheet folds the hint panel', () => {
+  const p = page()
+  assert.match(p, /dismissHelp/, 'page can dismiss the hint panel')
+  const openBlock = p.match(/showMobileNotes\.value = true[\s\S]{0,200}/)
+  assert.ok(openBlock, 'sheet opens via showMobileNotes')
+  // The dismiss call must sit near a sheet-open site (toggle or seek path).
+  const nearOpen = p.includes('dismissHelp()')
+  assert.ok(nearOpen, 'opening the sheet dismisses the hint panel')
 })

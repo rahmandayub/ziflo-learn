@@ -135,6 +135,57 @@ const onStart = (topic?: string) => {
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
 const showMobileNotes = ref(false)
 
+// Count of correctable turns for the mobile sheet header / trigger badge.
+const mobileNotesCount = computed(
+  () =>
+    messages.value.filter(
+      (m) =>
+        m.role === 'user' &&
+        (m.correction || (m.analysis && m.analysis.status === 'corrected')) &&
+        !m.hidden
+    ).length
+)
+
+const openMobileNotes = () => {
+  // The sheet is the deep-dive; the hint panel is the quick suggestion.
+  // They never stay expanded together over the mic.
+  dismissHelp()
+  showMobileNotes.value = true
+}
+
+const closeMobileNotes = () => {
+  showMobileNotes.value = false
+}
+
+// Lock background scroll while the sheet is open; never leak it on
+// unmount or route change.
+watch(showMobileNotes, (open) => {
+  if (typeof document === 'undefined') return
+  document.body.style.overflow = open ? 'hidden' : ''
+})
+
+// Swipe-down on the grabber/header dismisses the sheet (touch only).
+let sheetTouchY: number | null = null
+const onSheetTouchStart = (e: TouchEvent) => {
+  const t = e.touches[0]
+  sheetTouchY = t ? t.clientY : null
+}
+const onSheetTouchEnd = (e: TouchEvent) => {
+  if (sheetTouchY === null) return
+  const t = e.changedTouches[0]
+  const dy = t ? t.clientY - sheetTouchY : 0
+  sheetTouchY = null
+  if (dy > 80) closeMobileNotes()
+}
+
+// ESC closes the sheet. Registered once; guarded by the ref.
+const onSheetKeyDown = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') return
+  if (!showMobileNotes.value) return
+  e.stopPropagation()
+  closeMobileNotes()
+}
+
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 // Cross-highlight: clicking corrected text in a bubble focuses the matching
 // notes card, and hovering either one highlights the other. Both directions
@@ -147,7 +198,7 @@ const onSeekCorrection = (id: number) => {
   // On mobile the notes live in a bottom sheet; open it so the seek has a
   // visible destination instead of scrolling to a card that is not mounted.
   if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1280px)').matches) {
-    showMobileNotes.value = true
+    openMobileNotes()
   }
   if (typeof document === 'undefined') return
   nextTick(() => {
@@ -293,6 +344,7 @@ const onVisibilityChange = () => {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('keydown', onSheetKeyDown)
   window.addEventListener('pointerup', onGlobalPointerRelease)
   window.addEventListener('mouseup', onGlobalPointerRelease)
   window.addEventListener('blur', onBlurStop)
@@ -302,10 +354,13 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('keydown', onSheetKeyDown)
   window.removeEventListener('pointerup', onGlobalPointerRelease)
   window.removeEventListener('mouseup', onGlobalPointerRelease)
   window.removeEventListener('blur', onBlurStop)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  // Never leave the background scroll locked if unmounted with sheet open.
+  if (typeof document !== 'undefined') document.body.style.overflow = ''
   // Never leave a stuck PTT turn if unmounted mid-hold.
   isTalking.value = false
 })
@@ -476,7 +531,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
                 class="text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :aria-expanded="showMobileNotes ? 'true' : 'false'"
                 aria-label="Open Live Notes bottom sheet"
-                @click="showMobileNotes = !showMobileNotes"
+                @click="showMobileNotes ? closeMobileNotes() : openMobileNotes()"
               >
                 📝 Live Notes
               </button>
@@ -495,16 +550,52 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @hover-correction="onHoverCorrection"
           />
         </div>
-        <!-- Mobile bottom sheet for Live Notes (<xl) -->
+        <!-- Mobile bottom sheet for Live Notes (<xl): a true modal docked to
+             the bottom edge, with backdrop + grabber + sticky header. -->
         <div
           v-if="showMobileNotes"
-          class="xl:hidden fixed inset-x-3 bottom-28 z-30 flex max-h-[55vh] flex-col overflow-hidden rounded-2xl border border-border bg-canvas shadow-2xl"
+          class="xl:hidden fixed inset-0 z-30 bg-ink/40 backdrop"
+          aria-hidden="true"
+          @click="closeMobileNotes()"
+        ></div>
+        <div
+          v-if="showMobileNotes"
+          class="xl:hidden fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           role="dialog"
+          aria-modal="true"
           aria-label="Live Notes bottom sheet"
         >
-          <!-- The sheet scrolls its own body, so the close bar never covers
-               the last card's Why? row. The panel is height-auto here (not
-               h-full) so the wrapper, not the panel, owns the scrolling. -->
+          <div
+            class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber"
+            aria-hidden="true"
+            @touchstart="onSheetTouchStart"
+            @touchend="onSheetTouchEnd"
+          >
+            <span class="h-1.5 w-12 rounded-full bg-border"></span>
+          </div>
+          <div
+            class="shrink-0 px-4 pb-2 pt-1 flex items-center justify-between border-b border-border/60"
+            @touchstart="onSheetTouchStart"
+            @touchend="onSheetTouchEnd"
+          >
+            <p class="text-xs font-bold uppercase tracking-wider text-ink">
+              📝 Live Notes ({{ mobileNotesCount }})
+            </p>
+            <button
+              type="button"
+              class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+              aria-label="Close Live Notes"
+              @click="closeMobileNotes()"
+            >
+              <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <!-- The sheet scrolls its own body, so the last card's Why? row is
+               never covered. The panel is height-auto here (not h-full) so
+               the wrapper, not the panel, owns the scrolling. -->
           <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
             <DesktopSidePanel
               :messages="messages"
@@ -512,19 +603,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               :highlight-id="highlightId"
               :hovered-turn-id="hoveredTurnId"
               force-visible
+              hide-header
               @open-saved="emit('open-saved')"
               @hover-correction="onHoverCorrection"
             />
-          </div>
-          <div class="shrink-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
-            <button
-              type="button"
-              class="text-xs font-semibold px-4 py-2 rounded-full border border-border bg-white focus:outline-none focus:ring-2 focus:ring-coral/40"
-              aria-label="Close Live Notes bottom sheet"
-              @click="showMobileNotes = false"
-            >
-              Close
-            </button>
           </div>
         </div>
       </div>
