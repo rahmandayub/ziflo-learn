@@ -78,6 +78,8 @@ type Session struct {
 	enhancementPool *enhancementConnPool
 	clientMu        sync.Mutex
 	isClosed        bool
+	closedAtomic    atomic.Bool
+	closeCh         chan struct{}
 	closeMu         sync.Mutex
 	// lifetimeTimer enforces MaxSessionMins independently of client traffic.
 	// Guarded by closeMu (armed once, stopped on Close).
@@ -191,6 +193,7 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 		personaName: personaName,
 		topic:       normalizeTopic(topic),
 		limiter:     gemini.NewPerKeyLimiter(rateLimitConfigFor(cfg)),
+		closeCh:     make(chan struct{}),
 	}
 	// Resolve the feedback profile once, per session. A session must never
 	// switch contract mid-conversation: the learner would see one turn with
@@ -558,30 +561,46 @@ type activitySender interface {
 // Returns true when a frame was actually written, so the caller can log the
 // real transition instead of every duplicate press.
 func (s *Session) beginUserActivity(clientTurnID int) bool {
+	if s.isSessionClosed() {
+		return false
+	}
+	s.inputMu.Lock()
+	if s.closedAtomic.Load() {
+		s.inputMu.Unlock()
+		return false
+	}
 	s.activityOpenMu.Lock()
 	alreadyOpen := s.activityOpen
 	s.activityOpen = true
 	s.activityOpenMu.Unlock()
 
 	if alreadyOpen {
+		s.inputMu.Unlock()
 		s.debugf("activityStart ignored — activity already open (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
 		return false
 	}
 	turn := s.adoptTurnID(clientTurnID)
 	s.metrics.TurnStarted()
 	s.markActivityStart(turn)
-	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
 	if s.activitySender != nil {
-		if err := s.activitySender.SendActivityStart(); err != nil {
+		sender := s.activitySender
+		s.inputMu.Unlock()
+		s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
+		if err := sender.SendActivityStart(); err != nil {
 			log.Printf("[SESSION] Error sending activityStart: %v", obs.RedactSecrets(err.Error()))
 		}
 		return true
 	}
-	s.forwardOrBuffer(
+	startDial, gen := s.forwardOrBufferLocked(
 		pendingItem{kind: pendingTurnStart, turnID: turn},
 		func(gc providerClient) error { return gc.SendActivityStart() },
 		"Error sending activityStart",
 	)
+	s.inputMu.Unlock()
+	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
+	if startDial {
+		s.safeGo("session.standby_resume", func() { s.resumeFromStandby(gen) }, nil)
+	}
 	return true
 }
 
@@ -589,12 +608,21 @@ func (s *Session) beginUserActivity(clientTurnID int) bool {
 // when a frame was actually written. Calling it with no open activity is a
 // no-op, which makes it safe on every release/cancel path.
 func (s *Session) endUserActivity() bool {
+	if s.isSessionClosed() {
+		return false
+	}
+	s.inputMu.Lock()
+	if s.closedAtomic.Load() {
+		s.inputMu.Unlock()
+		return false
+	}
 	s.activityOpenMu.Lock()
 	wasOpen := s.activityOpen
 	s.activityOpen = false
 	s.activityOpenMu.Unlock()
 
 	if !wasOpen {
+		s.inputMu.Unlock()
 		s.debugf("activityEnd ignored — no open activity (turn=%d)", s.currentTurnID())
 		return false
 	}
@@ -603,30 +631,43 @@ func (s *Session) endUserActivity() bool {
 	s.markActivityEnd(turn)
 	s.markTurnEndLatency()
 	s.beginTurnTimeline(turn)
-	s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
 	if s.activitySender != nil {
-		if err := s.activitySender.SendActivityEnd(); err != nil {
+		sender := s.activitySender
+		s.inputMu.Unlock()
+		s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
+		if err := sender.SendActivityEnd(); err != nil {
 			log.Printf("[SESSION] Error sending activityEnd: %v", obs.RedactSecrets(err.Error()))
 		}
 		return true
 	}
-	s.forwardOrBuffer(
+	startDial, gen := s.forwardOrBufferLocked(
 		pendingItem{kind: pendingTurnEnd, turnID: turn},
 		func(gc providerClient) error { return gc.SendActivityEnd() },
 		"Error sending activityEnd",
 	)
+	s.inputMu.Unlock()
+	s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
+	if startDial {
+		s.safeGo("session.standby_resume", func() { s.resumeFromStandby(gen) }, nil)
+	}
 	return true
+}
+
+// clearActivityOpen clears local manual-VAD state without logging. Callers
+// holding inputMu/geminiMu invoke this and log after unlocking.
+func (s *Session) clearActivityOpen() bool {
+	s.activityOpenMu.Lock()
+	wasOpen := s.activityOpen
+	s.activityOpen = false
+	s.activityOpenMu.Unlock()
+	return wasOpen
 }
 
 // resetUserActivity clears local manual-VAD state without writing to Gemini.
 // Used when a connection is replaced: the new Gemini socket has no open
 // activity, so a stale local flag must not suppress the next activityStart.
 func (s *Session) resetUserActivity() {
-	s.activityOpenMu.Lock()
-	wasOpen := s.activityOpen
-	s.activityOpen = false
-	s.activityOpenMu.Unlock()
-	if wasOpen {
+	if s.clearActivityOpen() {
 		s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
 	}
 }
@@ -706,19 +747,27 @@ func (s *Session) logSuppressedReply(kind string) {
 // audioStreamEnd in manual mode), but the reply to an empty turn must not
 // reach the UI.
 func (s *Session) abortUserActivity() bool {
+	if s.isSessionClosed() {
+		return false
+	}
+	s.inputMu.Lock()
+	if s.closedAtomic.Load() {
+		s.inputMu.Unlock()
+		return false
+	}
 	s.activityOpenMu.Lock()
 	wasOpen := s.activityOpen
 	s.activityOpen = false
 	s.activityOpenMu.Unlock()
 
 	if !wasOpen {
+		s.inputMu.Unlock()
 		s.debugf("turn_cancel ignored — no open activity (turn=%d)", s.currentTurnID())
 		return false
 	}
 	turn := s.currentTurnID()
 	openFor := s.msSinceActivityStart()
 	s.markActivityEnd(turn)
-	s.debugf("turn_cancel turn=%d t=%s (held %dms) -> activityEnd, reply suppressed", turn, time.Now().Format("15:04:05.000"), openFor)
 	s.setDiscardResponseReason(true, "turn_cancel")
 	// Flush a parked previous turn first: the new turn never reached
 	// activityEnd, so its timeline was never armed, and the pointer still
@@ -726,16 +775,24 @@ func (s *Session) abortUserActivity() bool {
 	s.emitPendingTimeline()
 	s.metrics.TurnSuppressed()
 	if s.activitySender != nil {
-		if err := s.activitySender.SendActivityEnd(); err != nil {
+		sender := s.activitySender
+		s.inputMu.Unlock()
+		s.debugf("turn_cancel turn=%d t=%s (held %dms) -> activityEnd, reply suppressed", turn, time.Now().Format("15:04:05.000"), openFor)
+		if err := sender.SendActivityEnd(); err != nil {
 			log.Printf("[SESSION] Error sending activityEnd (abort): %v", obs.RedactSecrets(err.Error()))
 		}
 		return true
 	}
-	s.forwardOrBuffer(
+	startDial, gen := s.forwardOrBufferLocked(
 		pendingItem{kind: pendingTurnCancel, turnID: turn},
 		func(gc providerClient) error { return gc.SendActivityEnd() },
 		"Error sending activityEnd (abort)",
 	)
+	s.inputMu.Unlock()
+	s.debugf("turn_cancel turn=%d t=%s (held %dms) -> activityEnd, reply suppressed", turn, time.Now().Format("15:04:05.000"), openFor)
+	if startDial {
+		s.safeGo("session.standby_resume", func() { s.resumeFromStandby(gen) }, nil)
+	}
 	return true
 }
 
@@ -912,12 +969,22 @@ func (s *Session) Start() error {
 
 	s.geminiMu.Lock()
 	s.connectedAt = time.Now()
+	wasResumed := s.firstSetupDone
 	s.geminiMu.Unlock()
 
 	s.sendStatus("connecting", "Connecting to Gemini Live...")
 
 	if _, err := s.dialInitial(); err != nil {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", obs.RedactSecrets(err.Error()))
+		switch gemini.ClassifyProviderError(err) {
+		case gemini.ProviderErrorInvalidKey, gemini.ProviderErrorQuotaBilling:
+			s.markCredentialsRejected()
+			s.triggerTerminalClose()
+		default:
+			if wasResumed && s.getResumeHandle() == "" {
+				s.triggerTerminalClose()
+			}
+		}
 		if !s.isSessionClosed() {
 			s.sendDialError(err)
 		}
@@ -1728,6 +1795,10 @@ func (s *Session) Close() {
 	defer s.closeMu.Unlock()
 	if !s.isClosed {
 		s.isClosed = true
+		s.closedAtomic.Store(true)
+		if s.closeCh != nil {
+			close(s.closeCh)
+		}
 		s.geminiMu.Lock()
 		gc := s.geminiClient
 		s.geminiClient = nil

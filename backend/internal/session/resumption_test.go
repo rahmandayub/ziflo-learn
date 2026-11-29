@@ -149,7 +149,7 @@ func newResumptionSession(t *testing.T) (*Session, *msgRecorder) {
 	t.Helper()
 	sess, _ := newSessionWithClient(t)
 	sess.cfg = &config.Config{
-		GeminiModel:   "models/gemini-2.0-flash-exp",
+		GeminiModel:   "models/gemini-3.8-live",
 		VoiceName:     "Aoede",
 		MaxAudioBytes: 32 * 1024,
 		MaxTextLen:    4096,
@@ -899,4 +899,455 @@ func TestStandbyResumeFailureEmitsReconnectingThenListening(t *testing.T) {
 	}
 }
 
+func TestAsyncPreSetupCloseClearsStaleHandleAndFallsBackOnce(t *testing.T) {
+	t.Run("lazy_resume", func(t *testing.T) {
+		sess, rec := newResumptionSession(t)
+		var mu sync.Mutex
+		var attempts []string
+		fakeCh := make(chan *fakeProviderClient, 4)
+		var badClient *fakeProviderClient
 
+		startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			mu.Lock()
+			attempts = append(attempts, handle)
+			mu.Unlock()
+			f := &fakeProviderClient{callbacks: cb}
+			if handle == "bad-handle" {
+				mu.Lock()
+				badClient = f
+				mu.Unlock()
+				go func() {
+					time.Sleep(2 * time.Millisecond)
+					f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): invalid session handle"))
+					f.callbacks.OnClose()
+				}()
+				return f, nil
+			}
+			fakeCh <- f
+			return f, nil
+		})
+
+		fake1 := <-fakeCh
+		fake1.callbacks.OnSetupComplete()
+		fake1.callbacks.OnResumptionUpdate("bad-handle")
+
+		fake1.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): Connection closed due to inactivity"))
+		fake1.callbacks.OnClose()
+		waitUntil(t, time.Second, "providerStandby", func() bool {
+			return sess.getProviderState() == providerStandby
+		})
+
+		var turnStart gemini.ClientMessage
+		if err := json.Unmarshal([]byte(`{"type":"turn_start","turn_id":3}`), &turnStart); err != nil {
+			t.Fatal(err)
+		}
+		sess.handleClientMessage(turnStart, time.Now())
+		sess.handleClientAudio([]byte{7, 8}, time.Now())
+		sess.handleClientMessage(clientMsg(t, "turn_complete"), time.Now())
+
+		var fake2 *fakeProviderClient
+		select {
+		case fake2 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for fresh fallback dial after pre-setup close")
+		}
+
+		mu.Lock()
+		gotAttempts := append([]string(nil), attempts...)
+		gotBad := badClient
+		mu.Unlock()
+		if len(gotAttempts) != 3 || gotAttempts[0] != "" || gotAttempts[1] != "bad-handle" || gotAttempts[2] != "" {
+			t.Fatalf("expected attempts [\"\" \"bad-handle\" \"\"], got %v", gotAttempts)
+		}
+		if gotBad == nil || !gotBad.isClosedSilently() {
+			t.Fatalf("expected failed pre-setup client to be closed silently")
+		}
+		if sess.getResumeHandle() != "" {
+			t.Fatalf("expected stale resume handle cleared, got %q", sess.getResumeHandle())
+		}
+
+		fake2.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake2 active and buffered turn flushed", func() bool {
+			return sess.getProviderState() == providerActive && len(fake2.snapshotEvents()) == 3
+		})
+		for _, ev := range fake2.snapshotEvents() {
+			if ev.kind == eventText {
+				t.Fatalf("fallback after firstSetupDone must skip greeting, got %+v", ev)
+			}
+		}
+		if rec.hasStatus("reconnecting") {
+			t.Fatalf("expected no reconnecting status frame on single fallback, got %+v", rec.snapshot())
+		}
+	})
+
+	t.Run("initial_resume_start", func(t *testing.T) {
+		sess, _ := newResumptionSession(t)
+		sess.SetInitialResumeHandle("bad-handle")
+
+		var mu sync.Mutex
+		var attempts []string
+		fakeCh := make(chan *fakeProviderClient, 2)
+		var badClient *fakeProviderClient
+
+		startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			mu.Lock()
+			attempts = append(attempts, handle)
+			mu.Unlock()
+			f := &fakeProviderClient{callbacks: cb}
+			if handle == "bad-handle" {
+				mu.Lock()
+				badClient = f
+				mu.Unlock()
+				go func() {
+					time.Sleep(2 * time.Millisecond)
+					f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): invalid session handle"))
+					f.callbacks.OnClose()
+				}()
+				return f, nil
+			}
+			fakeCh <- f
+			return f, nil
+		})
+
+		var fake1 *fakeProviderClient
+		select {
+		case fake1 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for initial fallback dial after pre-setup close")
+		}
+
+		mu.Lock()
+		gotAttempts := append([]string(nil), attempts...)
+		gotBad := badClient
+		mu.Unlock()
+		if len(gotAttempts) != 2 || gotAttempts[0] != "bad-handle" || gotAttempts[1] != "" {
+			t.Fatalf("expected attempts [\"bad-handle\" \"\"], got %v", gotAttempts)
+		}
+		if gotBad == nil || !gotBad.isClosedSilently() {
+			t.Fatalf("expected failed pre-setup client to be closed silently")
+		}
+		if sess.getResumeHandle() != "" {
+			t.Fatalf("expected stale resume handle cleared, got %q", sess.getResumeHandle())
+		}
+
+		fake1.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake1 active", func() bool {
+			return sess.getProviderState() == providerActive && sess.getGeminiClient() == fake1
+		})
+		for _, ev := range fake1.snapshotEvents() {
+			if ev.kind == eventText {
+				t.Fatalf("resumed reconnect with firstSetupDone=true must skip greeting, got %+v", ev)
+			}
+		}
+	})
+
+	t.Run("initial_resume_both_fail_returns_error_without_looping", func(t *testing.T) {
+		sess, _ := newResumptionSession(t)
+		sess.SetInitialResumeHandle("bad-handle")
+		var termCalls atomic.Int32
+		sess.SetOnTerminalClose(func() { termCalls.Add(1) })
+
+		var mu sync.Mutex
+		var attempts []string
+		var clients []*fakeProviderClient
+
+		done := startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			f := &fakeProviderClient{callbacks: cb}
+			mu.Lock()
+			attempts = append(attempts, handle)
+			clients = append(clients, f)
+			mu.Unlock()
+			go func() {
+				time.Sleep(2 * time.Millisecond)
+				f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): rejected"))
+				f.callbacks.OnClose()
+			}()
+			return f, nil
+		})
+
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("expected Start() to return error when both resume and fallback fail pre-setup")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for Start() to return error")
+		}
+
+		mu.Lock()
+		gotAttempts := append([]string(nil), attempts...)
+		gotClients := append([]*fakeProviderClient(nil), clients...)
+		mu.Unlock()
+		if len(gotAttempts) != 2 || gotAttempts[0] != "bad-handle" || gotAttempts[1] != "" {
+			t.Fatalf("expected exactly [\"bad-handle\" \"\"], got %v", gotAttempts)
+		}
+		for i, c := range gotClients {
+			if !c.isClosedSilently() {
+				t.Fatalf("client[%d] was not closed silently", i)
+			}
+		}
+		if sess.getResumeHandle() != "" {
+			t.Fatalf("expected stale resume handle cleared, got %q", sess.getResumeHandle())
+		}
+		if termCalls.Load() != 1 {
+			t.Fatalf("expected terminal close callback once, got %d", termCalls.Load())
+		}
+	})
+
+	t.Run("standby_both_fail_advances_reconnectLoopFrom_attempt", func(t *testing.T) {
+		sess, rec := newResumptionSession(t)
+		sess.SetInitialResumeHandle("bad-handle")
+		sess.geminiMu.Lock()
+		sess.providerState = providerStandby
+		sess.geminiMu.Unlock()
+
+		var dialCount atomic.Int32
+		var mu sync.Mutex
+		var attempts []string
+		fakeCh := make(chan *fakeProviderClient, 1)
+
+		sess.dialProvider = func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			n := dialCount.Add(1)
+			mu.Lock()
+			attempts = append(attempts, handle)
+			mu.Unlock()
+			f := &fakeProviderClient{callbacks: cb}
+			if n <= 2 {
+				go func() {
+					time.Sleep(2 * time.Millisecond)
+					f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): temporary failure"))
+					f.callbacks.OnClose()
+				}()
+				return f, nil
+			}
+			fakeCh <- f
+			return f, nil
+		}
+
+		var turnStart gemini.ClientMessage
+		if err := json.Unmarshal([]byte(`{"type":"turn_start","turn_id":9}`), &turnStart); err != nil {
+			t.Fatal(err)
+		}
+		sess.handleClientMessage(turnStart, time.Now())
+
+		var fake3 *fakeProviderClient
+		select {
+		case fake3 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for reconnectLoopFrom attempt")
+		}
+
+		if !rec.hasStatus("reconnecting") {
+			t.Fatalf("expected status:reconnecting when advancing to attempt 1, got %+v", rec.snapshot())
+		}
+		fake3.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake3 active", func() bool {
+			return sess.getProviderState() == providerActive && rec.hasStatus("listening")
+		})
+
+		mu.Lock()
+		gotAttempts := append([]string(nil), attempts...)
+		mu.Unlock()
+		if len(gotAttempts) != 3 || gotAttempts[0] != "bad-handle" || gotAttempts[1] != "" || gotAttempts[2] != "" {
+			t.Fatalf("expected attempts [\"bad-handle\" \"\" \"\"], got %v", gotAttempts)
+		}
+	})
+}
+
+func TestConcurrentOnCloseAndUserActivity(t *testing.T) {
+	for iter := 0; iter < 30; iter++ {
+		sess, _ := newResumptionSession(t)
+		fakeCh := make(chan *fakeProviderClient, 4)
+
+		startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			f := &fakeProviderClient{callbacks: cb}
+			fakeCh <- f
+			return f, nil
+		})
+
+		fake1 := <-fakeCh
+		fake1.callbacks.OnSetupComplete()
+		fake1.callbacks.OnResumptionUpdate("tok-1")
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			fake1.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): Connection closed due to inactivity"))
+			fake1.callbacks.OnClose()
+		}()
+		go func() {
+			defer wg.Done()
+			var turnStart gemini.ClientMessage
+			_ = json.Unmarshal([]byte(`{"type":"turn_start","turn_id":1}`), &turnStart)
+			sess.handleClientMessage(turnStart, time.Now())
+			sess.handleClientAudio([]byte{1, 2}, time.Now())
+			if iter%2 == 0 {
+				sess.handleClientMessage(clientMsg(t, "turn_complete"), time.Now())
+			}
+		}()
+		wg.Wait()
+
+		if sess.getProviderState() == providerStandby {
+			if sess.isActivityOpen() {
+				t.Fatalf("iter %d: parked in standby while activityOpen is true", iter)
+			}
+			// If standby was entered cleanly after turn_complete, wake via a new turn to verify recovery.
+			var wakeStart gemini.ClientMessage
+			_ = json.Unmarshal([]byte(`{"type":"turn_start","turn_id":2}`), &wakeStart)
+			sess.handleClientMessage(wakeStart, time.Now())
+			sess.handleClientMessage(clientMsg(t, "turn_complete"), time.Now())
+		}
+
+		var fake2 *fakeProviderClient
+		select {
+		case fake2 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatalf("iter %d: timed out waiting for replacement dial (state=%d activityOpen=%v)", iter, sess.getProviderState(), sess.isActivityOpen())
+		}
+
+		if sess.getProviderState() == providerStandby {
+			t.Fatalf("iter %d: must not stay in standby with pending/open activity", iter)
+		}
+
+		fake2.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake2 active", func() bool {
+			return sess.getProviderState() == providerActive && sess.getGeminiClient() == fake2
+		})
+
+		if sess.isActivityOpen() {
+			sess.handleClientMessage(clientMsg(t, "turn_complete"), time.Now())
+		}
+
+		var starts, ends int
+		for _, ev := range fake2.snapshotEvents() {
+			switch ev.kind {
+			case eventActivityStart:
+				starts++
+			case eventActivityEnd:
+				ends++
+			}
+		}
+		if starts != ends {
+			t.Fatalf("iter %d: mismatched activityStart=%d activityEnd=%d on replacement client", iter, starts, ends)
+		}
+		if sess.isActivityOpen() {
+			t.Fatalf("iter %d: expected activityOpen=false after turn_complete", iter)
+		}
+		sess.Close()
+	}
+}
+
+func TestGoAwayPreSetupCloseAndStaleCallbackGuard(t *testing.T) {
+	t.Run("pre_setup_close_falls_back_while_old_active", func(t *testing.T) {
+		sess, rec := newResumptionSession(t)
+		fakeCh := make(chan *fakeProviderClient, 4)
+		var dialCount atomic.Int32
+
+		startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			n := dialCount.Add(1)
+			f := &fakeProviderClient{callbacks: cb}
+			if n == 2 && handle == "bad-handle" {
+				go func() {
+					time.Sleep(2 * time.Millisecond)
+					f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): stale"))
+					f.callbacks.OnClose()
+				}()
+				return f, nil
+			}
+			fakeCh <- f
+			return f, nil
+		})
+
+		fake1 := <-fakeCh
+		fake1.callbacks.OnSetupComplete()
+		fake1.callbacks.OnResumptionUpdate("bad-handle")
+
+		fake1.callbacks.OnGoAway("30s")
+
+		var fake2 *fakeProviderClient
+		select {
+		case fake2 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for fallback GoAway replacement")
+		}
+
+		if sess.getGeminiClient() != fake1 || fake1.isClosed() {
+			t.Fatal("expected old client to stay active until fallback replacement completes setup")
+		}
+
+		fake2.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake2 active and fake1 closed silently", func() bool {
+			return sess.getGeminiClient() == fake2 && fake1.isClosedSilently()
+		})
+
+		// Stale callbacks from replaced fake1 must be ignored.
+		before := len(rec.snapshot())
+		fake1.callbacks.OnAudioChunk("c3RhbGU=")
+		fake1.callbacks.OnTranscription("kai", "stale text")
+		fake1.callbacks.OnInterrupted()
+		fake1.callbacks.OnTurnComplete()
+		if after := len(rec.snapshot()); after != before {
+			t.Fatalf("expected stale callbacks from old client to be ignored, got %d new messages", after-before)
+		}
+	})
+
+	t.Run("both_fail_retires_old_before_reconnectLoopFrom", func(t *testing.T) {
+		sess, rec := newResumptionSession(t)
+		fakeCh := make(chan *fakeProviderClient, 4)
+		var dialCount atomic.Int32
+
+		startSessionWithFake(t, sess, func(cb gemini.ClientCallbacks, handle string) (providerClient, error) {
+			n := dialCount.Add(1)
+			f := &fakeProviderClient{callbacks: cb}
+			if n == 2 || n == 3 {
+				go func() {
+					time.Sleep(2 * time.Millisecond)
+					f.callbacks.OnError(errors.New("websocket: close 1008 (policy violation): rejected"))
+					f.callbacks.OnClose()
+				}()
+				return f, nil
+			}
+			fakeCh <- f
+			return f, nil
+		})
+
+		fake1 := <-fakeCh
+		fake1.callbacks.OnSetupComplete()
+		fake1.callbacks.OnResumptionUpdate("bad-handle")
+
+		fake1.callbacks.OnGoAway("30s")
+
+		var fake3 *fakeProviderClient
+		select {
+		case fake3 = <-fakeCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for reconnectLoopFrom dial after GoAway fallback failure")
+		}
+
+		if !fake1.isClosedSilently() {
+			t.Fatal("expected old client to be closed silently before entering reconnectLoopFrom")
+		}
+		if sess.getGeminiClient() != nil {
+			t.Fatal("expected s.geminiClient to be cleared before entering reconnectLoopFrom")
+		}
+		if !rec.hasStatus("reconnecting") {
+			t.Fatalf("expected reconnecting status in reconnectLoopFrom, got %+v", rec.snapshot())
+		}
+
+		// Stale callbacks from retired old client must not emit frames.
+		before := len(rec.snapshot())
+		fake1.callbacks.OnAudioChunk("c3RhbGU=")
+		fake1.callbacks.OnTranscription("kai", "stale text")
+		fake1.callbacks.OnInterrupted()
+		fake1.callbacks.OnTurnComplete()
+		if after := len(rec.snapshot()); after != before {
+			t.Fatalf("expected stale callbacks from retired old client to be ignored, got %d new messages", after-before)
+		}
+
+		fake3.callbacks.OnSetupComplete()
+		waitUntil(t, time.Second, "fake3 active", func() bool {
+			return sess.getGeminiClient() == fake3 && sess.getProviderState() == providerActive
+		})
+	})
+}

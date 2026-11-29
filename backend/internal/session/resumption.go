@@ -88,31 +88,71 @@ func (q *pendingInput) clear() {
 	q.audioCount = 0
 }
 
+func (q *pendingInput) hasOpenTurn() bool {
+	open := false
+	for _, item := range q.items {
+		switch item.kind {
+		case pendingTurnStart:
+			open = true
+		case pendingTurnEnd, pendingTurnCancel:
+			open = false
+		}
+	}
+	return open
+}
+
 type connOpts struct {
 	silentSwap   bool
 	skipGreeting bool
-	attachActive bool
 }
 
 // clientSlot coordinates attaching a dialed providerClient with
-// OnSetupComplete, which may fire either synchronously during dial or
-// asynchronously from the client's read loop.
+// OnSetupComplete or pre-setup OnClose, which may fire either synchronously
+// during dial or asynchronously from the client's read loop.
 type clientSlot struct {
 	mu           sync.Mutex
 	client       providerClient
 	setupPending bool
+	closePending bool
+	resolved     bool
+	failed       bool
+	setupErr     error
+	doneCh       chan struct{}
+	doneOnce     sync.Once
 	onReady      func(providerClient)
+}
+
+func newClientSlot(onReady func(providerClient)) *clientSlot {
+	return &clientSlot{
+		doneCh:  make(chan struct{}),
+		onReady: onReady,
+	}
+}
+
+func (cs *clientSlot) signalDone() {
+	cs.doneOnce.Do(func() {
+		close(cs.doneCh)
+	})
 }
 
 func (cs *clientSlot) attach(c providerClient) {
 	cs.mu.Lock()
 	cs.client = c
-	fire := cs.setupPending
+	fireSetup := cs.setupPending
 	cs.setupPending = false
+	fireClose := cs.closePending
+	cs.closePending = false
 	fn := cs.onReady
 	cs.mu.Unlock()
-	if fire && fn != nil {
-		fn(c)
+	if fireSetup {
+		if fn != nil {
+			fn(c)
+		}
+		cs.signalDone()
+		return
+	}
+	if fireClose {
+		cs.signalDone()
 	}
 }
 
@@ -124,6 +164,12 @@ func (cs *clientSlot) get() providerClient {
 
 func (cs *clientSlot) markSetupComplete() {
 	cs.mu.Lock()
+	if cs.resolved {
+		cs.mu.Unlock()
+		return
+	}
+	cs.resolved = true
+	cs.setupErr = nil
 	c := cs.client
 	if c == nil {
 		cs.setupPending = true
@@ -135,6 +181,53 @@ func (cs *clientSlot) markSetupComplete() {
 	if fn != nil {
 		fn(c)
 	}
+	cs.signalDone()
+}
+
+func (cs *clientSlot) recordPreSetupError(err error) bool {
+	if err == nil {
+		return false
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.resolved {
+		return false
+	}
+	if cs.setupErr == nil || gemini.ClassifyProviderError(err) != gemini.ProviderErrorOther {
+		cs.setupErr = err
+	}
+	return true
+}
+
+func (cs *clientSlot) markPreSetupClosed() (error, bool) {
+	cs.mu.Lock()
+	if cs.resolved {
+		cs.mu.Unlock()
+		return nil, false
+	}
+	cs.resolved = true
+	cs.failed = true
+	if cs.setupErr == nil {
+		cs.setupErr = errors.New("session: provider closed before setup complete")
+	}
+	err := cs.setupErr
+	if cs.client == nil {
+		cs.closePending = true
+		cs.mu.Unlock()
+		return err, true
+	}
+	cs.mu.Unlock()
+	cs.signalDone()
+	return err, true
+}
+
+func (cs *clientSlot) err() error {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if !cs.failed {
+		return nil
+	}
+	return cs.setupErr
 }
 
 // SetInitialResumeHandle seeds a persisted resume handle before Start() dials.
@@ -238,6 +331,20 @@ func (s *Session) isCurrentGen(gen int) bool {
 	return gen == s.reconnectGen
 }
 
+// isActiveCallback reports whether callbacks from (gen, slot) still belong to
+// the live provider leg: either gen is the current generation, or this client
+// is still the attached s.geminiClient (e.g. an active old client serving turns
+// while a GoAway replacement is dialing before handoff).
+func (s *Session) isActiveCallback(gen int, slot *clientSlot) bool {
+	thisClient := slot.get()
+	s.geminiMu.Lock()
+	defer s.geminiMu.Unlock()
+	if gen == s.reconnectGen {
+		return true
+	}
+	return thisClient != nil && s.geminiClient == thisClient
+}
+
 func (s *Session) clearPendingInput() {
 	s.inputMu.Lock()
 	s.pendingInput.clear()
@@ -266,6 +373,19 @@ func (s *Session) forwardOrBuffer(item pendingItem, send func(providerClient) er
 		return
 	}
 	s.inputMu.Lock()
+	startDial, gen := s.forwardOrBufferLocked(item, send, errLabel)
+	s.inputMu.Unlock()
+
+	if startDial {
+		s.safeGo("session.standby_resume", func() { s.resumeFromStandby(gen) }, nil)
+	}
+}
+
+// forwardOrBufferLocked requires s.inputMu to be held by the caller.
+func (s *Session) forwardOrBufferLocked(item pendingItem, send func(providerClient) error, errLabel string) (bool, int) {
+	if s.closedAtomic.Load() {
+		return false, 0
+	}
 	s.geminiMu.Lock()
 	state := s.providerState
 	gc := s.geminiClient
@@ -276,8 +396,7 @@ func (s *Session) forwardOrBuffer(item pendingItem, send func(providerClient) er
 				log.Printf("[SESSION] %s: %v", errLabel, obs.RedactSecrets(err.Error()))
 			}
 		}
-		s.inputMu.Unlock()
-		return
+		return false, 0
 	}
 	s.pendingInput.enqueue(item)
 	var startDial bool
@@ -289,11 +408,7 @@ func (s *Session) forwardOrBuffer(item pendingItem, send func(providerClient) er
 		startDial = true
 	}
 	s.geminiMu.Unlock()
-	s.inputMu.Unlock()
-
-	if startDial {
-		s.safeGo("session.standby_resume", func() { s.resumeFromStandby(gen) }, nil)
-	}
+	return startDial, gen
 }
 
 func (s *Session) forwardOrBufferAudio(pcm []byte) {
@@ -313,16 +428,19 @@ func (s *Session) forwardOrBufferText(text string) {
 }
 
 func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbacks, *clientSlot) {
-	slot := &clientSlot{}
-	slot.onReady = func(client providerClient) {
+	var slot *clientSlot
+	slot = newClientSlot(func(client providerClient) {
 		s.completeSetup(client, gen, opts)
-	}
+	})
 
 	cb := gemini.ClientCallbacks{
 		OnSetupComplete: func() {
 			slot.markSetupComplete()
 		},
 		OnAudioChunk: func(data string) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			if s.shouldDiscardResponse() {
 				s.logSuppressedReply("audio")
 				return
@@ -340,6 +458,9 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 			})
 		},
 		OnTranscription: func(speaker, text string) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			if s.shouldDiscardResponse() {
 				s.logSuppressedReply("transcript/" + speaker)
 				return
@@ -347,6 +468,9 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 			s.handleTranscription(speaker, text)
 		},
 		OnInterrupted: func() {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			// Never suppressed: this is the client's signal to stop local
 			// playback. Dropping it during an aborted turn would leave Kai's
 			// audio playing with no owner.
@@ -357,34 +481,64 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 			})
 		},
 		OnTurnComplete: func() {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.handleTurnComplete()
 		},
 		OnToolCallReceived: func() {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.noteTurnToolCall()
 		},
 		OnToolResponseSent: func(scheduling string) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.noteTurnToolResponse(scheduling)
 		},
 		OnUsage: func(t gemini.UsageTokens) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.noteTurnUsage(t)
 		},
 		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.dispatchLearningFeedback(data)
 		},
 		OnError: func(err error) {
 			if err == nil {
 				return
 			}
-			if !s.isCurrentGen(gen) && gemini.ClassifyProviderError(err) == gemini.ProviderErrorOther {
+			if slot.recordPreSetupError(err) {
+				return
+			}
+			if !s.isActiveCallback(gen, slot) && gemini.ClassifyProviderError(err) == gemini.ProviderErrorOther {
 				return
 			}
 			s.handleTransportError(err)
 		},
 		OnApiError: func(err error) {
+			if err == nil {
+				return
+			}
+			if slot.recordPreSetupError(err) {
+				return
+			}
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.handleApiError(err)
 		},
 		OnClose: func() {
 			if s.isSessionClosed() {
+				return
+			}
+			if _, handled := slot.markPreSetupClosed(); handled {
 				return
 			}
 			if s.credentialsRejectedNow() {
@@ -396,27 +550,33 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 				return
 			}
 
-			wasActivityOpen := s.isActivityOpen()
 			thisClient := slot.get()
 
 			s.inputMu.Lock()
 			s.geminiMu.Lock()
 			if gen != s.reconnectGen {
 				resetActivity := thisClient != nil && s.geminiClient == thisClient
+				var wasReset bool
 				if resetActivity {
 					s.geminiClient = nil
 					s.providerState = providerDialing
+					if !s.pendingInput.hasOpenTurn() {
+						wasReset = s.clearActivityOpen()
+					}
 				}
 				s.geminiMu.Unlock()
 				s.inputMu.Unlock()
 				if resetActivity {
-					s.resetUserActivity()
+					if wasReset {
+						s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+					}
 					s.setDiscardResponse(false)
 				}
 				return
 			}
 
 			hasPending := len(s.pendingInput.items) > 0
+			wasActivityOpen := s.isActivityOpen()
 			inactivity := s.lastCloseInactivity
 			s.lastCloseInactivity = false
 			handle := s.getResumeHandle()
@@ -424,9 +584,12 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 
 			if !hasPending && inactivity && handle != "" && !wasActivityOpen {
 				s.providerState = providerStandby
+				wasReset := s.clearActivityOpen()
 				s.geminiMu.Unlock()
 				s.inputMu.Unlock()
-				s.resetUserActivity()
+				if wasReset {
+					s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+				}
 				s.setDiscardResponse(false)
 				return
 			}
@@ -434,15 +597,24 @@ func (s *Session) newConnCallbacks(gen int, opts connOpts) (gemini.ClientCallbac
 			s.providerState = providerDialing
 			s.reconnectGen++
 			nextGen := s.reconnectGen
+			var wasReset bool
+			if !s.pendingInput.hasOpenTurn() {
+				wasReset = s.clearActivityOpen()
+			}
 			s.geminiMu.Unlock()
 			s.inputMu.Unlock()
 
-			s.resetUserActivity()
+			if wasReset {
+				s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+			}
 			s.setDiscardResponse(false)
 			log.Printf("[SESSION] Gemini connection closed, starting transparent resume (gen=%d)", nextGen)
 			s.safeGo("session.reconnect", func() { s.reconnectLoop(nextGen) }, nil)
 		},
 		OnResumptionUpdate: func(newHandle string) {
+			if !s.isActiveCallback(gen, slot) {
+				return
+			}
 			s.setResumeHandle(newHandle)
 		},
 		OnGoAway: func(timeLeft string) {
@@ -527,12 +699,16 @@ func (s *Session) completeSetup(client providerClient, gen int, opts connOpts) {
 		s.providerState = providerActive
 	}
 	s.geminiMu.Unlock()
+	var wasReset bool
+	if old != nil && old != client && !openAfterFlush {
+		wasReset = s.clearActivityOpen()
+	}
 	s.inputMu.Unlock()
 
 	if old != nil && old != client {
 		old.CloseSilently()
-		if !openAfterFlush {
-			s.resetUserActivity()
+		if wasReset {
+			s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
 		}
 	}
 
@@ -566,6 +742,37 @@ func (s *Session) completeSetup(client providerClient, gen int, opts connOpts) {
 
 var errStaleGeneration = errors.New("session: stale reconnect generation")
 
+func (s *Session) dialAndWaitSetup(gen int, opts connOpts, handle string) (providerClient, *clientSlot, error) {
+	if s.isSessionClosed() || !s.isCurrentGen(gen) {
+		return nil, nil, errStaleGeneration
+	}
+	cb, slot := s.newConnCallbacks(gen, opts)
+	client, err := s.dial(cb, handle)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.isSessionClosed() || !s.isCurrentGen(gen) {
+		client.CloseSilently()
+		return nil, nil, errStaleGeneration
+	}
+	slot.attach(client)
+	select {
+	case <-slot.doneCh:
+		if setupErr := slot.err(); setupErr != nil {
+			client.CloseSilently()
+			return nil, nil, setupErr
+		}
+		if s.isSessionClosed() {
+			client.CloseSilently()
+			return nil, nil, errStaleGeneration
+		}
+		return client, slot, nil
+	case <-s.closeCh:
+		client.CloseSilently()
+		return nil, nil, errStaleGeneration
+	}
+}
+
 func (s *Session) dialWithResumeFallback(gen int, opts connOpts) (providerClient, *clientSlot, string, error) {
 	if s.isSessionClosed() || !s.isCurrentGen(gen) {
 		return nil, nil, "", errStaleGeneration
@@ -575,10 +782,9 @@ func (s *Session) dialWithResumeFallback(gen int, opts connOpts) (providerClient
 	if handle != "" {
 		attemptOpts.skipGreeting = true
 	}
-	cb, slot := s.newConnCallbacks(gen, attemptOpts)
-	client, err := s.dial(cb, handle)
+	client, slot, err := s.dialAndWaitSetup(gen, attemptOpts, handle)
 	if err != nil && handle != "" {
-		if s.isSessionClosed() || !s.isCurrentGen(gen) {
+		if errors.Is(err, errStaleGeneration) || s.isSessionClosed() || !s.isCurrentGen(gen) {
 			return nil, nil, "", errStaleGeneration
 		}
 		switch gemini.ClassifyProviderError(err) {
@@ -588,28 +794,11 @@ func (s *Session) dialWithResumeFallback(gen int, opts connOpts) (providerClient
 		log.Printf("[SESSION] Resume dial failed (handle_len=%d), clearing handle and falling back to fresh session: %v", len(handle), obs.RedactSecrets(err.Error()))
 		s.clearResumeHandle()
 		handle = ""
-		cb, slot = s.newConnCallbacks(gen, opts)
-		client, err = s.dial(cb, "")
+		client, slot, err = s.dialAndWaitSetup(gen, opts, "")
 	}
 	if err != nil {
 		return nil, nil, handle, err
 	}
-	if s.isSessionClosed() || !s.isCurrentGen(gen) {
-		client.CloseSilently()
-		return nil, nil, handle, errStaleGeneration
-	}
-	if opts.attachActive {
-		s.geminiMu.Lock()
-		if gen != s.reconnectGen {
-			s.geminiMu.Unlock()
-			client.CloseSilently()
-			return nil, nil, handle, errStaleGeneration
-		}
-		s.geminiClient = client
-		s.providerState = providerActive
-		s.geminiMu.Unlock()
-	}
-	slot.attach(client)
 	return client, slot, handle, nil
 }
 
@@ -622,7 +811,6 @@ func (s *Session) dialInitial() (providerClient, error) {
 	client, _, _, err := s.dialWithResumeFallback(gen, connOpts{
 		silentSwap:   false,
 		skipGreeting: wasSetupDone,
-		attachActive: true,
 	})
 	return client, err
 }
@@ -663,8 +851,38 @@ func (s *Session) proactiveGoAwaySwap(gen int) {
 	if err == nil || errors.Is(err, errStaleGeneration) || s.isSessionClosed() {
 		return
 	}
+	switch gemini.ClassifyProviderError(err) {
+	case gemini.ProviderErrorInvalidKey, gemini.ProviderErrorQuotaBilling:
+		s.markCredentialsRejected()
+		s.sendDialError(err)
+		s.triggerTerminalClose()
+		s.Close()
+		return
+	}
+
+	s.inputMu.Lock()
+	s.geminiMu.Lock()
+	old := s.geminiClient
+	if gen == s.reconnectGen {
+		s.geminiClient = nil
+		s.providerState = providerDialing
+	}
+	var wasReset bool
+	if !s.pendingInput.hasOpenTurn() {
+		wasReset = s.clearActivityOpen()
+	}
+	s.geminiMu.Unlock()
+	s.inputMu.Unlock()
+
+	if old != nil {
+		old.CloseSilently()
+	}
+	if wasReset {
+		s.debugf("activity state reset without activityEnd (turn=%d, open=%dms)", s.currentTurnID(), s.msSinceActivityStart())
+	}
+
 	log.Printf("[SESSION] Proactive GoAway resume failed: %v (falling back to reconnectLoop)", obs.RedactSecrets(err.Error()))
-	s.reconnectLoop(gen)
+	s.reconnectLoopFrom(gen, 1, false)
 }
 
 func (s *Session) reconnectLoop(gen int) {
