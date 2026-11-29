@@ -21,7 +21,8 @@ import (
 
 type Session struct {
 	clientConn   *websocket.Conn
-	geminiClient *gemini.Client
+	geminiClient providerClient
+	dialProvider func(gemini.ClientCallbacks, string) (providerClient, error)
 	cfg          *config.Config
 	// feedbackProfile is the contract resolved once at construction
 	// ("" = v1, "v2" = correction + non-blocking enhancement). Stored on the
@@ -135,8 +136,15 @@ type Session struct {
 	// Resumption state: last token from SessionResumptionUpdate.
 	// Used for transparent reconnect when Google resets the connection
 	// (~10 minutes) without restarting context from scratch.
-	resumeMu     sync.RWMutex
-	resumeHandle string
+	resumeMu       sync.RWMutex
+	resumeHandle   string
+	onResumeUpdate func(string)
+
+	callbackMu        sync.Mutex
+	onExplicitEnd     func()
+	explicitEndOnce   sync.Once
+	onTerminalClose   func()
+	terminalCloseOnce sync.Once
 
 	// User transcript and retry tracking for v2 spoke_no_tool retry.
 	userTranscriptMu    sync.Mutex
@@ -144,9 +152,16 @@ type Session struct {
 	turnRetried         bool
 	feedbackRetryRunner func(ctx context.Context, turnID int, text string) gemini.TurnResult
 
-	geminiMu       sync.Mutex
-	firstSetupDone bool
-	reconnectGen   int
+	inputMu      sync.Mutex
+	pendingInput pendingInput
+
+	geminiMu            sync.Mutex
+	providerState       providerState
+	lastCloseInactivity bool
+	firstSetupDone      bool
+	reconnectGen        int
+	connectedAt         time.Time
+	reconnectPolicy     *ReconnectPolicy
 }
 
 // maxClientTurnID bounds the turn id a browser may assert. Ids are allocated
@@ -325,10 +340,14 @@ func (s *Session) setResumeHandle(h string) {
 	}
 	s.resumeMu.Lock()
 	s.resumeHandle = h
+	fn := s.onResumeUpdate
 	s.resumeMu.Unlock()
+	if fn != nil {
+		fn(h)
+	}
 }
 
-func (s *Session) getGeminiClient() *gemini.Client {
+func (s *Session) getGeminiClient() providerClient {
 	s.geminiMu.Lock()
 	defer s.geminiMu.Unlock()
 	return s.geminiClient
@@ -511,18 +530,6 @@ type activitySender interface {
 	SendActivityEnd() error
 }
 
-// getActivitySender returns the injected test sender, else the live client.
-// A nil return means no activity frame can be delivered.
-func (s *Session) getActivitySender() activitySender {
-	if s.activitySender != nil {
-		return s.activitySender
-	}
-	if gc := s.getGeminiClient(); gc != nil {
-		return gc
-	}
-	return nil
-}
-
 // beginUserActivity sends activityStart to Gemini unless one is already open.
 // Returns true when a frame was actually written, so the caller can log the
 // real transition instead of every duplicate press.
@@ -540,11 +547,17 @@ func (s *Session) beginUserActivity(clientTurnID int) bool {
 	s.metrics.TurnStarted()
 	s.markActivityStart(turn)
 	s.debugf("activityStart turn=%d t=%s", turn, time.Now().Format("15:04:05.000"))
-	if sender := s.getActivitySender(); sender != nil {
-		if err := sender.SendActivityStart(); err != nil {
+	if s.activitySender != nil {
+		if err := s.activitySender.SendActivityStart(); err != nil {
 			log.Printf("[SESSION] Error sending activityStart: %v", obs.RedactSecrets(err.Error()))
 		}
+		return true
 	}
+	s.forwardOrBuffer(
+		pendingItem{kind: pendingTurnStart, turnID: turn},
+		func(gc providerClient) error { return gc.SendActivityStart() },
+		"Error sending activityStart",
+	)
 	return true
 }
 
@@ -567,11 +580,17 @@ func (s *Session) endUserActivity() bool {
 	s.markTurnEndLatency()
 	s.beginTurnTimeline(turn)
 	s.debugf("activityEnd turn=%d t=%s (held %dms)", turn, time.Now().Format("15:04:05.000"), openFor)
-	if sender := s.getActivitySender(); sender != nil {
-		if err := sender.SendActivityEnd(); err != nil {
+	if s.activitySender != nil {
+		if err := s.activitySender.SendActivityEnd(); err != nil {
 			log.Printf("[SESSION] Error sending activityEnd: %v", obs.RedactSecrets(err.Error()))
 		}
+		return true
 	}
+	s.forwardOrBuffer(
+		pendingItem{kind: pendingTurnEnd, turnID: turn},
+		func(gc providerClient) error { return gc.SendActivityEnd() },
+		"Error sending activityEnd",
+	)
 	return true
 }
 
@@ -682,11 +701,17 @@ func (s *Session) abortUserActivity() bool {
 	// holds the previous turn. Dropping it would lose that turn's report.
 	s.emitPendingTimeline()
 	s.metrics.TurnSuppressed()
-	if sender := s.getActivitySender(); sender != nil {
-		if err := sender.SendActivityEnd(); err != nil {
+	if s.activitySender != nil {
+		if err := s.activitySender.SendActivityEnd(); err != nil {
 			log.Printf("[SESSION] Error sending activityEnd (abort): %v", obs.RedactSecrets(err.Error()))
 		}
+		return true
 	}
+	s.forwardOrBuffer(
+		pendingItem{kind: pendingTurnCancel, turnID: turn},
+		func(gc providerClient) error { return gc.SendActivityEnd() },
+		"Error sending activityEnd (abort)",
+	)
 	return true
 }
 
@@ -809,76 +834,6 @@ func jitter(base time.Duration, seed int) time.Duration {
 	return base + frac
 }
 
-// reconnectLoop is called when the Gemini connection drops outside user control
-// (periodic server reset ~10 minutes, GoAway, network blip). The browser WS stays
-// open; context is restored via the last token. Total failure -> error to FE.
-func (s *Session) reconnectLoop(callbacks gemini.ClientCallbacks, gen int) {
-	policy := DefaultReconnectPolicy()
-	for attempt := 0; attempt < policy.MaxAttempts(); attempt++ {
-		if s.isSessionClosed() {
-			return
-		}
-		// Skip reconnect if a newer connection has already won (e.g. proactive GoAway).
-		s.geminiMu.Lock()
-		currentGen := s.reconnectGen
-		s.geminiMu.Unlock()
-		if gen != currentGen {
-			return
-		}
-		// The policy jitters every wait, including the first: a provider reset
-		// wakes many clients at once and identical delays would retry in lockstep.
-		s.metrics.GeminiReconnect()
-		time.Sleep(policy.DelayFor(attempt))
-		if s.isSessionClosed() {
-			return
-		}
-		s.geminiMu.Lock()
-		if gen != s.reconnectGen {
-			s.geminiMu.Unlock()
-			return
-		}
-		s.geminiMu.Unlock()
-		handle := s.getResumeHandle()
-		if handle == "" {
-			log.Println("[SESSION] No resumption handle — cannot resume, ending call")
-			s.sendClientError("session_lost", "Lost connection to Kai. Please restart the call.", nil)
-			s.Close()
-			return
-		}
-		s.sendStatus("reconnecting", "Reconnecting to Kai without starting over...")
-		log.Printf("[SESSION] Reconnect attempt %d with resumption handle (len=%d)", attempt+1, len(handle))
-		client, err := s.connectGemini(callbacks, handle)
-		if err != nil {
-			log.Printf("[SESSION] Reconnect attempt %d failed: %v", attempt+1, obs.RedactSecrets(err.Error()))
-			continue
-		}
-		s.geminiMu.Lock()
-		// Generation already changed while we were waiting -> discard the stale connection.
-		stale := gen != s.reconnectGen
-		s.geminiMu.Unlock()
-		if stale || s.isSessionClosed() {
-			client.CloseSilently()
-			return
-		}
-		s.geminiMu.Lock()
-		if gen != s.reconnectGen {
-			s.geminiMu.Unlock()
-			client.CloseSilently()
-			return
-		}
-		s.geminiClient = client
-		s.geminiMu.Unlock()
-		// The replacement socket never received the old activityStart, so drop
-		// the local flag; the next press must open a fresh activity.
-		s.resetUserActivity()
-		log.Printf("[SESSION] Gemini reconnected (attempt %d), context resumed", attempt+1)
-		return
-	}
-	log.Println("[SESSION] Gemini reconnect exhausted, ending call")
-	s.sendClientError("reconnect_exhausted", "Could not reconnect to Kai. Please restart the call.", nil)
-	s.Close()
-}
-
 // armLifetimeLimit enforces MaxSessionMins with a timer rather than a check
 // inside the read loop. The loop only runs when the client sends a frame, so a
 // silent peer would otherwise hold a provider session open forever.
@@ -897,6 +852,7 @@ func (s *Session) armLifetimeLimit(max time.Duration) {
 		}
 		log.Printf("[SESSION] Max session lifetime reached, closing")
 		s.sendClientError("session_max_lifetime", "Session time limit reached. Please start a new call.", nil)
+		s.triggerTerminalClose()
 		s.Close()
 	})
 }
@@ -930,202 +886,19 @@ func (s *Session) Start() error {
 		return errors.New("session: gemini api key missing")
 	}
 
-	connectedAt := time.Now()
-
-	// Initialize Gemini Live client with callbacks
-	// NOTE: var + assignment (not :=) so the OnClose/OnGoAway closures
-	// can reference `callbacks` for reconnect.
-	var callbacks gemini.ClientCallbacks
-	callbacks = gemini.ClientCallbacks{
-		OnSetupComplete: func() {
-			s.geminiMu.Lock()
-			isResume := s.firstSetupDone
-			s.firstSetupDone = true
-			s.geminiMu.Unlock()
-			if isResume {
-				log.Println("[SESSION] Gemini re-setup complete (context resumed, greeting skipped)")
-				s.sendStatus("listening", "Kai reconnected — let's continue...")
-				return
-			}
-			connectedAt = time.Now()
-			// Topic is free-form user text; log whether one was set, not its content.
-			log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic_set=%v (chars=%d). Kicking off conversation...", s.targetLang, s.userLevel, s.topic != "", len(s.topic))
-			s.sendStatus("listening", "Ready! Kai is listening...")
-			// Phase 4: tell the user why style suggestions are off for this key.
-			if s.tierDowngradeReason != "" {
-				s.sendStatus("listening", "Style suggestions are off for this key tier ("+s.tierDowngradeReason+"), using correction-only mode.")
-			}
-
-			// Prompt Kai to initiate the greeting in the target language (new sessions only,
-			// not resumed ones — so context does not restart from scratch).
-			// Topic-aware: a preset welcome-view choice steers the opener;
-			// surprise mode hands the topic choice fully to Gemini.
-			var greetPrompt string
-			if s.topic != "" {
-				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice about " + gemini.PromptLiteral(s.topic) + ". Introduce the topic naturally and invite me to speak about it. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
-			} else {
-				greetPrompt = "Greet me warmly in " + s.targetLang + " in one or two concise sentences to start our conversation practice. Choose yourself one engaging topic suited to a " + s.userLevel + " learner, introduce it enthusiastically, and invite me to speak about it. Do not ask me to pick a topic. Also invoke report_learning_feedback (status='not_applicable', original='kickoff') to provide suggestions for how I can answer your greeting question."
-			}
-			if client := s.getGeminiClient(); client != nil {
-				if err := client.SendRealtimeText(greetPrompt); err != nil {
-					log.Printf("[SESSION] Error sending kickoff greeting: %v", obs.RedactSecrets(err.Error()))
-				}
-			}
-		},
-		OnAudioChunk: func(data string) {
-			if s.shouldDiscardResponse() {
-				s.logSuppressedReply("audio")
-				return
-			}
-			s.markFirstAudio()
-			s.noteTurnAudio()
-			s.metrics.TurnCompleted()
-			s.outChunkCount++
-			if s.outChunkCount%20 == 1 {
-				log.Printf("[SESSION] Outgoing audio chunk #%d to client (%d bytes base64)", s.outChunkCount, len(data))
-			}
-			s.sendClientMessage(gemini.ServerMessage{
-				Type: "audio",
-				Data: data,
-			})
-		},
-		OnTranscription: func(speaker, text string) {
-			if s.shouldDiscardResponse() {
-				s.logSuppressedReply("transcript/" + speaker)
-				return
-			}
-			s.handleTranscription(speaker, text)
-		},
-		OnInterrupted: func() {
-			// Never suppressed: this is the client's signal to stop local
-			// playback. Dropping it during an aborted turn would leave Kai's
-			// audio playing with no owner.
-			log.Println("[SESSION] Received interruption from Gemini")
-			s.noteGeminiInterrupted()
-			s.sendClientMessage(gemini.ServerMessage{
-				Type: "interrupted",
-			})
-		},
-		OnTurnComplete: func() {
-			s.handleTurnComplete()
-		},
-		OnToolCallReceived: func() {
-			s.noteTurnToolCall()
-		},
-		OnToolResponseSent: func(scheduling string) {
-			s.noteTurnToolResponse(scheduling)
-		},
-		OnUsage: func(t gemini.UsageTokens) {
-			s.noteTurnUsage(t)
-		},
-		OnLearningFeedback: func(data gemini.LearningFeedbackData) {
-			s.dispatchLearningFeedback(data)
-		},
-		OnError: func(err error) {
-			s.handleTransportError(err)
-		},
-		OnApiError: func(err error) {
-			s.handleApiError(err)
-		},
-		OnClose: func() {
-			// The socket died, so no activity is open on the wire any more.
-			// Clearing both flags lets the resumed session accept the next turn.
-			s.resetUserActivity()
-			s.setDiscardResponse(false)
-			if s.isSessionClosed() {
-				return
-			}
-			// A refused key is terminal: re-dialing with it can only fail
-			// again. The error card is already on screen from
-			// handleTransportError, so end the call instead of looping.
-			if s.credentialsRejectedNow() {
-				log.Println("[SESSION] Key refused by provider — not reconnecting")
-				s.Close()
-				return
-			}
-			// Gemini connection dropped (periodic reset ~10 min / network),
-			// but the browser is still connected -> resume, don't close the session.
-			s.geminiMu.Lock()
-			s.reconnectGen++
-			gen := s.reconnectGen
-			s.geminiMu.Unlock()
-			log.Printf("[SESSION] Gemini connection closed, starting transparent resume (gen=%d)", gen)
-			s.safeGo("session.reconnect", func() { s.reconnectLoop(callbacks, gen) }, nil)
-		},
-		OnResumptionUpdate: func(newHandle string) {
-			s.setResumeHandle(newHandle)
-		},
-		OnGoAway: func(timeLeft string) {
-			log.Printf("[SESSION] GoAway warning (timeLeft=%s) — server will reset, preparing resume", timeLeft)
-			s.sendStatus("reconnecting", "Kai is preparing a fresh connection (Google is about to reset the session)...")
-			// Reconnect proactively before the server disconnects to minimize the audio gap.
-			// Bump the generation so OnClose from the old connection does not double-reconnect.
-			if s.isSessionClosed() || s.getResumeHandle() == "" {
-				return
-			}
-			s.geminiMu.Lock()
-			s.reconnectGen++
-			gen := s.reconnectGen
-			old := s.geminiClient
-			s.geminiMu.Unlock()
-			s.safeGo("session.goaway_resume", func() {
-				time.Sleep(500 * time.Millisecond)
-				if s.isSessionClosed() {
-					return
-				}
-				s.geminiMu.Lock()
-				if gen != s.reconnectGen {
-					s.geminiMu.Unlock()
-					return
-				}
-				s.geminiMu.Unlock()
-				handle := s.getResumeHandle()
-				if handle == "" {
-					return
-				}
-				log.Println("[SESSION] Proactive GoAway resume: dialing new connection")
-				client, err := s.connectGemini(callbacks, handle)
-				if err != nil {
-					log.Printf("[SESSION] Proactive GoAway resume failed: %v (falling back to reconnectLoop)", obs.RedactSecrets(err.Error()))
-					s.safeGo("session.reconnect", func() { s.reconnectLoop(callbacks, gen) }, nil)
-					return
-				}
-				s.geminiMu.Lock()
-				stale := gen != s.reconnectGen
-				s.geminiMu.Unlock()
-				if stale || s.isSessionClosed() {
-					client.CloseSilently()
-					return
-				}
-				s.geminiMu.Lock()
-				if gen != s.reconnectGen {
-					s.geminiMu.Unlock()
-					client.CloseSilently()
-					return
-				}
-				if old != nil {
-					old.CloseSilently()
-				}
-				s.geminiClient = client
-				s.geminiMu.Unlock()
-				// Same as reconnectLoop: the new socket has no open activity.
-				s.resetUserActivity()
-				log.Println("[SESSION] Proactive GoAway resume connected, context preserved")
-			}, nil)
-		},
-	}
+	s.geminiMu.Lock()
+	s.connectedAt = time.Now()
+	s.geminiMu.Unlock()
 
 	s.sendStatus("connecting", "Connecting to Gemini Live...")
 
-	client, err := s.connectGemini(callbacks, "")
-	if err != nil {
+	if _, err := s.dialInitial(); err != nil {
 		log.Printf("[SESSION] Failed to connect to Gemini: %v", obs.RedactSecrets(err.Error()))
-		s.sendDialError(err)
+		if !s.isSessionClosed() {
+			s.sendDialError(err)
+		}
 		return err
 	}
-	s.geminiMu.Lock()
-	s.geminiClient = client
-	s.geminiMu.Unlock()
 
 	// The session owns keepalive from here: pings ride the same serialised
 	// writer as every frame, so no admission or gate goroutine may write to
@@ -1149,19 +922,10 @@ func (s *Session) Start() error {
 		// intent and must always be forwarded, even during the opening greeting.
 		// Open-mic noise is handled client-side via noise gate + PTT gating.
 		if msgType == websocket.BinaryMessage {
-			if len(message) > s.cfg.MaxAudioBytes {
-				log.Printf("[SESSION] Dropped oversize audio chunk (%d bytes)", len(message))
-				continue
-			}
-			s.inChunkCount++
-			if s.inChunkCount%20 == 1 || s.inChunkCount <= 3 {
-				log.Printf("[SESSION] Incoming mic chunk #%d (%d bytes, %.1fs since setup) forwarded to Gemini", s.inChunkCount, len(message), time.Since(connectedAt).Seconds())
-			}
-			if gc := s.getGeminiClient(); gc != nil {
-				if err := gc.SendAudioChunkBytes(message); err != nil {
-					log.Printf("[SESSION] Error forwarding audio bytes: %v", obs.RedactSecrets(err.Error()))
-				}
-			}
+			s.geminiMu.Lock()
+			ca := s.connectedAt
+			s.geminiMu.Unlock()
+			s.handleClientAudio(message, ca)
 			continue
 		}
 
@@ -1169,7 +933,10 @@ func (s *Session) Start() error {
 		if msgType == websocket.TextMessage {
 			var clientMsg gemini.ClientMessage
 			if err := json.Unmarshal(message, &clientMsg); err == nil {
-				s.handleClientMessage(clientMsg, connectedAt)
+				s.geminiMu.Lock()
+				ca := s.connectedAt
+				s.geminiMu.Unlock()
+				s.handleClientMessage(clientMsg, ca)
 			} else {
 				log.Printf("[SESSION] Failed to unmarshal client JSON: %v", err)
 			}
@@ -1178,6 +945,18 @@ func (s *Session) Start() error {
 	// The browser went away after a successful dial: the call connected, so
 	// there is nothing to refund regardless of how it ended.
 	return nil
+}
+
+func (s *Session) handleClientAudio(message []byte, connectedAt time.Time) {
+	if s.cfg != nil && s.cfg.MaxAudioBytes > 0 && len(message) > s.cfg.MaxAudioBytes {
+		log.Printf("[SESSION] Dropped oversize audio chunk (%d bytes)", len(message))
+		return
+	}
+	s.inChunkCount++
+	if s.inChunkCount%20 == 1 || s.inChunkCount <= 3 {
+		log.Printf("[SESSION] Incoming mic chunk #%d (%d bytes, %.1fs since setup) forwarded to Gemini", s.inChunkCount, len(message), time.Since(connectedAt).Seconds())
+	}
+	s.forwardOrBufferAudio(message)
 }
 
 // handleClientMessage maps one browser -> backend control message onto the
@@ -1201,10 +980,11 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 				break
 			}
 			log.Printf("[SESSION] Client sent text input (%d chars)", len(text))
-			if gc := s.getGeminiClient(); gc != nil {
-				_ = gc.SendRealtimeText(text)
-			}
+			s.forwardOrBufferText(text)
 		}
+	case "session_end":
+		s.triggerExplicitEnd()
+		s.Close()
 	case "turn_complete":
 		// Manual-VAD turn end: activityEnd, never audioStreamEnd.
 		s.debugf("client turn_complete received (chunks=%d)", s.inChunkCount)
@@ -1390,8 +1170,8 @@ func (s *Session) shouldDispatchEnhancement(data gemini.LearningFeedbackData) bo
 // sees it. A 429 from the pass penalizes the bucket (degrade immediately,
 // never retry) instead of re-issuing.
 func (s *Session) runEnhancement(turnID int, data gemini.LearningFeedbackData) {
-	client := s.getGeminiClient()
-	if client == nil {
+	client, ok := s.getGeminiClient().(*gemini.Client)
+	if !ok || client == nil {
 		s.limiterFor().ReleaseEnhancement()
 		return
 	}
@@ -1750,8 +1530,8 @@ func (s *Session) runSpokeNoToolRetry(turnID int, transcript, initialClass strin
 }
 
 func (s *Session) runLiveFeedbackRetry(turnID int, transcript string) gemini.TurnResult {
-	client := s.getGeminiClient()
-	if client == nil {
+	client, ok := s.getGeminiClient().(*gemini.Client)
+	if !ok || client == nil {
 		return gemini.TurnResult{StopReason: "error"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1790,6 +1570,15 @@ func (s *Session) handleTransportError(err error) {
 		s.sendDialError(err)
 		return
 	}
+	if gemini.IsInactivityClose(err) && s.getResumeHandle() != "" {
+		s.geminiMu.Lock()
+		s.lastCloseInactivity = true
+		s.geminiMu.Unlock()
+		if s.log != nil {
+			s.log.Info("gemini.transport_error", "err", obs.RedactSecrets(err.Error()), "disposition", "standby")
+		}
+		return
+	}
 	// A transport read error / disconnect is followed by OnClose, which triggers
 	// a transparent reconnect — do not send a fatal error to the FE here.
 	if s.getResumeHandle() == "" {
@@ -1797,7 +1586,9 @@ func (s *Session) handleTransportError(err error) {
 			"Kai could not reach the tutor service. Please restart the call.", err)
 		return
 	}
-	s.log.Warn("gemini.transport_error", "err", obs.RedactSecrets(err.Error()), "disposition", "reconnecting")
+	if s.log != nil {
+		s.log.Warn("gemini.transport_error", "err", obs.RedactSecrets(err.Error()), "disposition", "reconnecting")
+	}
 }
 
 // handleApiError owns the outcome for a provider error frame. The client has
@@ -1923,6 +1714,7 @@ func (s *Session) Close() {
 		if gc != nil {
 			gc.CloseSilently()
 		}
+		s.clearPendingInput()
 		if s.enhancementPool != nil {
 			s.enhancementPool.close()
 			s.enhancementPool = nil
