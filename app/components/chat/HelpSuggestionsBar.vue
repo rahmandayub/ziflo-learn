@@ -13,14 +13,15 @@ const props = withDefaults(
     userLevel: string
     tryWithoutHelp: boolean
     activeReadText: string | null
-    activeReadTranslation?: string | null
-    showIndonesian: boolean
     screenState?: string
     // Remaining explicit Hint presses (P3.14). 0 disables the affordance.
     hintsRemaining?: number
     hintsExhausted?: boolean
+    // Render mode: 'pill' shows only the minimal pill (live view),
+    // 'detail' shows only the full suggestions + say-this card (in sheet).
+    mode?: 'pill' | 'detail'
   }>(),
-  { screenState: '', hintsRemaining: 0, hintsExhausted: false }
+  { screenState: '', hintsRemaining: 0, hintsExhausted: false, mode: 'pill' }
 )
 
 const emit = defineEmits<{
@@ -28,16 +29,16 @@ const emit = defineEmits<{
   (e: 'advance-stage'): void
   (e: 'dismiss'): void
   (e: 'toggle-try-without-help'): void
-  (e: 'toggle-indonesian'): void
   (e: 'play-audio', text: string): void
   (e: 'manual-trigger'): void
+  // Minimal-pill tap: request + open the hint sheet (mobile) or zone (desktop).
+  (e: 'open-sheet'): void
 }>()
 
 const levelKey = computed(() =>
   props.userLevel in LEVEL_CONFIGS ? (props.userLevel as keyof typeof LEVEL_CONFIGS) : 'Intermediate'
 )
 const hasAudio = computed(() => LEVEL_CONFIGS[levelKey.value].hasAudio)
-const hasTranslation = computed(() => LEVEL_CONFIGS[levelKey.value].hasTranslation)
 
 const stageLabel = computed(() => {
   if (props.stage === 1) return 'Hint'
@@ -55,6 +56,15 @@ const formatSuggestionText = (text: string) => {
   const unquoted = text.replace(/^["'“](.*)["'”]$/, '$1').trim()
   return `"${unquoted}"`
 }
+
+// A hint that arrives on its own (timer, meta utterance) must be readable in
+// the live view: the detail block is desktop-only and the sheet opens only on
+// tap, so the live bar shows the first suggestion itself.
+const primaryHintText = computed(() => {
+  if (!props.isVisible) return ''
+  const first = props.suggestions[0]
+  return first ? formatSuggestionText(first.text) : ''
+})
 </script>
 
 <template>
@@ -73,12 +83,6 @@ const formatSuggestionText = (text: string) => {
           <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Say this to Kai:</p>
           <p class="text-xs sm:text-sm font-semibold text-ink break-words leading-relaxed">
             "{{ activeReadText }}"
-          </p>
-          <p
-            v-if="showIndonesian && activeReadTranslation"
-            class="text-xs text-emerald-900/80 italic mt-0.5 break-words"
-          >
-            {{ activeReadTranslation }}
           </p>
         </div>
       </div>
@@ -113,77 +117,16 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact hint panel anchored above mic: mb-6 keeps >=24px from mic button. Stays mounted while recording (dimmed, layout-stable) so mic-on never collapses it. -->
+    <!-- Hint detail content: rendered inside the mobile sheet (or desktop
+         popover zone). The sheet provides the chrome; this is just content. -->
     <div
       v-if="isVisible && suggestions.length > 0"
-      class="w-full max-w-[680px] mx-auto mb-6 bg-surface/95 backdrop-blur-xs border border-border/80 rounded-2xl p-3 shadow-md space-y-2.5 animate-fade-in max-h-[28vh] overflow-y-auto"
-      :class="screenState === 'recording' ? 'opacity-90' : ''"
+      class="hint-sheet w-full space-y-2.5"
+      :class="mode === 'pill' ? 'hidden xl:block' : ''"
       role="region"
       aria-label="Suggested responses"
       aria-live="polite"
     >
-      <div class="flex items-center justify-between text-xs text-ink-muted px-1 border-b border-border/40 pb-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-sm select-none shrink-0" aria-hidden="true">💡</span>
-          <span class="font-bold text-ink text-xs sm:text-sm shrink-0">{{ stageLabel }}</span>
-          <!-- Stage dots (1 of 3) -->
-          <div
-            class="flex items-center gap-1 ml-1"
-            role="status"
-            :aria-label="`Stage ${stage} of 3`"
-            title="Stage dots"
-          >
-            <span
-              v-for="dot in 3"
-              :key="'dot-' + dot"
-              class="w-2 h-2 rounded-full transition-colors duration-200"
-              :class="dot <= stage ? 'bg-coral' : 'bg-border'"
-              aria-hidden="true"
-            ></span>
-            <span class="sr-only">Stage {{ stage }} of 3</span>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <!-- Hint translation toggle: translates hint suggestions only, never the tutor's message.
-               The single tutor-message control lives on the latest Kai bubble (ChatStream). -->
-          <button
-            v-if="hasTranslation"
-            type="button"
-            class="min-h-[44px] px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-            :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
-            :aria-pressed="showIndonesian ? 'true' : 'false'"
-            title="Translate hint suggestions to Indonesian"
-            :aria-label="showIndonesian ? 'Hide hint translation' : 'Translate hint suggestions to Indonesian'"
-            @click="emit('toggle-indonesian')"
-          >
-            <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <path d="m5 8 6 6"/>
-              <path d="m4 14 6-6 2-3"/>
-              <path d="M2 5h12"/>
-              <path d="M7 2h1"/>
-              <path d="m22 22-5-10-5 10"/>
-              <path d="M14 18h6"/>
-            </svg>
-            <span class="font-bold">{{ showIndonesian ? '✓ Hint translated' : 'Translate hint' }}</span>
-          </button>
-
-          <!-- Dismiss help bar (min 44x44px target) -->
-          <button
-            type="button"
-            class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-            title="Dismiss suggestions"
-            aria-label="Dismiss suggestions"
-            @click="emit('dismiss')"
-          >
-            <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
-        </div>
-      </div>
-
       <!-- Suggestion chips (Clicking displays suggestion, does NOT auto-send) -->
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <button
@@ -195,12 +138,6 @@ const formatSuggestionText = (text: string) => {
           @click="emit('select-suggestion', s)"
         >
           <span class="leading-snug">{{ formatSuggestionText(s.text) }}</span>
-          <span
-            v-if="showIndonesian && s.translation_id"
-            class="text-xs text-ink-muted font-normal block leading-tight italic"
-          >
-            {{ s.translation_id }}
-          </span>
         </button>
 
         <!-- More help: secondary text button -->
@@ -216,8 +153,8 @@ const formatSuggestionText = (text: string) => {
         </button>
       </div>
 
-      <!-- Footer controls row: Give me more time = tertiary/ghost -->
-      <div class="flex items-center justify-between pt-2 px-1 border-t border-border/40 text-xs">
+      <!-- Footer controls row: more time, no second header -->
+      <div class="flex items-center gap-2 pt-2 px-1 border-t border-border/40 text-xs">
         <button
           type="button"
           class="min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40 border border-dashed"
@@ -236,17 +173,65 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Compact Hint button near mic when help hidden. Shows how many explicit
-         hints are left; when the budget is spent the affordance stays visible
-         but inert, with the reason on the label. -->
+    <!-- Live hint without the sheet: an unasked hint would otherwise be
+         invisible on mobile, where the detail block is hidden and the sheet
+         stays closed. It takes the pill's place; tapping opens the sheet for
+         the full list. With nothing to show, the pill asks for a hint and
+         shows the remaining manual budget. -->
     <div
-      v-else-if="!activeReadText"
-      class="flex items-center justify-center min-h-[30px]"
+      v-if="!activeReadText"
+      class="flex items-center justify-center min-h-[30px] w-full"
+      :class="mode === 'detail' ? 'hidden' : 'xl:hidden'"
     >
       <button
+        v-if="primaryHintText"
+        type="button"
+        data-hint-live
+        class="group w-full max-w-[520px] min-h-[52px] text-left rounded-2xl border border-coral/25 bg-coral-soft/60 py-2 pl-2.5 pr-2 shadow-2xs flex items-center gap-2.5 animate-fade-in cursor-pointer transition-colors hover:border-coral/45 hover:bg-coral-soft active:bg-coral-soft focus:outline-none focus:ring-2 focus:ring-coral/40"
+        :title="t('hint.showTitle')"
+        @click="emit('open-sheet')"
+      >
+        <span
+          class="w-8 h-8 shrink-0 rounded-full bg-surface ring-1 ring-coral/20 text-coral flex items-center justify-center"
+          aria-hidden="true"
+        >
+          <svg
+            class="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+            <path d="M9 18h6"></path>
+            <path d="M10 22h4"></path>
+          </svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-[10px] font-bold uppercase tracking-[0.14em] leading-none mb-1 text-[#D9381E]">{{ stageLabel }}</span>
+          <span class="block text-[13px] leading-snug text-ink line-clamp-2">{{ primaryHintText }}</span>
+        </span>
+        <svg
+          class="w-4 h-4 shrink-0 text-ink-muted/70 group-hover:text-coral transition-colors"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </button>
+
+      <button
+        v-else
         id="hintBtn"
         type="button"
-        class="text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="min-h-[44px] text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"
         :class="
           hintsExhausted
             ? 'text-ink-muted/70 bg-surface-soft border-border/60 cursor-not-allowed'
@@ -256,7 +241,7 @@ const formatSuggestionText = (text: string) => {
         :aria-disabled="hintsExhausted ? 'true' : 'false'"
         :title="hintsExhausted ? t('hint.exhaustedTitle') : t('hint.showTitle')"
         :aria-label="hintsExhausted ? t('hint.exhausted') : t('hint.show', { count: hintsRemaining })"
-        @click="emit('manual-trigger')"
+        @click="emit('manual-trigger'); emit('open-sheet')"
       >
         <span class="select-none" aria-hidden="true">💡</span>
         <span>{{ t('hint.label') }}</span>

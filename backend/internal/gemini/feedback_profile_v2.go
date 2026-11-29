@@ -90,16 +90,14 @@ func BuildFeedbackRulesV2() string {
 		"\nOUTPUT DISCIPLINE\n" +
 		"6. priority_item: the single most useful thing to focus on this turn, in plain English. " +
 		"Pick the highest-severity error. If no error, leave empty.\n" +
-		"7. For Beginner and Intermediate learners, add translation_id (Indonesian) to every " +
-		"suggestion. Advanced learners get English only.\n" +
-		"8. ALWAYS fill suggestions (stage_1/2/3). This scaffolds how the learner answers Kai's NEXT question.\n" +
+		"7. ALWAYS fill suggestions (stage_1/2/3). This scaffolds how the learner answers Kai's NEXT question.\n" +
 		"    - stage_1: 1-2 guiding hints (an idea to think about). Never a first-person sentence.\n" +
 		"    - stage_2: 2-3 sentence starters ('I usually prefer...').\n" +
 		"    - stage_3: 2 complete example answers to Kai's question.\n" +
 		"    - Never restate the learner's previous sentence, corrected or not, in any stage.\n" +
-		"9. Never speak, read out, or hint at any of this in your spoken reply. Corrections live " +
+		"8. Never speak, read out, or hint at any of this in your spoken reply. Corrections live " +
 		"only in the notes panel.\n" +
-		"10. Before returning, re-read corrected_full and confirm it contains zero remaining errors."
+		"9. Before returning, re-read corrected_full and confirm it contains zero remaining errors."
 }
 
 // buildToolsForProfile picks the declaration set for the active profile.
@@ -124,8 +122,7 @@ func (c *Client) buildToolsV2() []Tool {
 			Type:        "OBJECT",
 			Description: desc,
 			Properties: map[string]SchemaProperty{
-				"text":           {Type: "STRING", Description: "The scaffolding text."},
-				"translation_id": {Type: "STRING", Description: "Indonesian translation (Beginner/Intermediate only)."},
+				"text": {Type: "STRING", Description: "The scaffolding text."},
 			},
 			Required: []string{"text"},
 		}
@@ -182,7 +179,6 @@ func (c *Client) buildToolsV2() []Tool {
 								"rule":             {Type: "STRING", Description: "One short reusable rule."},
 								"confidence":       {Type: "NUMBER", Description: "0-1 confidence this is a real learner error, not STT noise."},
 								"likely_stt_error": {Type: "BOOLEAN", Description: "True if the transcript likely misheard the learner."},
-								"rule_id_hint":     {Type: "STRING", Description: "Bahasa Indonesia one-sentence rule version."},
 							},
 							Required: []string{"original", "corrected", "category", "severity"},
 						},

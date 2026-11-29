@@ -70,13 +70,13 @@ To prevent uncontrolled scope creep, development is split into three measured ph
 
 ### 3.2. Phase 2 — User Onboarding, Auth & BYOK (In progress)
 
-> Status: authentication, sessions and Postgres persistence are **done**.
-> BYOK, the privacy/consent modal and encrypted key storage remain **deferred**.
+> Status: authentication, sessions, Postgres persistence **and BYOK** are
+> **done**. The privacy/consent modal remains deferred.
 
-- **P1 – BYOK (Bring Your Own Key)** — ⬜ Deferred. Input form for the user's Google AI Studio API key.
+- **P1 – BYOK (Bring Your Own Key)** — ✅ Done. Settings form for the user's Google AI Studio key; the call is refused (`key_required`) until one is stored, and a provider-rejected key renders `upstream_invalid_key`. Pure BYOK: deployed instances refuse a platform key.
 - **P1 – Explicit Privacy & Data Consent** — ⬜ Deferred. Education modal and consent notice that the free Google AI Studio tier uses conversation data to train Google models.
 - **P1 – User Authentication** — ✅ Done. Email+password and optional Google OAuth, cookie-backed sessions in Postgres (`__Host-ziflo_session` in production), per-user preferences and corrections, account deletion, and mandatory login before a call.
-- **P1 – Key Storage Security** — ⬜ Deferred. API key storage on the client (`localStorage`) or AES-256 encrypted in the database.
+- **P1 – Key Storage Security** — ✅ Done. AES-256-GCM at rest in Postgres (`user_api_keys`), KEK from `ZIFLO_KEY_ENCRYPTION_KEY`, user id as AEAD associated data, `last4` for display only. The localStorage option is dropped: `docs/SPEC.md:35` forbids the key ever reaching the browser. See `docs/superpowers/specs/2026-11-18-byok-staging-design.md`.
 
 ### 3.3. Phase 3 — Multimodal & Smart Learning HUD (Future)
 

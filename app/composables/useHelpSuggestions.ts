@@ -7,7 +7,6 @@ import { MAX_MANUAL_HINTS } from '../utils/correctionLimits.ts'
 
 export interface HelpSuggestion {
   text: string
-  translation_id?: string
 }
 
 // The hint budget is a product threshold: it lives with the other limits in
@@ -23,15 +22,12 @@ export const LEVEL_TIMEOUTS = {
 export const LEVEL_CONFIGS = {
   Beginner: {
     hasAudio: true,
-    hasTranslation: true,
   },
   Intermediate: {
     hasAudio: false,
-    hasTranslation: true,
   },
   Advanced: {
     hasAudio: false,
-    hasTranslation: false,
   },
 } as const
 
@@ -53,26 +49,26 @@ export function computeHelpTimeout(
 
 const FALLBACK_SUGGESTIONS: Record<string, Record<number, HelpSuggestion[]>> = {
   Beginner: {
-    1: [{ text: "Tell Kai a simple fact about yourself or your day.", translation_id: "Ceritakan pada Kai satu hal sederhana tentang dirimu atau harimu." }],
+    1: [{ text: "Tell Kai a simple fact about yourself or your day." }],
     2: [
-      { text: "I usually...", translation_id: "Saya biasanya..." },
-      { text: "Yesterday, I...", translation_id: "Kemarin, saya..." }
+      { text: "I usually..." },
+      { text: "Yesterday, I..." }
     ],
     3: [
-      { text: "I usually prefer mornings because it is quiet.", translation_id: "Saya biasanya lebih suka pagi karena tenang." },
-      { text: "I am a night owl because I focus better late.", translation_id: "Saya orang malam karena lebih fokus larut malam." }
+      { text: "I usually prefer mornings because it is quiet." },
+      { text: "I am a night owl because I focus better late." }
     ]
   },
   Intermediate: {
-    1: [{ text: "Think about your daily routine and personal habits.", translation_id: "Pikirkan tentang rutinitas harian dan kebiasaan pribadimu." }],
+    1: [{ text: "Think about your daily routine and personal habits." }],
     2: [
-      { text: "I usually tend to...", translation_id: "Saya biasanya cenderung..." },
-      { text: "To be honest, I think...", translation_id: "Sejujurnya, menurut saya..." },
-      { text: "In my experience...", translation_id: "Dari pengalaman saya..." }
+      { text: "I usually tend to..." },
+      { text: "To be honest, I think..." },
+      { text: "In my experience..." }
     ],
     3: [
-      { text: "I'd definitely say I'm more of a morning person these days.", translation_id: "Saya pasti mengatakan saya lebih suka pagi hari akhir-akhir ini." },
-      { text: "It really depends on my work schedule throughout the week.", translation_id: "Itu sangat tergantung pada jadwal kerja saya sepanjang minggu." }
+      { text: "I'd definitely say I'm more of a morning person these days." },
+      { text: "It really depends on my work schedule throughout the week." }
     ]
   },
   Advanced: {
@@ -105,9 +101,11 @@ export function useHelpSuggestions(options: {
   const isRequesting = ref(false)
   const tryWithoutHelp = ref(false)
   const activeSuggestionToRead = ref<string | null>(null)
-  const activeSuggestionTranslation = ref<string | null>(null)
-  const showIndonesian = ref(false)
   const hasUsedHelpThisTurn = ref(false)
+  // Whether this turn has reached its hint window. The manual Hint entry does
+  // not exist before the first hint is offered: nobody should be able to ask
+  // for help with a question Kai has not finished asking.
+  const hintWindowOpen = ref(false)
 
   // Latency adaptivity
   const latencySamples = ref<number[]>([])
@@ -145,8 +143,8 @@ export function useHelpSuggestions(options: {
     currentSuggestions.value = []
     isHelpVisible.value = false
     activeSuggestionToRead.value = null
-    activeSuggestionTranslation.value = null
     hasUsedHelpThisTurn.value = false
+    hintWindowOpen.value = false
   }
 
   const loadSuggestionsForStage = (stage: 1 | 2 | 3) => {
@@ -173,6 +171,9 @@ export function useHelpSuggestions(options: {
     }
 
     currentSuggestions.value = items ?? []
+    // Producing a hint is what opens the turn's hint window: from here on the
+    // learner may also ask for one by hand.
+    hintWindowOpen.value = true
     isHelpVisible.value = true
   }
 
@@ -188,6 +189,14 @@ export function useHelpSuggestions(options: {
   const hintsRemaining = ref(MAX_MANUAL_HINTS)
   const hintsExhausted = computed(() => hintsRemaining.value <= 0)
 
+  // A call starts from `connecting` with a cleared transcript. The previous
+  // session's hint and its budget must not survive that: a stale hint would
+  // show up with the new call's first message, before any timer has run.
+  const resetForNewSession = () => {
+    resetForNewQuestion()
+    hintsRemaining.value = MAX_MANUAL_HINTS
+  }
+
   const triggerImmediately = () => {
     clearTimer()
     loadSuggestionsForStage(currentStage.value)
@@ -201,14 +210,12 @@ export function useHelpSuggestions(options: {
 
   const selectSuggestionToRead = (s: HelpSuggestion) => {
     activeSuggestionToRead.value = s.text
-    activeSuggestionTranslation.value = s.translation_id || null
     hasUsedHelpThisTurn.value = true
   }
 
   const dismissHelp = () => {
     isHelpVisible.value = false
     activeSuggestionToRead.value = null
-    activeSuggestionTranslation.value = null
   }
 
   const toggleTryWithoutHelp = () => {
@@ -296,14 +303,25 @@ export function useHelpSuggestions(options: {
     }
   })
 
-  // Reset when question advances (new Kai turn completes)
+  // Reset when question advances (new Kai turn completes), and drop everything
+  // when the transcript is cleared: the next call must not inherit this hint.
   watch(currentQuestion, (newQ, oldQ) => {
-    if (newQ && newQ !== oldQ) {
+    if (!newQ) {
+      if (oldQ) resetForNewSession()
+      return
+    }
+    if (newQ !== oldQ) {
       resetForNewQuestion()
       if (conversationState.value === 'listening') {
         armTimer()
       }
     }
+  })
+
+  // Every call — fresh or reconnect — passes through `connecting`. Clearing the
+  // hint there is what keeps it from appearing before the new call's timer.
+  watch(status, (state) => {
+    if (state === 'connecting') resetForNewSession()
   })
 
   // Check if learner spoke a meta utterance to trigger help immediately
@@ -331,11 +349,10 @@ export function useHelpSuggestions(options: {
     currentStage,
     currentSuggestions,
     isHelpVisible,
+    hintWindowOpen,
     isRequesting,
     tryWithoutHelp,
     activeSuggestionToRead,
-    activeSuggestionTranslation,
-    showIndonesian,
     hasUsedHelpThisTurn,
     hintsRemaining,
     hintsExhausted,

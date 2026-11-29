@@ -222,25 +222,6 @@ class AdjudicatedSpanTests(unittest.TestCase):
         self.assertEqual(m["detection"]["certain_gold_error_items"], 1)
 
 
-class TranslationCoverageTests(unittest.TestCase):
-    def test_beginner_alternatives_need_translation_ids(self):
-        gold = {"B1": gold_item("B1", False, level="Beginner"),
-                "I1": gold_item("I1", False, level="Intermediate"),
-                "A1": gold_item("A1", False, level="Advanced")}
-        rows = [
-            result("B1", alternatives=[{"text": "one", "translation_id": "satu"}]),
-            result("I1", alternatives=[{"text": "one", "translation_id": ""},
-                                       {"text": "two"}], level="Intermediate"),
-            result("A1", alternatives=[{"text": "one", "translation_id": ""}], level="Advanced"),
-        ]
-        m = metrics.analyse(rows, gold)
-        t = m["enhancement"]
-        self.assertEqual(t["translation_turns"], 2)
-        self.assertEqual(t["translation_covered"], 1)
-        self.assertEqual(t["translation_coverage_pct"], 50.0)
-        self.assertEqual(t["translation_missing_alternatives"], 2)
-
-
 class BaselineFileTests(unittest.TestCase):
     def test_committed_baseline_parses_and_has_required_keys(self):
         """The committed baseline is the regression reference; a broken file
@@ -329,7 +310,6 @@ class GateTests(unittest.TestCase):
                 "precision": 80.0,
                 "fp_rate": 5.0,
                 "alt_coverage": 100.0,
-                "translation_coverage": 100.0,
                 "tool_fire_pct": 99.9,
             },
             "thresholds": {

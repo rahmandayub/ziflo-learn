@@ -17,8 +17,14 @@ const hint = () => readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'u
 test('chat bubble shows the sentence and a chip; panel shows the corrected sentence', () => {
   const c = chat()
   // Bubble: original sentence only, with marked errors and a count chip.
+  // The corrected sentence may appear inline, but only inside the collapsed-by-
+  // default peek block (isPeekOpen / expandedPeekId): the fixed sentence
+  // itself is the link, with no label above it.
   assert.match(c, /getCorrectionSegments\(msg\)\.originalSegments/, 'bubble renders the learner sentence')
-  assert.doesNotMatch(c, /correctedSegments/, 'bubble must not render the corrected sentence')
+  assert.match(c, /isPeekOpen|expandedPeekId/, 'inline correction lives behind a peek toggle')
+  assert.doesNotMatch(c, /notes\.better/, 'peek has no BETTER label')
+  assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
+  assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
   assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
   assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
 
@@ -28,10 +34,10 @@ test('chat bubble shows the sentence and a chip; panel shows the corrected sente
   assert.match(p, /notes\.why/, 'panel owns the explanation')
 })
 
-test('the bubble chip names a count, not the category alone', () => {
+test('the bubble chip is quiet: count only, no category', () => {
   const c = chat()
-  assert.match(c, /correctionCountLabel\(correctionCount\(msg\)\)/, 'chip shows how many corrections exist')
-  assert.match(c, /formatCategoryChip\(msg\)/, 'chip also names the category')
+  assert.match(c, /fixCountLabel/, 'chip shows the short fix label')
+  assert.doesNotMatch(c, /formatCategoryChip\(msg\)/, 'chip does not name the category')
 })
 
 // --- P1: cross-highlight ---------------------------------------------------
@@ -92,11 +98,12 @@ test('correction text meets AA contrast and is not colour-only', () => {
   assert.match(c, /decoration-color:\s*#c2331c/, 'underline colour meets AA on coral-soft')
 })
 
-test('"Looks good" and category chips use AA-strength colours', () => {
+test('"Looks good" and toggle chevron use AA-strength colours', () => {
   const c = chat()
   assert.match(c, /text-emerald-800/, 'Looks good uses a darker green')
   assert.match(c, /border-emerald-300/, 'Looks good badge has a visible border')
-  assert.match(c, /text-\[#B3301A\]/, 'category chip text is a dark coral, not muted grey')
+  assert.match(c, /correction-toggle/, 'peek uses a chevron toggle, not a pill chip')
+  assert.match(c, /hover:text-coral/, 'toggle hover keeps coral affordance')
 
   const p = panel()
   assert.match(p, /text-rose-900/, 'struck words use a dark rose')
@@ -114,8 +121,9 @@ test('wide screens tighten the chat/notes gap and widen at 1920px', () => {
 test('mobile still gets a bottom sheet, not a squeezed side panel', () => {
   const pg = page()
   assert.match(pg, /bottom sheet/i, 'mobile notes remain a bottom sheet')
-  assert.match(pg, /max-h-\[55vh\]/, 'the sheet stays bounded so the chat is usable')
-  // The close bar is outside the scroll area, so it cannot cover the last card.
+  assert.match(pg, /inset-x-0 bottom-0/, 'sheet docks to the bottom edge')
+  assert.match(pg, /max-h-\[85dvh\]/, 'the sheet stays bounded so the chat is usable')
+  // The sheet scrolls its own body, so the header/close never covers content.
   assert.match(pg, /flex-1 min-h-0 overflow-y-auto/, 'the sheet body scrolls on its own')
-  assert.match(pg, /shrink-0 p-2 bg-canvas border-t/, 'the close bar is pinned outside the scroll area')
+  assert.match(pg, /Close Live Notes/, 'the sheet has its own header close')
 })

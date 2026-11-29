@@ -43,6 +43,9 @@ const en: Messages = {
   // --- Correction chip ----------------------------------------------------
   'correction.count.one': '1 correction',
   'correction.count.other': '{count} corrections',
+  // Short quiet label for the bubble chip: "1 fix", "3 fixes".
+  'correction.fix.one': '1 fix',
+  'correction.fix.other': '{count} fixes',
   'correction.chipHint': 'See the explanation in Live Notes',
   'correction.screenReader': 'You said {text}. {count} in Live Notes.',
 
@@ -123,6 +126,22 @@ const en: Messages = {
   'auth.reauthMismatch':
     'That confirmation was started by a different account. Sign in again to continue.',
   'auth.reauthRequired': 'Please sign in again to confirm this action.',
+  // BYOK: the account's own Gemini key.
+  'auth.apiKeyTitle': 'Gemini API key',
+  'auth.apiKeyHint':
+    'Ziflo uses your own Google AI Studio key. It is encrypted on our server and never sent back to your browser.',
+  'auth.apiKeyLabel': 'API key',
+  'auth.apiKeyPlaceholder': 'Paste your key (starts with AIza…)',
+  'auth.apiKeySave': 'Save key',
+  'auth.apiKeyRemove': 'Remove',
+  'auth.apiKeySaved': 'Key saved.',
+  'auth.apiKeyMissing': 'Add your Gemini API key to start a call.',
+  'auth.apiKeyConnected': 'Key ending in {last4}',
+  'auth.apiKeyGetLink': 'Get a key from Google AI Studio',
+  'auth.apiKeySaveFailed': 'Could not save your key. Please try again.',
+  'auth.apiKeyDeleteFailed': 'Could not remove your key. Please try again.',
+  'auth.apiKeyInvalidFormat':
+    'That does not look like a Gemini API key. Paste the full key from Google AI Studio.',
   'auth.deleteFailed': "Could not delete the account. Please try again.",
   'auth.deleteAccount': 'Delete account',
   'auth.passwordRequired': 'Enter your password to confirm account deletion.',

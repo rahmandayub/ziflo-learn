@@ -29,14 +29,14 @@ test('Recording hides corrections/tips in center', () => {
   assert.match(page, /screenState/, 'ChatPage must provide screenState')
 })
 
-// Item 4: compact hint anchored above mic with 24px spacing
-test('Hint is compact button anchored above mic with spacing', () => {
+// Item 4: minimal hint pill; detail lives in the drag sheet (mobile)
+test('Hint is a minimal pill, detail lives in the sheet', () => {
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   const page = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
   const input = readFileSync('app/components/chat/InputBar.vue', 'utf8')
   const all = help + page + input
   assert.match(all, /Hint/, 'must have compact Hint button')
-  assert.match(all, /mb-6|mt-6|gap-6|24px|space.*24/, 'hint panel must keep >=24px spacing from mic (mb-6 etc)')
+  assert.match(page, /hint-sheet-panel|showHintSheet/, 'hint detail must live in a mobile sheet')
   assert.match(all, /More help/, 'must keep More help label')
   assert.match(all, /Give me more time/, 'must keep Give me more time label')
   assert.match(all, /title=.*(more|time|help)/i, 'hint actions must have tooltips')
@@ -50,9 +50,10 @@ test('Hint is a tap-to-expand button, panel gated on visibility', () => {
   assert.match(help, /v-if="isVisible && suggestions\.length/, 'hint panel must render only when explicitly visible')
 })
 
-// Item 6: Kai-bubble translation removed (not possible for now). The Hint
-// card keeps its own working Translate-hint toggle (real suggestion data).
-test('No Kai-bubble translate control; Hint keeps its own translate toggle', () => {
+// Item 6: no translate control anywhere. The Kai bubble never had a working
+// one, and the hint card's Indonesian toggle is gone too: the product is
+// English-only until a language layer is designed.
+test('No translate control in the Kai bubble or the hint card', () => {
   const chat = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   // The chat translation feature is gone entirely: no button, no state, no copy.
@@ -64,10 +65,11 @@ test('No Kai-bubble translate control; Hint keeps its own translate toggle', () 
   assert.doesNotMatch(chat, /nonEnglishSegment/, 'Kai bubble must not reference the dead nonEnglishSegment field')
   const session = readFileSync('app/composables/useLiveSession.ts', 'utf8')
   assert.doesNotMatch(session, /nonEnglishSegment/, 'ChatMsg must not carry the unused nonEnglishSegment field')
-  // The Hint card keeps its distinct, working hint-translation toggle.
+  // The Hint card must not offer a translation either.
   assert.doesNotMatch(help, /Translate tutor's message/, 'Hint card must not duplicate the tutor control')
   assert.doesNotMatch(help, /Terjemahkan/, 'Hint card must not reuse the Terjemahkan label')
-  assert.match(help, /Translate hint/, 'Hint toggle must carry a distinct hint label')
+  assert.doesNotMatch(help, /Translate hint/, 'Hint card must not offer a hint translation')
+  assert.doesNotMatch(help, /translation_id|showIndonesian/, 'Hint card must not carry translation state')
 })
 
 // Item 8-scope (PTT captions, tap-toggle untouched): mic caption follows screenState

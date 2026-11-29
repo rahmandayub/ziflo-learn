@@ -27,7 +27,6 @@ export interface ErrorSpan {
   likely_stt_error?: boolean
   example_correct: string
   example_incorrect: string
-  rule_id_hint?: string
   // Tahap-2 canonical aliases (backend may send original/corrected).
   original?: string
   corrected?: string
@@ -135,7 +134,6 @@ export interface EnhancementAlternative {
   text: string
   when_to_use?: string
   why_better?: string
-  translation_id?: string
 }
 
 export interface TurnEnhancement {
@@ -177,7 +175,6 @@ export function parseEnhancement(raw: any): TurnEnhancement | undefined {
         text,
         ...(typeof a.when_to_use === 'string' && a.when_to_use.trim() ? { when_to_use: a.when_to_use.trim() } : {}),
         ...(typeof a.why_better === 'string' && a.why_better.trim() ? { why_better: a.why_better.trim() } : {}),
-        ...(typeof a.translation_id === 'string' && a.translation_id.trim() ? { translation_id: a.translation_id.trim() } : {}),
       })
     }
   }
@@ -358,7 +355,6 @@ export function parseAndValidateAnalysis(raw: any, userText: string): TurnAnalys
       ...(likelyStt ? { likely_stt_error: true } : {}),
       example_correct: typeof e.example_correct === 'string' ? e.example_correct.trim() : '',
       example_incorrect: typeof e.example_incorrect === 'string' ? e.example_incorrect.trim() : '',
-      ...(typeof e.rule_id_hint === 'string' && e.rule_id_hint.trim() ? { rule_id_hint: e.rule_id_hint.trim() } : {}),
       ...(typeof e.original === 'string' && e.original.trim() ? { original: e.original.trim() } : {}),
       ...(typeof e.corrected === 'string' && e.corrected.trim() ? { corrected: e.corrected.trim() } : {}),
     })

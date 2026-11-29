@@ -17,9 +17,9 @@ func TestSessionForwardsLearningFeedback(t *testing.T) {
 		Original:      "Yesterday I go to market",
 		CorrectedFull: "Yesterday I went to the market",
 		Suggestions: &gemini.TurnSuggestions{
-			Stage1: []gemini.SuggestionItem{{Text: "Think about yesterday.", TranslationID: "Pikirkan tentang kemarin."}},
-			Stage2: []gemini.SuggestionItem{{Text: "I usually...", TranslationID: "Saya biasanya..."}},
-			Stage3: []gemini.SuggestionItem{{Text: "Yesterday I went there.", TranslationID: "Kemarin saya pergi ke sana."}},
+			Stage1: []gemini.SuggestionItem{{Text: "Think about yesterday."}},
+			Stage2: []gemini.SuggestionItem{{Text: "I usually..."}},
+			Stage3: []gemini.SuggestionItem{{Text: "Yesterday I went there."}},
 		},
 		LegacyOriginal:    "go",
 		LegacyReplacement: "went",

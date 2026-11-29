@@ -2,11 +2,9 @@
 // Dependency audit gate.
 //
 // `npm audit --audit-level=high` fails on any high advisory, including ones
-// upstream has not fixed yet. Today that is picomatch's ReDoS: 4.0.7 is the
-// newest release and the advisory lists no patched version, while
-// `npm audit fix --force` "fixes" it by DOWNGRADING nuxt 4.6 -> 4.3 and
-// vue-router 5 -> 4. So the plain gate can only be satisfied by breaking the
-// app, which is why it was red on main before this change.
+// upstream has not fixed yet. `npm audit fix --force` is not a way out: it
+// "fixes" findings by DOWNGRADING the framework (nuxt 4.6 -> 4.3, vue-router
+// 5 -> 4), so the plain gate can only be satisfied by breaking the app.
 //
 // This gate keeps the check meaningful instead of loosening it:
 //
@@ -21,22 +19,23 @@
 // a visible red gate for an invisible one.
 //
 // Usage: node tools/audit-gate.mjs
+//
+// One advisory is handled outside ALLOWED, on purpose: minimatch's globparts
+// amplification (GHSA-g3hv-75wg-m249) is patched in 11.0.1, but archiver pins
+// readdir-glob 3, which pins minimatch 10. `overrides` in package.json forces
+// readdir-glob onto minimatch 11 rather than allowlisting the advisory.
+// archiver only calls `new Minimatch()`, unchanged across that major. Drop the
+// override once archiver adopts readdir-glob 4, which declares minimatch 11.
 import { execFileSync } from 'node:child_process'
 
 const AUDIT_LEVEL = 'high'
 
 // Advisories with no upstream fix yet. Re-check when the patch lands.
-const ALLOWED = {
-  // Build-time only: picomatch is reached through nuxt's toolchain (unplugin,
-  // tinyglobby, vite) and tailwind's chokidar globs. Exploiting the ReDoS
-  // requires an attacker-controlled extglob pattern; every pattern here comes
-  // from our own config or a dependency manifest, and no user input reaches it.
-  'GHSA-fc5q-39xc-vjpf': {
-    package: 'picomatch',
-    reason: 'ReDoS needs an attacker-controlled extglob pattern; all patterns are static build-time globs',
-    reviewed: '2026-11-18',
-  },
-}
+//
+// Empty on purpose: the picomatch ReDoS (GHSA-fc5q-39xc-vjpf) is no longer
+// reported by `npm audit`, so its allowance was removed rather than left to
+// protect nothing. Add an entry only when a real advisory has no fix.
+const ALLOWED = {}
 
 // npm audit exits non-zero when it finds anything; the JSON is what matters.
 let audit

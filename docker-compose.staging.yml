@@ -1,0 +1,111 @@
+# Ziflo staging: one app container (API + WebSocket + pre-rendered SPA) and one
+# Postgres. Single origin means the session cookie and /ws/live are same-site.
+#
+# The project name is fixed: without it Compose derives "ziflo" from the folder
+# and its `db` service would collide with the dev stack's `ziflo-db-1` (same
+# container name, same network). Keeping the two stacks apart is what lets a
+# dev DB and a staging DB coexist on one machine.
+name: ziflo-staging
+#
+# Usage (see docs/STAGING.md):
+#   cp .env.staging.example .env.staging   # then fill every value
+#   docker compose --env-file .env.staging -f docker-compose.staging.yml up -d --build
+#
+# Required env:
+#   ZIFLO_STAGING_DB_PASSWORD  Postgres password
+#   ZIFLO_KEY_ENCRYPTION_KEY   output of `make keygen` (never reuse dev keys)
+#   ZIFLO_STAGING_SITE         public hostname for the TLS front door (default localhost)
+#   ZIFLO_STAGING_ORIGIN       public origin INCLUDING https, e.g. https://localhost
+#   ZIFLO_STAGING_PORT         HTTPS host port (default 8443)
+#
+# A TLS front door (Caddy) is part of the stack, not an extra: staging forces
+# ZIFLO_COOKIE_SECURE=1 and the __Host- cookie, which a browser only sends over
+# TLS. See docs/STAGING.md.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ziflo
+      POSTGRES_USER: ziflo
+      # Values come from .env.staging. `make staging-up` runs staging-check
+      # first and refuses to start while any of them is empty or CHANGE_ME, so
+      # an unset value never reaches this file.
+      POSTGRES_PASSWORD: ${ZIFLO_STAGING_DB_PASSWORD}
+    volumes:
+      - ziflo_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ziflo -d ziflo"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    # Postgres stays on the compose network: the app is the only client.
+    expose:
+      - "5432"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # The app port is NOT published: Caddy is the only way in, so nobody can
+    # reach the API over plain HTTP and skip the Secure-cookie contract.
+    expose:
+      - "8080"
+    environment:
+      # ZIFLO_ENV must NOT be "dev": every production gate applies. Migrations
+      # run at startup, so no separate migrate step is needed.
+      ZIFLO_ENV: staging
+      PORT: "8080"
+      ZIFLO_STATIC_DIR: /app/static
+      ZIFLO_DATABASE_URL: postgres://ziflo:${ZIFLO_STAGING_DB_PASSWORD}@db:5432/ziflo?sslmode=disable
+      # Pure BYOK: no GEMINI_API_KEY. Every call uses the user's stored key,
+      # sealed under this KEK. Losing the KEK means users must re-enter keys.
+      ZIFLO_KEY_ENCRYPTION_KEY: ${ZIFLO_KEY_ENCRYPTION_KEY}
+      ZIFLO_ALLOWED_ORIGINS: ${ZIFLO_STAGING_ORIGIN}
+      # Forced: staging is not dev, and the config gate refuses anything else.
+      ZIFLO_COOKIE_SECURE: "1"
+      # Optional Google OAuth.
+      ZIFLO_GOOGLE_CLIENT_ID: ${ZIFLO_GOOGLE_CLIENT_ID:-}
+      ZIFLO_GOOGLE_CLIENT_SECRET: ${ZIFLO_GOOGLE_CLIENT_SECRET:-}
+      ZIFLO_GOOGLE_REDIRECT_URL: ${ZIFLO_GOOGLE_REDIRECT_URL:-}
+      # Cost controls operate on call counts/minutes, not provider tokens:
+      # per-call TPM budgeting uses the user's own quota under BYOK.
+      ZIFLO_DAILY_CALLS_PER_USER: ${ZIFLO_DAILY_CALLS_PER_USER:-50}
+      ZIFLO_MAX_CALL_SECONDS: ${ZIFLO_MAX_CALL_SECONDS:-900}
+      ZIFLO_DAILY_CALL_MINUTES: ${ZIFLO_DAILY_CALL_MINUTES:-240}
+      ZIFLO_REGISTER_PER_IP_PER_HOUR: ${ZIFLO_REGISTER_PER_IP_PER_HOUR:-10}
+      ZIFLO_TPM_CEILING: ${ZIFLO_TPM_CEILING:-67000}
+      ZIFLO_METRICS_TOKEN: ${ZIFLO_METRICS_TOKEN:-}
+      ZIFLO_TRUSTED_PROXY_CIDR: ${ZIFLO_TRUSTED_PROXY_CIDR:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started
+    ports:
+      - "${ZIFLO_STAGING_PORT:-8443}:443"
+      - "${ZIFLO_STAGING_HTTP_PORT:-8081}:80"
+    environment:
+      ZIFLO_STAGING_SITE: ${ZIFLO_STAGING_SITE:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ziflo_staging_caddy:/data
+      - ziflo_staging_caddy_config:/config
+
+volumes:
+  ziflo_staging_pgdata:
+  ziflo_staging_caddy:
+  ziflo_staging_caddy_config:

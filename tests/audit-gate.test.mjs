@@ -27,10 +27,13 @@ test('the gate keeps its floor and does not disable itself', () => {
   assert.match(code, /process\.exit\(1\)/, 'a finding must fail the build')
 })
 
-test('every allowance names a package, a reason and a review date', () => {
+test('any allowance names a package, a reason and a review date', () => {
   const code = readFileSync(GATE, 'utf8')
+  // Zero allowances is the healthy state, so this does not require one to
+  // exist. Every entry that does exist has to be fully documented.
+  const declared = [...code.matchAll(/'?(GHSA-[a-z0-9-]+)'?:\s*\{/g)].map((m) => m[1])
   const entries = code.match(/GHSA-[a-z0-9-]+[\s\S]{0,240}?reviewed: '\d{4}-\d{2}-\d{2}'/g) ?? []
-  assert.ok(entries.length > 0, 'the gate must have at least one documented allowance today')
+  assert.equal(entries.length, declared.length, 'an allowance must not skip its reason or review date')
   for (const e of entries) {
     assert.match(e, /package: '/, 'an allowance must name the package')
     assert.match(e, /reason: '.{20,}/, 'an allowance must carry a real reason')
@@ -39,8 +42,18 @@ test('every allowance names a package, a reason and a review date', () => {
 })
 
 test('an allowlisted advisory that no longer exists fails as stale', () => {
-  // Drive the real gate against a temp copy with a fabricated GHSA id.
-  const source = readFileSync(GATE, 'utf8').replace(/GHSA-[a-z0-9-]+/g, 'GHSA-stale-00000000')
+  // Inject a fabricated allowance instead of renaming a real one, so this
+  // holds whether or not the gate needs an allowance today.
+  const source = readFileSync(GATE, 'utf8').replace(
+    /const ALLOWED = \{/,
+    `const ALLOWED = {
+  'GHSA-stale-00000000': {
+    package: 'stale-pkg',
+    reason: 'fabricated by the audit-gate test to prove a stale allowance fails',
+    reviewed: '2026-01-01',
+  },`,
+  )
+  assert.notEqual(source, readFileSync(GATE, 'utf8'), 'the injection must apply to the gate source')
   const tmp = 'tools/.audit-gate-stale.test.mjs'
   writeFileSync(tmp, source)
   try {

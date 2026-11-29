@@ -119,8 +119,64 @@ func (d *appDeps) newBrowserSession(conn *websocket.Conn, r *http.Request) *sess
 	case "1", "true", "yes", "on":
 		sess.SetStyleSuggestions(true)
 	}
+	sess.SetLimiter(d.geminiLimiter)
 	sess.SetMetrics(d.metrics)
 	return sess
+}
+
+// resolveCallKey returns the Gemini key this call must dial with, or writes a
+// refusal frame and returns false. Order of preference:
+//
+//  1. the caller's stored key, decrypted with the KEK (pure BYOK path);
+//  2. in dev only, the platform key from the environment.
+//
+// Nothing is charged before this returns, so a keyless call costs the user no
+// quota. Refusal codes are actionable: key_required sends the user to Settings,
+// key_unreadable says the stored value is damaged and must be re-entered. The
+// refusal frames are written on the raw socket because no session writer runs
+// yet on this path.
+func (d *appDeps) resolveCallKey(call *wsCall, userID uuid.UUID) (string, bool) {
+	if d.store == nil {
+		call.sendRefusal("unavailable")
+		return "", false
+	}
+	row, err := d.store.GetUserAPIKey(call.req.Context(), userID)
+	switch {
+	case err == nil:
+		if d.secretBox == nil {
+			// A stored key with no KEK means the deployment lost its key: the
+			// row cannot be opened and must not be silently ignored.
+			log.Printf("[WS] stored key present but no ZIFLO_KEY_ENCRYPTION_KEY is configured")
+			call.sendRefusal("key_unreadable")
+			return "", false
+		}
+		if row.KeyVersion != d.secretBox.Version() {
+			// Only one KEK version is configured. Honouring an older row would
+			// require the old key; refuse rather than guess.
+			log.Printf("[WS] stored key uses KEK version %d, configured %d", row.KeyVersion, d.secretBox.Version())
+			call.sendRefusal("key_unreadable")
+			return "", false
+		}
+		plain, err := d.secretBox.Open(row.Nonce, row.Ciphertext, []byte(userID.String()))
+		if err != nil {
+			log.Printf("[WS] stored key failed to decrypt (tampered or wrong KEK)")
+			call.sendRefusal("key_unreadable")
+			return "", false
+		}
+		return string(plain), true
+	case errors.Is(err, auth.ErrNotFound):
+		// Dev convenience: the platform key stands in for a missing key. In
+		// dev config that key is optional; elsewhere config.Validate forbids it.
+		if d.cfg.GeminiAPIKey != "" && d.cfg.Env == "dev" {
+			return d.cfg.GeminiAPIKey, true
+		}
+		call.sendRefusal("key_required")
+		return "", false
+	default:
+		log.Printf("[WS] api key lookup failed: %v", obs.RedactSecrets(err.Error()))
+		call.sendRefusal("unavailable")
+		return "", false
+	}
 }
 
 // handleWSLive is the /ws/live handler: admission (session, origin, token,
@@ -159,6 +215,18 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 	// Pin the UTC day at connect time: every later charge for this call
 	// targets the day it started on, even across UTC midnight.
 	day := time.Now().UTC()
+
+	// BYOK: resolve the caller's key BEFORE charging anything. A user with no
+	// key, or one that cannot be decrypted, must not have a call charged and
+	// must not reach the provider. In dev without a KEK the platform key is
+	// the fallback (config.Validate refuses that combination outside dev).
+	apiKey, ok := d.resolveCallKey(call, userID)
+	if !ok {
+		_ = conn.Close()
+		return
+	}
+	call.sess.SetCredentials(userID.String(), apiKey)
+
 	usage, err := d.admitCall(r.Context(), userID, day)
 	if err != nil {
 		// Every admission refusal fails closed with quota_exceeded: the

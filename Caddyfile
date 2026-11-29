@@ -1,0 +1,25 @@
+# Ziflo staging front door.
+#
+# The app runs with ZIFLO_ENV=staging, which forces ZIFLO_COOKIE_SECURE=1 and
+# therefore the __Host- session cookie. That cookie is only accepted over TLS,
+# so this proxy is not optional: without it the browser silently drops the
+# session and every API call reads as auth_required.
+#
+# Default is a local hostname with Caddy's internal CA (self-signed; the
+# browser asks you to trust it once). Point ZIFLO_STAGING_SITE at a real domain
+# and remove `tls internal` to get an automatic Let's Encrypt certificate.
+{$ZIFLO_STAGING_SITE:localhost} {
+	tls internal
+
+	# One upstream: the Go server serves the API, /ws/live and the SPA.
+	# WebSocket upgrades pass through Caddy unchanged.
+	reverse_proxy app:8080 {
+		# Long-lived voice sockets must not be cut by a proxy idle timeout.
+		transport http {
+			read_timeout 1h
+			write_timeout 1h
+		}
+	}
+
+	encode zstd gzip
+}

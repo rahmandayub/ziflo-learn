@@ -50,10 +50,6 @@ const (
 	RuleAlternativesRepeat EnhancementRule = "alternatives_repeat"
 	// RuleRegisterMatchInconsistent: detected register != expected register must not claim match=true.
 	RuleRegisterMatchInconsistent EnhancementRule = "register_match_inconsistent"
-	// RuleTranslationRequired: Beginner/Intermediate alternatives must carry an
-	// Indonesian translation_id. The app renders it under the alternative; a
-	// blank id means the learner sees English they cannot fully use yet.
-	RuleTranslationRequired EnhancementRule = "translation_required"
 	// RuleAlternativeNewEntity: an alternative must not introduce facts the
 	// learner did not say. A "rewrite" that adds a name, place, or number is a
 	// different sentence, and the user cannot tell where it came from.
@@ -89,13 +85,6 @@ func (v EnhancementViolation) String() string {
 //
 // Returns nil when the payload is acceptable.
 func ValidateEnhancement(e *Enhancement, original, correctionStatus string, scenarioAndFormality ...string) *EnhancementViolation {
-	return ValidateEnhancementWithLevel(e, original, correctionStatus, "", scenarioAndFormality...)
-}
-
-// ValidateEnhancementWithLevel is ValidateEnhancement plus the learner level,
-// which decides whether every alternative must carry an Indonesian
-// translation_id. Keep ValidateEnhancement for callers that have no level.
-func ValidateEnhancementWithLevel(e *Enhancement, original, correctionStatus, level string, scenarioAndFormality ...string) *EnhancementViolation {
 	if e == nil {
 		return nil
 	}
@@ -195,21 +184,6 @@ func ValidateEnhancementWithLevel(e *Enhancement, original, correctionStatus, le
 		}
 	}
 
-	// Beginner/Intermediate alternatives must be usable without knowing the
-	// English wording: translation_id is what the panel shows beneath them.
-	if translationRequired(level) {
-		for i, a := range e.Alternatives {
-			if strings.TrimSpace(a.TranslationID) == "" {
-				return &EnhancementViolation{
-					Rule: RuleTranslationRequired,
-					Instruction: fmt.Sprintf(
-						"Alternative %d is missing translation_id. Add the accurate Indonesian "+
-							"translation of that alternative; do not change its English text.", i+1),
-				}
-			}
-		}
-	}
-
 	// A detected mismatch must come with something to say instead.
 	if !e.RegisterMatch && len(e.Alternatives) == 0 {
 		expected := strings.TrimSpace(e.ExpectedRegister)
@@ -271,14 +245,6 @@ func RepairInstruction(v *EnhancementViolation) string {
 		v.Instruction + "\n" +
 		"Call report_enhancement again with the same naturalness and register " +
 		"assessment, and only fix what the rule names."
-}
-
-// translationRequired reports whether a level expects Indonesian translations.
-// Unknown/empty level is treated as not requiring them: the validator must not
-// reject payloads for context it was never given.
-func translationRequired(level string) bool {
-	return strings.EqualFold(strings.TrimSpace(level), "Beginner") ||
-		strings.EqualFold(strings.TrimSpace(level), "Intermediate")
 }
 
 // MaxAlternativeLengthRatio bounds a rewrite against the learner's sentence.

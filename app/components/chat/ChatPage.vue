@@ -4,6 +4,7 @@ import WelcomeView from './WelcomeView.vue'
 import ChatStream from './ChatStream.vue'
 import InputBar from './InputBar.vue'
 import DesktopSidePanel from './DesktopSidePanel.vue'
+import SavedCorrectionsList from './SavedCorrectionsList.vue'
 import HelpSuggestionsBar from './HelpSuggestionsBar.vue'
 import ErrorState from './ErrorState.vue'
 import { useLiveSession } from '~/composables/useLiveSession'
@@ -11,6 +12,7 @@ import { useAuth } from '~/composables/useAuth'
 import { useHelpSuggestions } from '~/composables/useHelpSuggestions'
 import { useScreenState } from '~/composables/useScreenState'
 import { useOnlineStatus } from '~/composables/useOnlineStatus'
+import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { t } from '~/utils/i18n'
 import { info, warn } from '~/utils/logger'
 
@@ -102,11 +104,10 @@ const {
   currentStage,
   currentSuggestions,
   isHelpVisible,
+  hintWindowOpen,
   isRequesting,
   tryWithoutHelp,
   activeSuggestionToRead,
-  activeSuggestionTranslation,
-  showIndonesian,
   triggerHelpManually,
   advanceStage,
   selectSuggestionToRead,
@@ -133,7 +134,266 @@ const onStart = (topic?: string) => {
 }
 
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
+
+// The Hint entry belongs to the learner's turn: while Kai is still thinking or
+// speaking there is nothing to answer yet, so no hint affordance is mounted.
+const tutorTalking = computed(
+  () => conversationState.value === 'ai_speaking' || conversationState.value === 'thinking'
+)
 const showMobileNotes = ref(false)
+type SheetStop = 'peek' | 'half' | 'full'
+type UnifiedView = 'notes' | 'saved'
+const sheetStop = ref<SheetStop>('half')
+const unifiedView = ref<UnifiedView>('notes')
+const sheetDragY = ref(0)
+const sheetDragging = ref(false)
+const sheetCloseBtn = ref<HTMLButtonElement | null>(null)
+const sheetTriggerBtn = ref<HTMLButtonElement | null>(null)
+const sheetTitleId = ref('unified-notes')
+const { items: savedItems, remove: removeSaved } = useSavedCorrections()
+const savedCount = computed(() => savedItems.value.length)
+const isDesktop = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches
+
+// Hint sheet: twin of the notes sheet (<xl only). Minimal pill in the live
+// view; the full suggestions live here. Mutually exclusive with notes.
+const showHintSheet = ref(false)
+const hintStop = ref<SheetStop>('half')
+const hintDragY = ref(0)
+const hintDragging = ref(false)
+const hintCloseBtn = ref<HTMLButtonElement | null>(null)
+
+let hintDragStartY: number | null = null
+let hintDragLastY: number | null = null
+let hintDragStartTime = 0
+
+const onHintDragStart = (e: TouchEvent) => {
+  const t = e.touches[0]
+  hintDragStartY = t ? t.clientY : null
+  hintDragLastY = hintDragStartY
+  hintDragStartTime = Date.now()
+  hintDragging.value = true
+  hintDragY.value = 0
+}
+const onHintDragMove = (e: TouchEvent) => {
+  if (hintDragStartY === null) return
+  const t = e.touches[0]
+  if (!t) return
+  hintDragLastY = t.clientY
+  // Down-only follow: the sheet never lifts off the bottom edge while the
+  // finger moves. Raw upward travel is read on release via hintDragLastY.
+  hintDragY.value = Math.max(0, Math.min(600, t.clientY - hintDragStartY))
+}
+// Time-based flick velocity (px/s): one decisive gesture closes from any
+// stop instead of stepping full → half → peek → close one stop per drag.
+const hintVelocity = () => {
+  const dt = Math.max(1, Date.now() - hintDragStartTime)
+  return ((hintDragLastY ?? hintDragStartY ?? 0) - (hintDragStartY ?? 0)) / (dt / 1000)
+}
+const snapHintSheet = () => {
+  if (!hintDragging.value) return
+  hintDragging.value = false
+  const dy = hintDragY.value
+  // Raw travel (up is negative): dy is clamped to >= 0 for the follow, so
+  // upward gestures must be read from the raw last position instead.
+  const raw = (hintDragLastY ?? hintDragStartY ?? 0) - (hintDragStartY ?? 0)
+  const velocity = hintVelocity()
+  hintDragY.value = 0
+  hintDragStartY = null
+  hintDragLastY = null
+  hintDragStartTime = 0
+  // Decisive down: close from any stop in one drag.
+  if (dy > 140 || (dy > 40 && velocity > 500)) {
+    closeHintSheet()
+    return
+  }
+  // Decisive up: expand toward full from any stop in one drag.
+  if (raw < -140 || (raw < -40 && velocity < -500)) {
+    hintStop.value = 'full'
+    return
+  }
+  if (Math.abs(raw) < 24 && Math.abs(dy) < 24) return
+  if (hintStop.value === 'peek' && dy > 80) {
+    closeHintSheet()
+  } else if (hintStop.value === 'peek' && raw < -80) {
+    hintStop.value = 'half'
+  } else if (hintStop.value === 'half' && raw < -80) {
+    hintStop.value = 'full'
+  } else if (hintStop.value === 'full' && dy > 80) {
+    hintStop.value = 'half'
+  }
+}
+
+const hintBackdropOpacity = computed(() => (hintStop.value === 'peek' ? 0 : 1))
+const hintMaxHeight = computed(() =>
+  hintStop.value === 'full' ? 'max-h-[85dvh]' : hintStop.value === 'half' ? 'max-h-[50dvh]' : 'max-h-[112px]'
+)
+
+// Count of notes turns for the mobile sheet header / trigger badge.
+// Same predicate as the panel's sessionCorrections (DesktopSidePanel):
+// a correction, an enhancement placeholder, or enhancement alternatives.
+const mobileNotesCount = computed(
+  () =>
+    messages.value.filter(
+      (m) =>
+        m.role === 'user' &&
+        (m.correction ||
+          (m.analysis && m.analysis.status === 'corrected') ||
+          m.enhancementPending ||
+          (m.enhancement && m.enhancement.alternatives.length > 0)) &&
+        !m.hidden
+    ).length
+)
+
+const openHintSheet = (stop: SheetStop = 'half') => {
+  // One sheet at a time: the hint sheet replaces the unified sheet.
+  showMobileNotes.value = false
+  hintStop.value = stop
+  showHintSheet.value = true
+}
+
+const closeHintSheet = () => {
+  showHintSheet.value = false
+}
+
+const openUnifiedSheet = (view: UnifiedView = 'notes', stop: SheetStop = 'half') => {
+  // The sheet is the deep-dive; the hint panel is the quick suggestion.
+  // They never stay expanded together over the mic.
+  dismissHelp()
+  showHintSheet.value = false
+  unifiedView.value = view
+  sheetStop.value = stop
+  showMobileNotes.value = true
+  // Everything on screen is now seen.
+  seenNotesCount.value = mobileNotesCount.value
+}
+
+const openMobileNotes = (stop: SheetStop = 'half') => {
+  openUnifiedSheet('notes', stop)
+}
+
+const openSavedSheet = (stop: SheetStop = 'half') => {
+  openUnifiedSheet('saved', stop)
+}
+
+const closeMobileNotes = () => {
+  showMobileNotes.value = false
+}
+
+// Corrections the learner has not opened the sheet for yet.
+const seenNotesCount = ref(0)
+const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.value)
+
+// Lock background scroll while the sheet is open past peek; never leak it
+// on unmount or route change. Opening moves focus into the dialog (the
+// close button); closing returns it to the trigger that opened it.
+watch([showMobileNotes, sheetStop], ([open, stop]) => {
+  if (typeof document === 'undefined') return
+  if (!showHintSheet.value) document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
+  if (open) {
+    sheetTitleId.value = unifiedView.value === 'saved' ? 'unified-saved' : 'unified-notes'
+    nextTick(() => sheetCloseBtn.value?.focus())
+  } else if (!showHintSheet.value) {
+    nextTick(() => sheetTriggerBtn.value?.focus())
+  }
+})
+
+// Switching views moves the title id; keep focus on the sheet close button
+// so the screen reader announces the new title via aria-labelledby.
+watch(unifiedView, (view) => {
+  if (!showMobileNotes.value) return
+  sheetTitleId.value = view === 'saved' ? 'unified-saved' : 'unified-notes'
+  nextTick(() => sheetCloseBtn.value?.focus())
+})
+
+watch([showHintSheet, hintStop], ([open, stop]) => {
+  if (typeof document === 'undefined') return
+  if (!showMobileNotes.value) document.body.style.overflow = open && stop !== 'peek' ? 'hidden' : ''
+  if (open) {
+    nextTick(() => hintCloseBtn.value?.focus())
+  } else if (!showMobileNotes.value) {
+    nextTick(() => sheetTriggerBtn.value?.focus())
+  }
+})
+
+// --- Drag sheet gestures in both directions -----------------------------------
+// A decisive down flick closes from any stop in one drag (no more
+// full → half → peek → close stepping). A decisive up flick expands to
+// full. Small wobbles settle back to the current stop.
+let sheetDragStartY: number | null = null
+let sheetDragLastY: number | null = null
+let sheetDragStartTime = 0
+
+const onSheetDragStart = (e: TouchEvent) => {
+  const t = e.touches[0]
+  sheetDragStartY = t ? t.clientY : null
+  sheetDragLastY = sheetDragStartY
+  sheetDragStartTime = Date.now()
+  sheetDragging.value = true
+  sheetDragY.value = 0
+}
+const onSheetDragMove = (e: TouchEvent) => {
+  if (sheetDragStartY === null) return
+  const t = e.touches[0]
+  if (!t) return
+  sheetDragLastY = t.clientY
+  // Down-only follow: the sheet never lifts off the bottom edge while the
+  // finger moves. Raw upward travel is read on release via sheetDragLastY.
+  sheetDragY.value = Math.max(0, Math.min(600, t.clientY - sheetDragStartY))
+}
+const sheetVelocity = () => {
+  const dt = Math.max(1, Date.now() - sheetDragStartTime)
+  return ((sheetDragLastY ?? sheetDragStartY ?? 0) - (sheetDragStartY ?? 0)) / (dt / 1000)
+}
+const snapSheet = () => {
+  if (!sheetDragging.value) return
+  sheetDragging.value = false
+  const dy = sheetDragY.value
+  // Raw travel (up is negative): dy is clamped to >= 0 for the follow, so
+  // upward gestures must be read from the raw last position instead.
+  const raw = (sheetDragLastY ?? sheetDragStartY ?? 0) - (sheetDragStartY ?? 0)
+  const velocity = sheetVelocity()
+  sheetDragY.value = 0
+  sheetDragStartY = null
+  sheetDragLastY = null
+  sheetDragStartTime = 0
+  // Decisive down: close from any stop in one drag.
+  if (dy > 140 || (dy > 40 && velocity > 500)) {
+    closeMobileNotes()
+    return
+  }
+  // Decisive up: expand to full from any stop in one drag.
+  if (raw < -140 || (raw < -40 && velocity < -500)) {
+    sheetStop.value = 'full'
+    return
+  }
+  if (Math.abs(raw) < 24 && Math.abs(dy) < 24) return
+  // Medium drags nudge one stop in the drag direction; peek down closes.
+  if (sheetStop.value === 'peek' && dy > 80) {
+    closeMobileNotes()
+  } else if (sheetStop.value === 'peek' && raw < -80) {
+    sheetStop.value = 'half'
+  } else if (sheetStop.value === 'half' && raw < -80) {
+    sheetStop.value = 'full'
+  } else if (sheetStop.value === 'full' && dy > 80) {
+    sheetStop.value = 'half'
+  }
+}
+
+// Fraction 0 (peek) → 1 (half+) drives the backdrop fade. Full shares the
+// half backdrop so reading stays focused.
+const sheetBackdropOpacity = computed(() => (sheetStop.value === 'peek' ? 0 : 1))
+const sheetMaxHeight = computed(() =>
+  sheetStop.value === 'full' ? 'max-h-[85dvh]' : sheetStop.value === 'half' ? 'max-h-[50dvh]' : 'max-h-[112px]'
+)
+
+// ESC closes whichever sheet is open. Registered once; guarded by the refs.
+const onSheetKeyDown = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') return
+  if (!showMobileNotes.value && !showHintSheet.value) return
+  e.stopPropagation()
+  if (showHintSheet.value) closeHintSheet()
+  else closeMobileNotes()
+}
 
 const isInitialWelcome = computed(() => status.value === 'idle' && messages.value.length === 0)
 // Cross-highlight: clicking corrected text in a bubble focuses the matching
@@ -147,7 +407,7 @@ const onSeekCorrection = (id: number) => {
   // On mobile the notes live in a bottom sheet; open it so the seek has a
   // visible destination instead of scrolling to a card that is not mounted.
   if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1280px)').matches) {
-    showMobileNotes.value = true
+    openMobileNotes('full')
   }
   if (typeof document === 'undefined') return
   nextTick(() => {
@@ -293,6 +553,7 @@ const onVisibilityChange = () => {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('keydown', onSheetKeyDown)
   window.addEventListener('pointerup', onGlobalPointerRelease)
   window.addEventListener('mouseup', onGlobalPointerRelease)
   window.addEventListener('blur', onBlurStop)
@@ -302,16 +563,19 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('keydown', onSheetKeyDown)
   window.removeEventListener('pointerup', onGlobalPointerRelease)
   window.removeEventListener('mouseup', onGlobalPointerRelease)
   window.removeEventListener('blur', onBlurStop)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  // Never leave the background scroll locked if unmounted with sheet open.
+  if (typeof document !== 'undefined') document.body.style.overflow = ''
   // Never leave a stuck PTT turn if unmounted mid-hold.
   isTalking.value = false
 })
 
 // Reused by the later Focus task via props/emits.
-defineExpose({ displayedVolume, pressTalk, releaseTalk })
+defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnifiedSheet })
 </script>
 
 <template>
@@ -426,9 +690,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             <span id="retryCallBtn" class="hidden" aria-hidden="true"></span>
           </div>
 
-          <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens -->
+          <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens. It only exists once the turn's hint window has opened and Kai is done talking: no Hint entry before the first hint. -->
           <HelpSuggestionsBar
-            v-if="status !== 'idle' && status !== 'error' && isOnline"
+            mode="pill"
+            v-if="status !== 'idle' && status !== 'error' && isOnline && hintWindowOpen && !tutorTalking"
             :suggestions="currentSuggestions"
             :stage="currentStage"
             :is-visible="isHelpVisible"
@@ -436,8 +701,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             :user-level="userLevel"
             :try-without-help="tryWithoutHelp"
             :active-read-text="activeSuggestionToRead"
-            :active-read-translation="activeSuggestionTranslation"
-            :show-indonesian="showIndonesian"
             :screen-state="screenState"
             :hints-remaining="hintsRemaining"
             :hints-exhausted="hintsExhausted"
@@ -445,10 +708,104 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @advance-stage="advanceStage"
             @dismiss="dismissHelp"
             @toggle-try-without-help="toggleTryWithoutHelp"
-            @toggle-indonesian="showIndonesian = !showIndonesian"
             @play-audio="playSuggestionAudio"
             @manual-trigger="triggerHelpManually"
+            @open-sheet="openHintSheet()"
           />
+
+          <!-- Mobile Hint sheet (<xl): twin of the Live Notes sheet. The pill
+               above is the only live hint view; the full suggestions live here. -->
+          <div
+            v-if="showHintSheet"
+            class="xl:hidden fixed inset-0 z-30 bg-ink/40 hint-backdrop transition-opacity duration-300"
+            :class="hintBackdropOpacity === 0 ? 'opacity-0 pointer-events-none' : 'opacity-100'"
+            aria-hidden="true"
+            @click="closeHintSheet()"
+          ></div>
+          <div
+            v-if="showHintSheet"
+            class="hint-sheet-panel xl:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            :class="[hintMaxHeight, hintDragging ? 'transition-none' : 'transition-transform duration-[280ms] ease-[cubic-bezier(.32,.72,.35,1)]']"
+            :style="hintDragging && hintDragY > 0 ? { transform: `translateY(${hintDragY}px)` } : {}"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hint bottom sheet"
+          >
+            <div
+              class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber cursor-grab active:cursor-grabbing"
+              aria-hidden="true"
+              @touchstart="onHintDragStart"
+              @touchmove="onHintDragMove"
+              @touchend="snapHintSheet"
+              @touchcancel="snapHintSheet"
+            >
+              <span class="h-1.5 w-12 rounded-full bg-border"></span>
+            </div>
+            <div
+              class="shrink-0 px-4 pb-2 pt-1 flex items-center justify-between border-b border-border/60"
+              @touchstart="onHintDragStart"
+              @touchmove="onHintDragMove"
+              @touchend="snapHintSheet"
+              @touchcancel="snapHintSheet"
+            >
+              <button
+                type="button"
+                class="flex items-center gap-1.5 min-w-0 text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
+                :aria-label="hintStop === 'full' ? 'Minimize Hint, stage ' + currentStage + ' of 3' : 'Expand Hint, stage ' + currentStage + ' of 3'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="hintStop = hintStop === 'full' ? 'half' : hintStop === 'half' ? 'peek' : 'half'"
+              >
+                <span aria-hidden="true">💡</span>
+                <span class="shrink-0">Hint ({{ currentStage }}/3)</span>
+                <span class="flex items-center gap-1" aria-hidden="true">
+                  <span
+                    v-for="dot in 3"
+                    :key="'hdot-' + dot"
+                    class="w-2 h-2 rounded-full"
+                    :class="dot <= currentStage ? 'bg-coral' : 'bg-border'"
+                  ></span>
+                </span>
+              </button>
+              <button
+                ref="hintCloseBtn"
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                aria-label="Close Hint"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="closeHintSheet()"
+              >
+                <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+            <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
+              <HelpSuggestionsBar
+                mode="detail"
+                v-if="status !== 'idle' && status !== 'error' && isOnline"
+                :suggestions="currentSuggestions"
+                :stage="currentStage"
+                :is-visible="isHelpVisible"
+                :is-requesting="isRequesting"
+                :user-level="userLevel"
+                :try-without-help="tryWithoutHelp"
+                :active-read-text="activeSuggestionToRead"
+                :screen-state="screenState"
+                :hints-remaining="hintsRemaining"
+                :hints-exhausted="hintsExhausted"
+                @select-suggestion="selectSuggestionToRead"
+                @advance-stage="advanceStage"
+                @dismiss="dismissHelp"
+                @toggle-try-without-help="toggleTryWithoutHelp"
+                    @play-audio="playSuggestionAudio"
+                @manual-trigger="triggerHelpManually"
+                @open-sheet="openHintSheet()"
+              />
+            </div>
+          </div>
 
           <!-- Voice-First Bottom Controls Footer -->
           <footer class="w-full shrink-0 bg-canvas pt-1 pb-4 max-w-[700px] mx-auto">
@@ -472,13 +829,21 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             <!-- Mobile Live Notes entry (bottom sheet trigger, <xl only) -->
             <div class="xl:hidden flex justify-center pt-2">
               <button
+                ref="sheetTriggerBtn"
                 type="button"
-                class="text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="relative text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 min-h-[44px] rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :aria-expanded="showMobileNotes ? 'true' : 'false'"
                 aria-label="Open Live Notes bottom sheet"
-                @click="showMobileNotes = !showMobileNotes"
+                @click="showMobileNotes ? closeMobileNotes() : openMobileNotes()"
               >
-                📝 Live Notes
+                <span class="inline-flex items-center gap-1.5">
+                  📝 Live Notes ({{ mobileNotesCount }})
+                  <span
+                    v-if="hasUnseenNotes"
+                    class="w-2 h-2 rounded-full bg-coral"
+                    aria-hidden="true"
+                  ></span>
+                </span>
               </button>
             </div>
           </footer>
@@ -495,36 +860,134 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             @hover-correction="onHoverCorrection"
           />
         </div>
-        <!-- Mobile bottom sheet for Live Notes (<xl) -->
+        <!-- Mobile unified sheet (<xl): Notes + Saved share one bottom sheet.
+             Bookmark toggles the view (no tab bar); each view owns its title,
+             count, and back affordance. One drag closes from any stop. -->
         <div
           v-if="showMobileNotes"
-          class="xl:hidden fixed inset-x-3 bottom-28 z-30 flex max-h-[55vh] flex-col overflow-hidden rounded-2xl border border-border bg-canvas shadow-2xl"
+          class="xl:hidden fixed inset-0 z-30 bg-ink/40 backdrop transition-opacity duration-300"
+          :class="sheetBackdropOpacity === 0 ? 'opacity-0 pointer-events-none' : 'opacity-100'"
+          aria-hidden="true"
+          @click="closeMobileNotes()"
+        ></div>
+        <div
+          v-if="showMobileNotes"
+          class="unified-sheet-panel sheet-panel xl:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          :class="[sheetMaxHeight, sheetDragging ? 'transition-none' : 'transition-transform duration-[280ms] ease-[cubic-bezier(.32,.72,.35,1)]']"
+          :style="sheetDragging && sheetDragY > 0 ? { transform: `translateY(${sheetDragY}px)` } : {}"
           role="dialog"
-          aria-label="Live Notes bottom sheet"
+          aria-modal="true"
+          :aria-labelledby="sheetTitleId"
         >
-          <!-- The sheet scrolls its own body, so the close bar never covers
-               the last card's Why? row. The panel is height-auto here (not
-               h-full) so the wrapper, not the panel, owns the scrolling. -->
+          <div
+            class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber cursor-grab active:cursor-grabbing"
+            aria-hidden="true"
+            @touchstart="onSheetDragStart"
+            @touchmove="onSheetDragMove"
+            @touchend="snapSheet"
+            @touchcancel="snapSheet"
+          >
+            <span class="h-1.5 w-12 rounded-full bg-border"></span>
+          </div>
+          <div
+            class="shrink-0 px-4 pb-2 pt-1 flex items-center justify-between border-b border-border/60"
+            @touchstart="onSheetDragStart"
+            @touchmove="onSheetDragMove"
+            @touchend="snapSheet"
+            @touchcancel="snapSheet"
+          >
+            <!-- Notes view title -->
+            <h2
+              v-if="unifiedView === 'notes'"
+              :id="sheetTitleId"
+              class="text-xs font-bold uppercase tracking-wider text-ink"
+            >
+              <button
+                type="button"
+                class="focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
+                :aria-label="sheetStop === 'full' ? 'Minimize Live Notes' : 'Expand Live Notes'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="sheetStop = sheetStop === 'full' ? 'half' : sheetStop === 'half' ? 'peek' : 'half'"
+              >
+                📝 Live Notes ({{ mobileNotesCount }})
+              </button>
+            </h2>
+            <!-- Saved view title + explicit back (bookmark toggles, back is explicit) -->
+            <div v-else class="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40 shrink-0"
+                title="Back to Live Notes"
+                aria-label="Back to Live Notes"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="unifiedView = 'notes'"
+              >
+                <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path d="m15 18-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <h2 :id="sheetTitleId" class="text-xs font-bold uppercase tracking-wider text-ink truncate">
+                🔖 Saved ({{ savedCount }})
+              </h2>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="w-11 h-11 rounded-full hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                :class="unifiedView === 'saved' ? 'text-coral' : 'text-ink-muted hover:text-ink'"
+                :title="unifiedView === 'saved' ? 'Back to Live Notes' : 'Open Saved Corrections'"
+                :aria-label="unifiedView === 'saved' ? 'Back to Live Notes' : 'Open Saved Corrections'"
+                :aria-pressed="unifiedView === 'saved' ? 'true' : 'false'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="unifiedView = unifiedView === 'saved' ? 'notes' : 'saved'"
+              >
+                <svg
+                  class="w-4 h-4 stroke-[2]"
+                  :class="unifiedView === 'saved' ? 'fill-coral' : 'fill-none'"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                </svg>
+              </button>
+              <button
+                ref="sheetCloseBtn"
+                type="button"
+                class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                :aria-label="unifiedView === 'saved' ? 'Close Saved Corrections' : 'Close Live Notes'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="closeMobileNotes()"
+              >
+              <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+            </div>
+          </div>
+          <!-- Unified body: notes view holds the correction cards, saved view
+               reuses the shared list. The wrapper owns the scroll so the last
+               card's Why? row is never covered. -->
           <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
             <DesktopSidePanel
+              v-if="unifiedView === 'notes'"
               :messages="messages"
               :screen-state="screenState"
               :highlight-id="highlightId"
               :hovered-turn-id="hoveredTurnId"
               force-visible
-              @open-saved="emit('open-saved')"
+              hide-header
+              @open-saved="unifiedView = 'saved'"
               @hover-correction="onHoverCorrection"
             />
-          </div>
-          <div class="shrink-0 p-2 bg-canvas border-t border-border/60 flex justify-center">
-            <button
-              type="button"
-              class="text-xs font-semibold px-4 py-2 rounded-full border border-border bg-white focus:outline-none focus:ring-2 focus:ring-coral/40"
-              aria-label="Close Live Notes bottom sheet"
-              @click="showMobileNotes = false"
-            >
-              Close
-            </button>
+            <SavedCorrectionsList
+              v-else
+              @remove="removeSaved($event)"
+            />
           </div>
         </div>
       </div>
@@ -547,6 +1010,13 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
 @media (min-width: 1920px) {
   .chat-column {
     max-width: 860px;
+  }
+}
+
+/* Reduced motion: sheet snaps instantly, no spring. */
+@media (prefers-reduced-motion: reduce) {
+  .sheet-panel {
+    transition: none !important;
   }
 }
 </style>

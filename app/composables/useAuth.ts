@@ -90,6 +90,11 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   const hasGoogle = ref(false)
   const hasPassword = ref(false)
   const correctionsMigrated = ref(false)
+  // BYOK: whether the account has a stored Gemini key. The call button is
+  // gated on this; the key itself never reaches the browser.
+  const hasApiKey = ref(false)
+  // Last four characters of the stored key, for the settings label only.
+  const apiKeyLast4 = ref('')
   // Fixed enum consumed by loginWithGoogle after a reauth-required action.
   const returnView = ref<AuthReturnView>('')
   // Whether the delete-account confirmation view is open. Set by the local
@@ -126,6 +131,8 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasGoogle.value = false
     hasPassword.value = false
     correctionsMigrated.value = false
+    hasApiKey.value = false
+    apiKeyLast4.value = ''
     returnView.value = ''
     showDeleteAccount.value = false
   }
@@ -138,6 +145,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
       hasGoogle.value = payload?.hasGoogle === true
       hasPassword.value = payload?.hasPassword === true
       correctionsMigrated.value = payload?.correctionsMigrated === true
+      hasApiKey.value = payload?.has_api_key === true
       state.value = 'ready'
       error.value = ''
       // A reauth_required deletion parks the fixed return enum. Both a password
@@ -266,6 +274,43 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     notice.value = ''
   }
 
+  // BYOK key management. The key is sent once over the authenticated session
+  // and never read back; the server returns presence and last4 only.
+  const saveApiKey = async (apiKey: string): Promise<boolean> => {
+    error.value = ''
+    const { res, payload } = await request('/me/api-key', {
+      method: 'PUT',
+      body: JSON.stringify({ api_key: apiKey }),
+    })
+    if (!res.ok) {
+      error.value =
+        (payload?.message as string) || t('auth.apiKeySaveFailed')
+      return false
+    }
+    hasApiKey.value = payload?.has_key === true
+    apiKeyLast4.value = (payload?.last4 as string) ?? ''
+    return true
+  }
+
+  const deleteApiKey = async (): Promise<boolean> => {
+    error.value = ''
+    const { res } = await request('/me/api-key', { method: 'DELETE' })
+    if (!res.ok) {
+      error.value = t('auth.apiKeyDeleteFailed')
+      return false
+    }
+    hasApiKey.value = false
+    apiKeyLast4.value = ''
+    return true
+  }
+
+  const loadApiKeyMeta = async (): Promise<void> => {
+    const { res, payload } = await request('/me/api-key', { method: 'GET' })
+    if (!res.ok) return
+    hasApiKey.value = payload?.has_key === true
+    apiKeyLast4.value = (payload?.last4 as string) ?? ''
+  }
+
   const hints = consumeAuthHints(loc?.search ?? '', (cleaned) => {
     const hist = deps.history ?? (typeof window !== 'undefined' ? window.history : undefined)
     if (hist && typeof hist.replaceState === 'function') {
@@ -287,6 +332,8 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     hasGoogle,
     hasPassword,
     correctionsMigrated,
+    hasApiKey,
+    apiKeyLast4,
     returnView,
     showDeleteAccount,
     register,
@@ -299,6 +346,9 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     requireLogin,
     refresh,
     updatePreferences,
+    saveApiKey,
+    deleteApiKey,
+    loadApiKeyMeta,
     clearNotice,
     booted,
   }

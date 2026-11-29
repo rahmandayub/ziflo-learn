@@ -2,18 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('Correction bubble is a light indicator: marked sentence plus a count chip', () => {
+test('Correction bubble is a light indicator: marked sentence plus a chevron toggle', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
-  // The bubble marks the wrong words in the learner's sentence and shows how
-  // many corrections exist. The corrected sentence lives in Live Notes only.
+  // The bubble marks the wrong words in the learner's sentence and shows a
+  // tiny chevron toggle. The corrected sentence may appear inline, but only
+  // inside the collapsed-by-default peek (fixed sentence as link); the rule
+  // and examples still live in Live Notes only.
   assert.match(content, /correction-mark/, 'Wrong words must be marked inline')
-  assert.match(content, /correctionCountLabel/, 'Bubble must show a correction count chip')
-  assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
+  assert.match(content, /correction-toggle/, 'Bubble shows a chevron toggle, not a pill chip')
+  assert.match(content, /seek-correction/, 'Toggle must focus the matching Live Notes card')
+  assert.match(content, /isPeekOpen|expandedPeekId/, 'Corrected sentence lives behind a peek toggle')
+  assert.doesNotMatch(content, /notes\.better/, 'Peek has no BETTER label')
   assert.doesNotMatch(
     content,
-    /getCorrectionSegments\(msg\)\.correctedSegments/,
-    'Bubble must not reprint the corrected sentence in green'
+    /getRule\(/,
+    'Bubble must not render the rule'
   )
 })
 
@@ -92,12 +96,12 @@ test('End button uses outlined destructive style with confirmation dialog', () =
   assert.match(navContent, /role="alertdialog"/, 'Confirmation dialog must have alertdialog role')
 })
 
-test('Backend Gemini Live prompt contains code-switching instructions', () => {
+test('Backend Gemini Live prompt keeps code-switching handling language-neutral', () => {
   const clientContent = readFileSync('backend/internal/gemini/client.go', 'utf8')
 
   assert.match(clientContent, /Code-switching/, 'Prompt must contain code-switching instructions')
-  assert.match(clientContent, /Indonesian/, 'Prompt must mention Indonesian handling')
   assert.match(clientContent, /In English you could say/, 'Prompt must suggest English equivalent template')
+  assert.doesNotMatch(clientContent, /Indonesian/, 'Prompt must not single out one native language')
 })
 
 test('Desktop side panel and session summary components exist', () => {

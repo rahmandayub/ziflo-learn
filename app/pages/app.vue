@@ -57,10 +57,24 @@ const summaryMessages = ref<ChatMsg[]>([]);
 // ChatPage owns pressTalk/releaseTalk (PTT key/pointer guards); the shell
 // forwards FocusMode mic events to the same handlers so both mics share one
 // path. FocusMode emits press-talk/release-talk, ChatPage exposes them.
+// Mobile saved entries (<xl) open the unified sheet instead of the drawer.
 const chatPageRef = ref<{
     pressTalk: () => void;
     releaseTalk: () => void;
+    openSavedSheet: () => void;
+    openUnifiedSheet: (view?: string, stop?: string) => void;
 } | null>(null);
+
+const isMobileViewport = () =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches === false;
+
+const openSavedEntry = () => {
+    if (isMobileViewport()) {
+        chatPageRef.value?.openSavedSheet();
+        return;
+    }
+    showSavedDrawer.value = true;
+};
 
 // Call timer: base ≈ WS-open (status → connecting is set synchronously in
 // startCall on the user gesture, just before WS connect). Ticks while a call
@@ -210,13 +224,13 @@ onUnmounted(() => {
             @open-focus="focusOpen = true"
             @request-reset="showReset = true"
             @end-call="hangUp"
-            @open-saved="showSavedDrawer = true"
+            @open-saved="openSavedEntry"
         />
 
         <ChatPage
             ref="chatPageRef"
             :persona="persona"
-            @open-saved="showSavedDrawer = true"
+            @open-saved="openSavedEntry"
         />
 
         <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views).
@@ -242,7 +256,7 @@ onUnmounted(() => {
                     v-model:persona="persona"
                     v-model:voice="voice"
                     @close="closeSettings"
-                    @open-saved="() => { closeSettings(); showSavedDrawer = true; }"
+                    @open-saved="() => { closeSettings(); openSavedEntry(); }"
                 />
             </div>
         </div>

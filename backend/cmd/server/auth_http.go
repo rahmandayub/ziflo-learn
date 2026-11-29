@@ -127,6 +127,10 @@ type meResponse struct {
 	HasGoogle           bool              `json:"hasGoogle"`
 	HasPassword         bool              `json:"hasPassword"`
 	CorrectionsMigrated bool              `json:"correctionsMigrated"`
+	// HasAPIKey gates the call button in the browser: pure BYOK means a call
+	// cannot start without a stored key, so the client must know before it
+	// dials. The key itself is never part of this payload.
+	HasAPIKey bool `json:"has_api_key"`
 }
 
 // mePayload builds the identity payload for user: identity fields,
@@ -141,10 +145,15 @@ func (d *appDeps) mePayload(ctx context.Context, user *auth.User) (*meResponse, 
 	if err != nil {
 		return nil, err
 	}
+	keyMeta, err := d.store.GetUserAPIKeyMeta(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
 	out := &meResponse{
 		HasGoogle:           user.HasGoogle,
 		HasPassword:         user.HasPassword,
 		CorrectionsMigrated: migrated,
+		HasAPIKey:           keyMeta.HasKey,
 	}
 	out.User.ID = user.ID.String()
 	out.User.Email = user.Email

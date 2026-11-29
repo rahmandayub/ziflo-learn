@@ -143,9 +143,6 @@ def analyse(rows, gold_by_id):
         # be counted as false positives on clean items.
         "adjudicated_spans": 0,
         "adjudicated_items": 0,
-        "translation_expected": 0,
-        "translation_covered": 0,
-        "translation_missing": 0,
     }
 
     # Denominators come from the corpus, not from the rows: a turn with no tool
@@ -249,15 +246,6 @@ def analyse(rows, gold_by_id):
         if alts:
             m["alt_turns"] += 1
             m["alt_total"] += len(alts)
-            # Beginner/Intermediate alternatives must carry an Indonesian
-            # translation_id. Advanced learners are English-only by design.
-            level = (r.get("level") or g.get("level") or "").strip().lower()
-            if level in ("beginner", "intermediate"):
-                m["translation_expected"] += 1
-                missing = [a for a in alts if not str(a.get("translation_id") or "").strip()]
-                m["translation_missing"] += len(missing)
-                if not missing:
-                    m["translation_covered"] += 1
 
         # Alternative expectations: coverage when gold expects an alternative,
         # and false-trigger when gold says no alternative is needed (e.g. friends casual).
@@ -350,11 +338,6 @@ def analyse(rows, gold_by_id):
             "alternative_false_trigger": m["alt_false_trigger"],
             "alternative_false_trigger_pct": _pct(m["alt_false_trigger"], m["alt_no_expected"]),
             "coverage_pct": _pct(m["reg_mismatch_ok"], m["reg_mismatch"]),
-            # B/I turns whose alternatives all carry an Indonesian translation.
-            "translation_turns": m["translation_expected"],
-            "translation_covered": m["translation_covered"],
-            "translation_coverage_pct": _pct(m["translation_covered"], m["translation_expected"]),
-            "translation_missing_alternatives": m["translation_missing"],
         },
         "reliability": {
             "retries": m["retries"],
@@ -438,9 +421,6 @@ def render_text(m):
         f"  scaffolding coverage     {m['suggestions']['covered']}/{m['suggestions']['needed']} = {m['suggestions']['coverage_pct']:.1f}%",
         f"  alternative coverage     {m['enhancement']['alternative_covered']}/{m['enhancement']['alternative_expected']} = {m['enhancement']['alternative_coverage_pct']:.1f}%",
         f"  alt false-trigger        {m['enhancement']['alternative_false_trigger']}/{m['enhancement']['alternative_not_expected']} = {m['enhancement']['alternative_false_trigger_pct']:.1f}%",
-        f"  translation coverage     {m['enhancement']['translation_covered']}/{m['enhancement']['translation_turns']} = {m['enhancement']['translation_coverage_pct']:.1f}%"
-        + (f"  ({m['enhancement']['translation_missing_alternatives']} alternatives missing translation_id)"
-           if m["enhancement"]["translation_missing_alternatives"] else ""),
         f"  turns w/ alternatives    {m['enhancement']['turns_with_alternatives']} ({m['enhancement']['alternatives_total']} total)",
         f"  register mismatches      {m['enhancement']['register_mismatch']} "
         f"({m['enhancement']['register_mismatch_without_alternative']} without alternative)",

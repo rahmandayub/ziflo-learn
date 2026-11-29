@@ -54,7 +54,7 @@ class SnapshotOverlayTests(unittest.TestCase):
             {"id": "C1", "payload": '{"status":"not_applicable"}', "reported_spans": [],
              "tool_called": True, "latency_ms": 900,
              "alternatives": [{"register": "polite", "text": "Could you help me?",
-                               "translation_id": "Bisakah Anda membantu saya?"}]},
+                               }]},
             {"id": "C2", "payload": "", "reported_spans": [], "tool_called": False,
              "latency_ms": 0},
         ])
@@ -109,7 +109,6 @@ class SnapshotOverlayTests(unittest.TestCase):
                                            reliability_results=self.reliability)
         # Only the policy run forces L2 for every register-expected item.
         self.assertEqual(snap["metrics"]["alt_coverage"], 100.0)
-        self.assertEqual(snap["metrics"]["translation_coverage"], 100.0)
 
     def test_meta_records_both_run_provenances(self):
         snap = make_snapshot.build_snapshot(self.canonical, self.corpus,
@@ -125,7 +124,7 @@ class SnapshotOverlayTests(unittest.TestCase):
         for key in ("tool_fire_pct", "uncertain_certain_recall_overall",
                     "precision", "fp_rate"):
             self.assertEqual(src[key], "reliability_from", key)
-        for key in ("alt_coverage", "translation_coverage"):
+        for key in ("alt_coverage",):
             self.assertEqual(src[key], "generated_from", key)
 
     def test_without_overlay_all_metrics_map_to_canonical(self):

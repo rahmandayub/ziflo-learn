@@ -81,8 +81,7 @@ func TestScaffoldingRequiredVsOptional(t *testing.T) {
 						Type:        "OBJECT",
 						Description: desc,
 						Properties: map[string]SchemaProperty{
-							"text":           {Type: "STRING", Description: "The scaffolding text."},
-							"translation_id": {Type: "STRING", Description: "Indonesian translation (Beginner/Intermediate only)."},
+							"text": {Type: "STRING", Description: "The scaffolding text."},
 						},
 						Required: []string{"text"},
 					}

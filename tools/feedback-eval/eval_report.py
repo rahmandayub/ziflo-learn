@@ -145,7 +145,6 @@ def analyse_run(corpus_path, results_path):
     alt_by_group = {}
     false_by_group = {}
     adjudicated_spans = 0; adjudicated_items = 0
-    translation_turns = 0; translation_covered = 0; translation_missing = 0
     reg_mismatch = 0; reg_mismatch_ok = 0
     naturalness_scores = []
     # dispatch accounting: every clean item
@@ -224,13 +223,6 @@ def analyse_run(corpus_path, results_path):
             alts = r.get('alternatives') or []
             if alts:
                 alt_turns += 1; alt_total += len(alts)
-                level = str(r.get('level') or g.get('level') or '').strip().lower()
-                if level in ('beginner', 'intermediate'):
-                    translation_turns += 1
-                    missing = [a for a in alts if not str(a.get('translation_id') or '').strip()]
-                    translation_missing += len(missing)
-                    if not missing:
-                        translation_covered += 1
             exp = bool(g.get('register'))
             grp = str(r.get('id', '?')[:1])
             alt_by_group.setdefault(grp, {'expected': 0, 'covered': 0, 'not_expected': 0, 'false': 0})
@@ -312,9 +304,6 @@ def analyse_run(corpus_path, results_path):
         'alt_not_expected': alt_not_expected, 'alt_false': alt_false, 'alt_false_ids': sorted(alt_false_ids),
         'alt_false_rate': pct(alt_false, alt_not_expected),
         'alt_turns': alt_turns, 'alt_total': alt_total,
-        'translation_turns': translation_turns, 'translation_covered': translation_covered,
-        'translation_coverage': pct(translation_covered, translation_turns),
-        'translation_missing': translation_missing,
         'alt_by_group': alt_by_group,
         'reg_mismatch': reg_mismatch, 'reg_mismatch_ok': reg_mismatch_ok,
         'lat_n': len(lat_all_sorted),
@@ -342,7 +331,6 @@ def render_one(m, head, corpus_hash, results_hash_note="", commit=None):
     lines.append(f"scaffolding_coverage(next-turn stage_1/2/3): {m['suggest_covered']}/{m['suggest_needed']} = {m['suggest_coverage']:.2f}% miss={m['suggest_miss_ids']}")
     lines.append(f"naturalness_alternative_coverage(alts on should_suggest): {m['nat_alt_covered']}/{m['nat_alt_needed']} = {m['nat_alt_coverage']:.2f}% miss={m['nat_alt_miss_ids']}")
     lines.append(f"alternative_coverage(register-expected): {m['alt_covered']}/{m['alt_expected']} = {m['alt_coverage']:.2f}% miss={m['alt_miss_ids']}")
-    lines.append(f"translation_coverage(B/I alternatives): {m['translation_covered']}/{m['translation_turns']} = {m['translation_coverage']:.2f}% missing_alternatives={m['translation_missing']}")
     lines.append(f"alternative_false_trigger: {m['alt_false']}/{m['alt_not_expected']} = {m['alt_false_rate']:.2f}% ids={m['alt_false_ids']}")
     lines.append(f"alternative_by_group: {json.dumps(m['alt_by_group'], sort_keys=True)}")
     lines.append(f"alternatives_total: {m['alt_total']} turns_with_alts={m['alt_turns']} reg_mismatch={m['reg_mismatch']} reg_mismatch_ok={m['reg_mismatch_ok']} mean_naturalness={m['mean_naturalness']}")

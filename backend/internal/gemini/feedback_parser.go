@@ -40,7 +40,6 @@ func ParseLearningFeedbackArgs(args map[string]interface{}) LearningFeedbackData
 				whyWrong, _ := errMap["why_wrong"].(string)
 				exCorr, _ := errMap["example_correct"].(string)
 				exIncorr, _ := errMap["example_incorrect"].(string)
-				ruleID, _ := errMap["rule_id_hint"].(string)
 				var conf float64
 				switch v := errMap["confidence"].(type) {
 				case float64:
@@ -67,7 +66,6 @@ func ParseLearningFeedbackArgs(args map[string]interface{}) LearningFeedbackData
 						LikelySTTError:   stt,
 						ExampleCorrect:   exCorr,
 						ExampleIncorrect: exIncorr,
-						RuleIDHint:       ruleID,
 					})
 				}
 			}
@@ -124,11 +122,9 @@ func ParseLearningFeedbackArgs(args map[string]interface{}) LearningFeedbackData
 				for _, itm := range list {
 					if itemMap, ok := itm.(map[string]interface{}); ok {
 						txt, _ := itemMap["text"].(string)
-						tr, _ := itemMap["translation_id"].(string)
 						if strings.TrimSpace(txt) != "" {
 							res = append(res, SuggestionItem{
-								Text:          strings.TrimSpace(txt),
-								TranslationID: strings.TrimSpace(tr),
+								Text: strings.TrimSpace(txt),
 							})
 						}
 					}

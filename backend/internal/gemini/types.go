@@ -317,7 +317,6 @@ type ErrorDetail struct {
 	LikelySTTError   bool    `json:"likely_stt_error,omitempty"`
 	ExampleCorrect   string  `json:"example_correct,omitempty"`
 	ExampleIncorrect string  `json:"example_incorrect,omitempty"`
-	RuleIDHint       string  `json:"rule_id_hint,omitempty"`
 }
 
 // OriginalText returns the exact erroneous fragment, accepting both the
@@ -342,11 +341,10 @@ func (e ErrorDetail) CorrectedText() string {
 // sentence. It answers "would a native speaker say it this way?", which is a
 // different question from "is it wrong?".
 type EnhancementAlternative struct {
-	Register      string `json:"register"`
-	Text          string `json:"text"`
-	WhenToUse     string `json:"when_to_use,omitempty"`
-	WhyBetter     string `json:"why_better,omitempty"`
-	TranslationID string `json:"translation_id,omitempty"`
+	Register  string `json:"register"`
+	Text      string `json:"text"`
+	WhenToUse string `json:"when_to_use,omitempty"`
+	WhyBetter string `json:"why_better,omitempty"`
 }
 
 // Enhancement is layer 2 of the feedback contract, delivered as its own event

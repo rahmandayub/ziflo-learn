@@ -30,6 +30,7 @@ import { evaluateTapTick } from '~/utils/tapTimers'
 import { enhancementDogfood } from '~/utils/enhancementDogfood'
 import { debug, info, warn, error, setSession, setTurn } from '~/utils/logger'
 import { t } from '~/utils/i18n'
+import { useAuth } from './useAuth'
 
 export type SessionStatus = 'idle' | 'connecting' | 'reconnecting' | 'listening' | 'speaking' | 'error'
 
@@ -127,9 +128,9 @@ export function writeStoredTalkTrigger(value: TalkTrigger) {
 }
 
 export interface TurnSuggestions {
-  stage_1?: Array<{ text: string; translation_id?: string }>
-  stage_2?: Array<{ text: string; translation_id?: string }>
-  stage_3?: Array<{ text: string; translation_id?: string }>
+  stage_1?: Array<{ text: string }>
+  stage_2?: Array<{ text: string }>
+  stage_3?: Array<{ text: string }>
 }
 
 export type ChatMsg = {
@@ -239,7 +240,11 @@ export const ERROR_MESSAGES: Record<string, string> = {
   upstream_model_not_available: 'This tutor model is not available for the current key. Please check the model or key tier.',
   session_lost: 'Lost connection to Kai. Please restart the call.',
   reconnect_exhausted: 'Could not reconnect to Kai. Please restart the call.',
+  // Kept for older backends; current servers send key_required instead.
   config_missing_key: 'The tutor service is not configured. Please contact support.',
+  key_required: 'Add your Gemini API key in Settings to start a call.',
+  key_unreadable: 'Your stored key could not be read. Please add it again in Settings.',
+  invalid_key_format: 'That does not look like a Gemini API key. Paste the full key from Google AI Studio.',
   session_max_lifetime: 'Session time limit reached. Please start a new call.',
   internal: 'Something went wrong. Please restart the call.',
   auth_required: 'Please sign in to continue.',
@@ -1577,6 +1582,26 @@ function createLiveSession() {
     timeLimitReached = false
     const usage = await fetchUsage()
     if (loginRequired.value) return
+    // BYOK: a call cannot start without a stored key. Blocking here avoids a
+    // pointless socket upgrade; the WS gate still refuses independently.
+    // Only a definitively-signed-in account is gated: a store driven without
+    // the auth shell (tests, embedders) must keep its old behaviour, and the
+    // WS gate refuses keyless calls authoritatively either way.
+    if (!reconnecting) {
+      const auth = useAuth()
+      // A real account is the precondition: `user` comes from /auth/me's own
+      // payload. A store driven without the auth shell (tests, embedders) has
+      // no user and keeps its previous behaviour; the WS gate still refuses
+      // keyless calls authoritatively.
+      if (auth.state.value === 'ready' && auth.user.value) {
+        if (!auth.hasApiKey.value) await auth.loadApiKeyMeta()
+        if (!auth.hasApiKey.value) {
+          blockBeforeSocket(t('auth.apiKeyMissing'))
+          showSettings.value = true
+          return
+        }
+      }
+    }
     if (usage) {
       // A reconnect resumes a call this user already owns; the old slot may
       // still read active for a beat. The WS gate is authoritative there, so
@@ -2188,6 +2213,14 @@ function createLiveSession() {
               }
               if (msg.code === 'quota_exceeded') {
                 handleCallRefusal('quota_exceeded', t('call.quotaExceeded'))
+                break
+              }
+              if (msg.code === 'key_required' || msg.code === 'key_unreadable') {
+                // BYOK: nothing was charged and no provider call ran. Send the
+                // learner straight to the settings panel (which hosts the key
+                // form) instead of a dead-end error card.
+                handleCallRefusal(msg.code, errorMessageFor(msg.code, msg.message))
+                showSettings.value = true
                 break
               }
               if (msg.code === 'upstream_rate_limited') {

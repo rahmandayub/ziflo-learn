@@ -15,8 +15,11 @@ const props = withDefaults(
     // Turn id hovered in the chat stream, so the matching card can answer.
     hoveredTurnId?: number | null
     forceVisible?: boolean
+    // Inside the mobile sheet the sheet owns the header (Live Notes + X),
+    // so the panel hides its own Hide-notes row to avoid a double header.
+    hideHeader?: boolean
   }>(),
-  { screenState: '', highlightId: null, hoveredTurnId: null, forceVisible: false }
+  { screenState: '', highlightId: null, hoveredTurnId: null, forceVisible: false, hideHeader: false }
 )
 
 const emit = defineEmits<{
@@ -134,7 +137,6 @@ const toggleSave = (m: ChatMsg) => {
   const err: any = m.analysis?.errors[0] as any
   const whyWrong: string | undefined = err?.why_wrong
   const rule = m.analysis?.errors[0]?.rule || m.feedback || ''
-  const ruleId = m.analysis?.errors[0]?.rule_id_hint
   const category = m.analysis?.errors[0]?.category || (m.correction as any)?.category
   const wasSaved = isMsgSaved(m)
 
@@ -142,7 +144,6 @@ const toggleSave = (m: ChatMsg) => {
     original: orig,
     corrected: corr,
     explanation: whyWrong || rule,
-    ...(ruleId ? { explanationId: ruleId } : {}),
     ...(category ? { category } : {}),
     ...(whyWrong && rule && whyWrong !== rule ? { whyWrong, rule } : {}),
     // A saved item stays anchored to the turn it came from.
@@ -384,8 +385,9 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
       <span>{{ toastText }}</span>
     </div>
 
-    <!-- Header with Clear Collapse Toggle (WCAG AA accessible) -->
-    <div class="p-3.5 border-b border-border/70 flex items-center justify-between bg-canvas shrink-0">
+    <!-- Header with Clear Collapse Toggle (WCAG AA accessible).
+         Hidden inside the mobile sheet: the sheet owns its own header. -->
+    <div v-if="!hideHeader" class="p-3.5 border-b border-border/70 flex items-center justify-between bg-canvas shrink-0">
       <div v-if="!isCollapsed" class="flex items-center space-x-2 min-w-0">
         <span class="text-base select-none" aria-hidden="true">📝</span>
         <h2 class="text-xs font-bold uppercase tracking-wider text-ink">Live Notes</h2>
@@ -447,9 +449,11 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
 
     <!-- Expanded View Content: dimmed while recording to reduce reading load -->
     <div v-else class="flex-1 overflow-y-auto p-4 space-y-5" :class="screenState === 'recording' ? 'opacity-60 pointer-events-none' : ''">
-      <!-- Live Corrections Section -->
+      <!-- Live Corrections Section.
+           Inside the mobile sheet the sheet header owns the count, so this
+           row shows only on desktop (force-visible without hideHeader). -->
       <div class="space-y-3">
-        <div class="flex items-center justify-between">
+        <div v-if="!hideHeader" class="flex items-center justify-between">
           <h3 class="text-xs font-bold uppercase tracking-wider text-ink-muted">
             Corrections ({{ sessionCorrections.length }})
           </h3>
@@ -633,9 +637,6 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
                     </span>
                     <span class="text-sm text-ink leading-relaxed select-text">{{ alt.text }}</span>
                   </div>
-                  <p v-if="alt.translation_id" class="text-xs text-ink-muted leading-relaxed pl-1">
-                    {{ alt.translation_id }}
-                  </p>
                   <p v-if="alt.when_to_use" class="text-xs text-ink-muted leading-relaxed pl-1">
                     <span class="font-semibold">When:</span> {{ alt.when_to_use }}
                   </p>

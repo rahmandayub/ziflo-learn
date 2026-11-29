@@ -177,10 +177,34 @@ eval-snapshot: ## Regenerate baseline-v2.json from saved runs (canonical + relia
 	@test -n "$(EVAL_RELIABILITY_RESULTS)" || { echo "set EVAL_RELIABILITY_RESULTS=<results.jsonl> (the production-path run)"; exit 1; }
 	cd $(EVAL_DIR) && $(PY) make_snapshot.py --results "$(EVAL_RESULTS)" --reliability-results "$(EVAL_RELIABILITY_RESULTS)" --pending ""
 
+keygen: ## Print a fresh AES-256 key-encryption key (ZIFLO_KEY_ENCRYPTION_KEY)
+	cd $(BACKEND_DIR) && $(GO) run ./cmd/keygen
+
 check-keys: ## Fail if key-shaped material appears in tracked files
 	./tools/check-no-keys.sh
 
 check-models: ## Fail if non-allowed models or REST generative endpoints appear in tracked files
 	./tools/check-no-models.sh
 
-.PHONY: help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend db-up db-down db-migrate seed diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models
+# The project name is pinned in docker-compose.staging.yml (name: ziflo-staging)
+# so these never touch the dev stack's ziflo-db-1.
+staging-check: ## Refuse to start staging with a missing or placeholder secret
+	@test -f .env.staging || { echo "missing .env.staging (copy .env.staging.example and fill it)"; exit 1; }
+	@for v in ZIFLO_STAGING_DB_PASSWORD ZIFLO_KEY_ENCRYPTION_KEY ZIFLO_STAGING_ORIGIN; do \
+		value=$$(grep -E "^$$v=" .env.staging | cut -d= -f2-); \
+		if [ -z "$$value" ] || [ "$$value" = "CHANGE_ME" ]; then \
+			echo ".env.staging: $$v is missing or still CHANGE_ME"; exit 1; \
+		fi; \
+	done
+	@echo "OK: .env.staging has the required secrets"
+
+staging-up: staging-check ## Build and start the staging stack (needs .env.staging)
+	docker compose --env-file .env.staging -f docker-compose.staging.yml up -d --build
+
+staging-down: ## Stop the staging stack (data kept)
+	docker compose --env-file .env.staging -f docker-compose.staging.yml down
+
+staging-logs: ## Follow staging app logs
+	docker compose --env-file .env.staging -f docker-compose.staging.yml logs -f app
+
+.PHONY: keygen staging-check staging-up staging-down staging-logs help install build build-backend build-frontend dev dev-backend dev-frontend preview start start-backend start-frontend db-up db-down db-migrate seed diagnose vet test clean eval-metrics eval-compare eval-report eval-baseline eval-test eval-gate eval-snapshot check-keys check-models

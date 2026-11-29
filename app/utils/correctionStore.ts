@@ -171,6 +171,12 @@ export function correctionCountLabel(count: number): string {
   return count === 1 ? t('correction.count.one') : t('correction.count.other', { count })
 }
 
+/** Short quiet label for the bubble chip: "1 fix", "3 fixes". */
+export function fixCountLabel(count: number): string {
+  if (count <= 0) return ''
+  return count === 1 ? t('correction.fix.one') : t('correction.fix.other', { count })
+}
+
 /** 1-based position of a category among the session's corrections. */
 export function categoryOccurrence(corrections: TurnCorrection[], category?: string): number {
   if (!category) return 0

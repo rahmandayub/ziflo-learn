@@ -17,6 +17,7 @@ test('every new user-facing string resolves through the catalogue', () => {
     'chat.checking', 'chat.looksGood',
     'notes.youSaid', 'notes.better', 'notes.why', 'notes.anotherExample',
     'correction.count.one', 'correction.count.other',
+    'correction.fix.one', 'correction.fix.other',
     'repeat.2', 'repeat.3', 'repeat.n',
     'hint.label', 'hint.exhausted', 'hint.exhaustedTitle',
     'micMode.open_mic', 'micMode.push_to_talk',

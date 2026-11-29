@@ -1,0 +1,23 @@
+# Keep the build context small and free of local state. The Dockerfile copies
+# only what each stage needs.
+.git
+.github
+node_modules
+.nuxt
+.output
+.data
+.cache
+dist
+backend/bin
+backend/.env
+backend/.seed-session
+backend/*.exe
+.claude
+.agents
+.kilo
+.superpowers
+docs
+tools/feedback-eval/runs
+tools/correction-bench/audio
+*.log
+*.swp
