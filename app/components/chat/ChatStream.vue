@@ -232,8 +232,11 @@ onMounted(() => {
                 </div>
 
                 <!-- Peekable indicator: the learner's own sentence with the
-                     wrong words marked, then a quiet chip. The fixed sentence
-                     is the link; the rule and examples stay in Live Notes. -->
+                     wrong words marked, then a tiny chevron toggle. The fixed
+                     sentence is the link; the rule and examples stay in Live
+                     Notes. The toggle sits inline after the sentence: when the
+                     peek opens, the chevron is pushed down below it and returns
+                     when collapsed. -->
                 <template v-else-if="(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && shouldShowFeedback">
                   <span class="sr-only">{{ t('correction.screenReader', { text: msg.text, count: correctionCountLabel(correctionCount(msg)) }) }}</span>
                   <div class="leading-relaxed" aria-hidden="true">
@@ -241,20 +244,19 @@ onMounted(() => {
                       <span v-if="!part.isError">{{ part.text }}</span>
                       <span v-else class="correction-mark">{{ part.text }}</span>
                     </template>
+                    <button
+                      type="button"
+                      class="correction-toggle inline-flex min-w-[44px] min-h-[44px] items-center justify-center align-middle text-ink-muted hover:text-coral transition focus:outline-none focus:ring-2 focus:ring-coral/40 rounded-full"
+                      :title="t('correction.chipHint')"
+                      :aria-label="fixCountLabel(correctionCount(msg)) + '. ' + t('correction.chipHint')"
+                      :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
+                      @click="togglePeek(msg.id)"
+                    >
+                      <svg class="w-7 h-7 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                        <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    class="mt-1.5 inline-flex min-h-[44px] items-center gap-1 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
-                    :title="t('correction.chipHint')"
-                    :aria-label="fixCountLabel(correctionCount(msg)) + '. ' + t('correction.chipHint')"
-                    :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
-                    @click="togglePeek(msg.id)"
-                  >
-                    <span class="correction-chip">{{ fixCountLabel(correctionCount(msg)) }}</span>
-                    <svg class="w-3 h-3 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                      <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  </button>
                   <!-- Inline peek: fixed sentence only, the sentence itself
                        is the link into the sheet. Collapsed by default. -->
                   <button

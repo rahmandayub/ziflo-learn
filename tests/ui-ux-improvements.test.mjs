@@ -2,16 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('Correction bubble is a light indicator: marked sentence plus a count chip', () => {
+test('Correction bubble is a light indicator: marked sentence plus a chevron toggle', () => {
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
   // The bubble marks the wrong words in the learner's sentence and shows a
-  // quiet fix chip. The corrected sentence may appear inline, but only
+  // tiny chevron toggle. The corrected sentence may appear inline, but only
   // inside the collapsed-by-default peek (fixed sentence as link); the rule
   // and examples still live in Live Notes only.
   assert.match(content, /correction-mark/, 'Wrong words must be marked inline')
-  assert.match(content, /fixCountLabel/, 'Bubble shows the short fix label')
-  assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
+  assert.match(content, /correction-toggle/, 'Bubble shows a chevron toggle, not a pill chip')
+  assert.match(content, /seek-correction/, 'Toggle must focus the matching Live Notes card')
   assert.match(content, /isPeekOpen|expandedPeekId/, 'Corrected sentence lives behind a peek toggle')
   assert.doesNotMatch(content, /notes\.better/, 'Peek has no BETTER label')
   assert.doesNotMatch(

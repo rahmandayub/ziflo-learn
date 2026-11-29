@@ -98,11 +98,12 @@ test('correction text meets AA contrast and is not colour-only', () => {
   assert.match(c, /decoration-color:\s*#c2331c/, 'underline colour meets AA on coral-soft')
 })
 
-test('"Looks good" and category chips use AA-strength colours', () => {
+test('"Looks good" and toggle chevron use AA-strength colours', () => {
   const c = chat()
   assert.match(c, /text-emerald-800/, 'Looks good uses a darker green')
   assert.match(c, /border-emerald-300/, 'Looks good badge has a visible border')
-  assert.match(c, /text-\[#B3301A\]/, 'category chip text is a dark coral, not muted grey')
+  assert.match(c, /correction-toggle/, 'peek uses a chevron toggle, not a pill chip')
+  assert.match(c, /hover:text-coral/, 'toggle hover keeps coral affordance')
 
   const p = panel()
   assert.match(p, /text-rose-900/, 'struck words use a dark rose')

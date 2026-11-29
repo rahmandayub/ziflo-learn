@@ -120,12 +120,14 @@ test('dialog sheet moves and restores focus', () => {
   )
 })
 
-test('bubble chip is quiet: count only, no category name', () => {
+test('bubble toggle is a tiny chevron, not a pill button', () => {
   const c = chat()
-  const chipBlock = c.match(/correction-chip[\s\S]{0,1200}/)
-  assert.ok(chipBlock, 'chip block exists')
-  assert.doesNotMatch(chipBlock[0], /formatCategoryChip/, 'chip shows no category name')
-  assert.match(c, /fixCountLabel/, 'chip uses the short fix label via i18n')
+  const chipBlock = c.match(/correction-toggle[\s\S]{0,1200}/)
+  assert.ok(chipBlock, 'toggle block exists')
+  assert.doesNotMatch(chipBlock[0], /formatCategoryChip/, 'toggle shows no category name')
+  assert.doesNotMatch(chipBlock[0], /correction-chip/, 'toggle shows no pill label span')
+  assert.match(chipBlock[0], /rotate-90|rotate-180/, 'chevron rotates when peek opens')
+  assert.match(chipBlock[0], /w-7 h-7|min-w-\[28px\]|min-h-\[28px\]/, 'toggle is a small arrow target, not a big pill')
 })
 
 test('peek shows the fixed sentence as the link, no extra labels', () => {
@@ -135,14 +137,12 @@ test('peek shows the fixed sentence as the link, no extra labels', () => {
   assert.match(c, /seek-correction/, 'tapping the fixed sentence seeks the correction')
 })
 
-test('peek toggle meets the 44px touch target', () => {
+test('peek toggle keeps an accessible hit area while looking small', () => {
   const c = chat()
-  const chipBlock = c.match(/correction-chip[\s\S]{0,800}/)
-  assert.ok(chipBlock, 'chip block exists')
-  assert.ok(
-    chipBlock[0].includes('min-h-[44px]') || c.includes('min-h-[44px]'),
-    'peek toggle meets the 44px touch target'
-  )
+  const block = c.match(/correction-toggle[\s\S]{0,800}/)
+  assert.ok(block, 'toggle block exists')
+  assert.ok(block[0].includes('min-w-[44px]') && block[0].includes('min-h-[44px]'), 'toggle keeps a 44px hit area')
+  assert.ok(block[0].includes('w-7 h-7'), 'visible arrow stays small inside the hit area')
 })
 
 // --- Task 4: trigger badge --------------------------------------------------
