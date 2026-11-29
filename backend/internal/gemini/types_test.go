@@ -95,13 +95,13 @@ func TestServerMessageWithSuggestions(t *testing.T) {
 		Status: "correct",
 		Suggestions: &TurnSuggestions{
 			Stage1: []SuggestionItem{
-				{Text: "Think about pets you like.", TranslationID: "Pikirkan tentang hewan peliharaan yang kamu suka."},
+				{Text: "Think about pets you like."},
 			},
 			Stage2: []SuggestionItem{
-				{Text: "I usually prefer...", TranslationID: "Saya biasanya lebih suka..."},
+				{Text: "I usually prefer..."},
 			},
 			Stage3: []SuggestionItem{
-				{Text: "I think cats are easier.", TranslationID: "Menurut saya kucing lebih mudah."},
+				{Text: "I think cats are easier."},
 			},
 		},
 	}
@@ -118,7 +118,7 @@ func TestServerMessageWithSuggestions(t *testing.T) {
 	if parsed.Suggestions == nil {
 		t.Fatal("Expected Suggestions to be non-nil")
 	}
-	if len(parsed.Suggestions.Stage3) != 1 || parsed.Suggestions.Stage3[0].TranslationID != "Menurut saya kucing lebih mudah." {
+	if len(parsed.Suggestions.Stage3) != 1 || parsed.Suggestions.Stage3[0].Text != "I think cats are easier." {
 		t.Errorf("Unexpected suggestions payload: %+v", parsed.Suggestions)
 	}
 }

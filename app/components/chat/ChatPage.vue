@@ -108,8 +108,6 @@ const {
   isRequesting,
   tryWithoutHelp,
   activeSuggestionToRead,
-  activeSuggestionTranslation,
-  showIndonesian,
   triggerHelpManually,
   advanceStage,
   selectSuggestionToRead,
@@ -703,8 +701,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
             :user-level="userLevel"
             :try-without-help="tryWithoutHelp"
             :active-read-text="activeSuggestionToRead"
-            :active-read-translation="activeSuggestionTranslation"
-            :show-indonesian="showIndonesian"
             :screen-state="screenState"
             :hints-remaining="hintsRemaining"
             :hints-exhausted="hintsExhausted"
@@ -712,7 +708,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
             @advance-stage="advanceStage"
             @dismiss="dismissHelp"
             @toggle-try-without-help="toggleTryWithoutHelp"
-            @toggle-indonesian="showIndonesian = !showIndonesian"
             @play-audio="playSuggestionAudio"
             @manual-trigger="triggerHelpManually"
             @open-sheet="openHintSheet()"
@@ -798,8 +793,6 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
                 :user-level="userLevel"
                 :try-without-help="tryWithoutHelp"
                 :active-read-text="activeSuggestionToRead"
-                :active-read-translation="activeSuggestionTranslation"
-                :show-indonesian="showIndonesian"
                 :screen-state="screenState"
                 :hints-remaining="hintsRemaining"
                 :hints-exhausted="hintsExhausted"
@@ -807,8 +800,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
                 @advance-stage="advanceStage"
                 @dismiss="dismissHelp"
                 @toggle-try-without-help="toggleTryWithoutHelp"
-                @toggle-indonesian="showIndonesian = !showIndonesian"
-                @play-audio="playSuggestionAudio"
+                    @play-audio="playSuggestionAudio"
                 @manual-trigger="triggerHelpManually"
                 @open-sheet="openHintSheet()"
               />

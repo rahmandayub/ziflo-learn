@@ -8,10 +8,9 @@ import {
 } from '../app/composables/useHelpSuggestions.ts'
 
 test('Level timeouts and configs match product specifications', () => {
-  // Beginner: ~7s, translation enabled
+  // Beginner: ~7s with audio examples
   assert.equal(LEVEL_TIMEOUTS.Beginner, 7000)
   assert.equal(LEVEL_CONFIGS.Beginner.hasAudio, true)
-  assert.equal(LEVEL_CONFIGS.Beginner.hasTranslation, true)
 
   // Intermediate: ~11s
   assert.equal(LEVEL_TIMEOUTS.Intermediate, 11000)
@@ -19,7 +18,6 @@ test('Level timeouts and configs match product specifications', () => {
 
   // Advanced: ~17s
   assert.equal(LEVEL_TIMEOUTS.Advanced, 17000)
-  assert.equal(LEVEL_CONFIGS.Advanced.hasTranslation, false)
 })
 
 test('computeHelpTimeout increases timeout when tryWithoutHelp is enabled', () => {
@@ -118,15 +116,13 @@ test('useHelpSuggestions falls back to local suggestions when turnSuggestions is
   hs.triggerHelpManually()
   assert.equal(hs.isHelpVisible.value, true)
   assert.ok(hs.currentSuggestions.value.length > 0)
-  assert.ok(hs.currentSuggestions.value[0].translation_id, 'Fallback must have Indonesian translation')
 
   // When turnSuggestions provides live suggestions
   turnSuggestions.value = {
-    stage_1: [{ text: 'Live hint', translation_id: 'Petunjuk langsung' }],
+    stage_1: [{ text: 'Live hint' }],
   }
   hs.triggerHelpManually()
   assert.equal(hs.currentSuggestions.value[0].text, 'Live hint')
-  assert.equal(hs.currentSuggestions.value[0].translation_id, 'Petunjuk langsung')
 })
 
 test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and Give me more time button', async () => {
@@ -146,10 +142,6 @@ test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and 
 
   // Stage dots live in the sheet header now (single header, no doubles)
   assert.match(page, /hdot-|Stage dots|currentStage/, 'Sheet header must render stage dots')
-
-  // Hint translation toggle is distinct from the Kai-bubble tutor control
-  assert.match(content, /aria-pressed/, 'Language toggle must have aria-pressed')
-  assert.match(content, /Translate hint suggestions/, 'Hint toggle must use a distinct Translate-hint label')
 
   // "Give me more time" button replacing the small link with min 44px target
   assert.match(content, /Give me more time/, 'Must have Give me more time button')

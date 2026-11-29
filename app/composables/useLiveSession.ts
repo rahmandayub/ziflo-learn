@@ -128,9 +128,9 @@ export function writeStoredTalkTrigger(value: TalkTrigger) {
 }
 
 export interface TurnSuggestions {
-  stage_1?: Array<{ text: string; translation_id?: string }>
-  stage_2?: Array<{ text: string; translation_id?: string }>
-  stage_3?: Array<{ text: string; translation_id?: string }>
+  stage_1?: Array<{ text: string }>
+  stage_2?: Array<{ text: string }>
+  stage_3?: Array<{ text: string }>
 }
 
 export type ChatMsg = {

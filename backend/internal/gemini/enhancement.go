@@ -248,7 +248,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 	enh := ParseEnhancementArgs(args, req.Scenario, req.Formality)
 
 	// Validate, then repair once if a rule was broken.
-	if v := ValidateEnhancementWithLevel(enh, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v != nil {
+	if v := ValidateEnhancement(enh, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v != nil {
 		res := EnhancementResult{Retried: true, ValidatorRule: v.Rule, TotalTokens: tok}
 		repaired, repairTok, repairErr := c.repairEnhancementWithTokens(ctx, conn, v, req.Scenario, req.Formality)
 		res.TotalTokens += repairTok
@@ -259,7 +259,7 @@ func (c *Client) AnalyzeEnhancement(ctx context.Context, req EnhancementRequest)
 			res.ValidatorFailure = true
 			return res
 		}
-		if v2 := ValidateEnhancementWithLevel(repaired, req.Text, req.CorrectionStatus, req.Level, req.Scenario, req.Formality); v2 != nil {
+		if v2 := ValidateEnhancement(repaired, req.Text, req.CorrectionStatus, req.Scenario, req.Formality); v2 != nil {
 			res.ValidatorFailure = true
 			res.ValidatorRule = v2.Rule
 			return res
@@ -325,9 +325,6 @@ func BuildEnhancementPrompt(scenario, level string, formality ...string) string 
 	}
 	if level != "" {
 		p += "\nLearner level: " + level + ". Keep alternatives within reach of this level."
-		if translationRequired(level) {
-			p += "\nEvery alternative MUST include translation_id: its accurate Indonesian translation."
-		}
 	}
 	if len(formality) > 0 && strings.TrimSpace(formality[0]) != "" {
 		p += "\nSituation formality: " + strings.TrimSpace(formality[0]) +
@@ -347,10 +344,9 @@ func buildEnhancementTools() []Tool {
 				Type: "STRING",
 				Enum: []string{"casual", "neutral", "polite", "formal"},
 			},
-			"text":           {Type: "STRING", Description: "The full alternative sentence."},
-			"when_to_use":    {Type: "STRING", Description: "The situation this wording fits."},
-			"why_better":     {Type: "STRING", Description: "What improves: politeness, idiom, brevity, clarity."},
-			"translation_id": {Type: "STRING", Description: "Indonesian translation (Beginner/Intermediate only)."},
+			"text":        {Type: "STRING", Description: "The full alternative sentence."},
+			"when_to_use": {Type: "STRING", Description: "The situation this wording fits."},
+			"why_better":  {Type: "STRING", Description: "What improves: politeness, idiom, brevity, clarity."},
 		},
 		Required: []string{"register", "text"},
 	}
@@ -451,11 +447,10 @@ func ParseEnhancementArgs(args map[string]any, scenarioAndFormality ...string) *
 				continue
 			}
 			e.Alternatives = append(e.Alternatives, EnhancementAlternative{
-				Register:      reg,
-				Text:          text,
-				WhenToUse:     strings.TrimSpace(strOf(m["when_to_use"])),
-				WhyBetter:     strings.TrimSpace(strOf(m["why_better"])),
-				TranslationID: strings.TrimSpace(strOf(m["translation_id"])),
+				Register:  reg,
+				Text:      text,
+				WhenToUse: strings.TrimSpace(strOf(m["when_to_use"])),
+				WhyBetter: strings.TrimSpace(strOf(m["why_better"])),
 			})
 		}
 	}

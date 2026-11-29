@@ -137,7 +137,6 @@ const toggleSave = (m: ChatMsg) => {
   const err: any = m.analysis?.errors[0] as any
   const whyWrong: string | undefined = err?.why_wrong
   const rule = m.analysis?.errors[0]?.rule || m.feedback || ''
-  const ruleId = m.analysis?.errors[0]?.rule_id_hint
   const category = m.analysis?.errors[0]?.category || (m.correction as any)?.category
   const wasSaved = isMsgSaved(m)
 
@@ -145,7 +144,6 @@ const toggleSave = (m: ChatMsg) => {
     original: orig,
     corrected: corr,
     explanation: whyWrong || rule,
-    ...(ruleId ? { explanationId: ruleId } : {}),
     ...(category ? { category } : {}),
     ...(whyWrong && rule && whyWrong !== rule ? { whyWrong, rule } : {}),
     // A saved item stays anchored to the turn it came from.
@@ -639,9 +637,6 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
                     </span>
                     <span class="text-sm text-ink leading-relaxed select-text">{{ alt.text }}</span>
                   </div>
-                  <p v-if="alt.translation_id" class="text-xs text-ink-muted leading-relaxed pl-1">
-                    {{ alt.translation_id }}
-                  </p>
                   <p v-if="alt.when_to_use" class="text-xs text-ink-muted leading-relaxed pl-1">
                     <span class="font-semibold">When:</span> {{ alt.when_to_use }}
                   </p>

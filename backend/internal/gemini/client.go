@@ -273,7 +273,7 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"2. Keep spoken responses concise (1 to 2 sentences) to encourage the user to speak more.\n" +
 		"3. If the user makes a mistake, gently acknowledge the intended thought without presupposing facts they did not clearly state. If the utterance was ambiguous, briefly confirm ('So you're usually a night owl but trying mornings, right?') before continuing.\n" +
 		"4. When the learner says they are stuck, hesitant, or asks for help ('I'm stuck', 'I don't know'), provide concrete scaffolding: a simpler restatement of the question plus a sentence starter (e.g. \"You can say: 'I usually...'\") rather than only comforting phrases.\n" +
-		"5. Code-switching: When the learner speaks or types non-English words (such as Indonesian 'Iya, sama'), warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
+		"5. Code-switching: When the learner speaks or types words in another language, warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
 
 	if targetLanguage != "" {
 		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, SanitizeLabel(targetLanguage, 40))
@@ -320,8 +320,6 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"     * stage_1: 1-2 guiding hints or ideas (e.g. 'Think about activities to beat the heat indoors'). Never format stage 1 as a first-person quoted sentence.\n" +
 		"     * stage_2: 2-3 sentence starter phrases (e.g. 'I usually prefer...').\n" +
 		"     * stage_3: 2 complete example response sentences that answer YOUR new question. Never restate the learner's previous sentence in any stage, corrected or not: a recited correction teaches nothing and breaks the notes-panel contract.\n" +
-		"     * For Beginner and Intermediate learners: Always provide accurate Indonesian translation in translation_id for every suggestion.\n" +
-		"     * For Advanced learners: English only (translation_id omitted).\n" +
 		"   - Self-Verification Pass: Before completing the tool call, silently verify that your corrected_full sentence contains zero remaining errors.\n" +
 		"   - Accurate Explanations: State each rule generally and accurately (e.g. 'enjoy is followed by a gerund: enjoy doing, not enjoy to do'; 'Use a/an + noun after I am to describe identity'). Whenever the error is an adjective/adverb or noun/verb confusion, state both word classes explicitly in the rule (e.g., ''indoors' is an adverb (stay indoors); 'indoor' is an adjective that comes before a noun (indoor activities)'). If unsure about a rule, describe simply what changed ('Changed 'indoor' to 'indoors'') rather than inventing an inapplicable rule. Never cite an inapplicable rule.\n" +
 		"2. CRITICAL: Never speak or explain the tool call verbally, and never repeat the learner's corrected sentence aloud — not as an example, not inside a suggestion, not in quotes. Your spoken response must remain a warm, natural, 1 to 2 sentence conversational turn that moves the conversation forward; corrections live only in the learner's notes panel.\n" +
@@ -617,10 +615,6 @@ func (c *Client) buildTools() []Tool {
 											Type:        "STRING",
 											Description: "Clear incorrect example (optional, legacy).",
 										},
-										"rule_id_hint": {
-											Type:        "STRING",
-											Description: "Bahasa Indonesia one-sentence rule version.",
-										},
 									},
 								},
 							},
@@ -651,10 +645,6 @@ func (c *Client) buildTools() []Tool {
 													Type:        "STRING",
 													Description: "Hint or guiding thought in English.",
 												},
-												"translation_id": {
-													Type:        "STRING",
-													Description: "Indonesian translation.",
-												},
 											},
 											Required: []string{"text"},
 										},
@@ -669,10 +659,6 @@ func (c *Client) buildTools() []Tool {
 													Type:        "STRING",
 													Description: "Sentence starter in English (e.g. 'I usually prefer...').",
 												},
-												"translation_id": {
-													Type:        "STRING",
-													Description: "Indonesian translation.",
-												},
 											},
 											Required: []string{"text"},
 										},
@@ -686,10 +672,6 @@ func (c *Client) buildTools() []Tool {
 												"text": {
 													Type:        "STRING",
 													Description: "Full example response sentence in English.",
-												},
-												"translation_id": {
-													Type:        "STRING",
-													Description: "Indonesian translation.",
 												},
 											},
 											Required: []string{"text"},

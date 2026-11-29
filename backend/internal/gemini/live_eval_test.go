@@ -282,11 +282,10 @@ func TestLiveFeedbackEval(t *testing.T) {
 					if enhRes.Err == nil && enhRes.Enhancement != nil {
 						for _, a := range enhRes.Enhancement.Alternatives {
 							res.Alternatives = append(res.Alternatives, map[string]any{
-								"register":       a.Register,
-								"text":           a.Text,
-								"when_to_use":    a.WhenToUse,
-								"why_better":     a.WhyBetter,
-								"translation_id": a.TranslationID,
+								"register":    a.Register,
+								"text":        a.Text,
+								"when_to_use": a.WhenToUse,
+								"why_better":  a.WhyBetter,
 							})
 						}
 						res.NaturalnessScore = enhRes.Enhancement.NaturalnessScore

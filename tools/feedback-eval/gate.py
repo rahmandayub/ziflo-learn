@@ -32,7 +32,6 @@ METRIC_KEYS = {
     "uncertain_certain_recall_overall": "recall (certain-only, overall)",
     "precision": "precision",
     "alt_coverage": "alternative coverage (register-expected)",
-    "translation_coverage": "translation_id coverage (B/I)",
     "tool_fire_pct": "tool-fire",
     "fp_rate": "false-positive rate (max)",
 }

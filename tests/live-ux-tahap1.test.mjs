@@ -50,9 +50,10 @@ test('Hint is a tap-to-expand button, panel gated on visibility', () => {
   assert.match(help, /v-if="isVisible && suggestions\.length/, 'hint panel must render only when explicitly visible')
 })
 
-// Item 6: Kai-bubble translation removed (not possible for now). The Hint
-// card keeps its own working Translate-hint toggle (real suggestion data).
-test('No Kai-bubble translate control; Hint keeps its own translate toggle', () => {
+// Item 6: no translate control anywhere. The Kai bubble never had a working
+// one, and the hint card's Indonesian toggle is gone too: the product is
+// English-only until a language layer is designed.
+test('No translate control in the Kai bubble or the hint card', () => {
   const chat = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
   const help = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   // The chat translation feature is gone entirely: no button, no state, no copy.
@@ -64,10 +65,11 @@ test('No Kai-bubble translate control; Hint keeps its own translate toggle', () 
   assert.doesNotMatch(chat, /nonEnglishSegment/, 'Kai bubble must not reference the dead nonEnglishSegment field')
   const session = readFileSync('app/composables/useLiveSession.ts', 'utf8')
   assert.doesNotMatch(session, /nonEnglishSegment/, 'ChatMsg must not carry the unused nonEnglishSegment field')
-  // The Hint card keeps its distinct, working hint-translation toggle.
+  // The Hint card must not offer a translation either.
   assert.doesNotMatch(help, /Translate tutor's message/, 'Hint card must not duplicate the tutor control')
   assert.doesNotMatch(help, /Terjemahkan/, 'Hint card must not reuse the Terjemahkan label')
-  assert.match(help, /Translate hint/, 'Hint toggle must carry a distinct hint label')
+  assert.doesNotMatch(help, /Translate hint/, 'Hint card must not offer a hint translation')
+  assert.doesNotMatch(help, /translation_id|showIndonesian/, 'Hint card must not carry translation state')
 })
 
 // Item 8-scope (PTT captions, tap-toggle untouched): mic caption follows screenState

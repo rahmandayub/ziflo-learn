@@ -38,7 +38,6 @@ DEFAULTS = {
     "precision": {"kind": "min", "value": 98.0},
     "fp_rate": {"kind": "max", "value": 2.0},
     "alt_coverage": {"kind": "min", "value": 80.0},
-    "translation_coverage": {"kind": "min", "value": 100.0},
     "tool_fire_pct": {"kind": "min", "value": 99.5},
 }
 
@@ -46,7 +45,6 @@ TOLERANCE = {
     "uncertain_certain_recall_overall": 1.5,
     "precision": 1.5,
     "alt_coverage": 5.0,
-    "translation_coverage": 5.0,
     "tool_fire_pct": 1.0,
     "fp_rate": 2.0,
 }
@@ -56,7 +54,7 @@ def build_snapshot(results, corpus=DEFAULT_CORPUS, reliability_results=None,
                    pending=DEFAULT_PENDING, now=None):
     """Compute the snapshot dict from saved runs (no model calls).
 
-    L2 coverage metrics (alt_coverage, translation_coverage) come from `results`
+    L2 coverage metric (alt_coverage) comes from `results`
     (the canonical policy run, which forces L2 for every item). Detection and
     reliability metrics come from the production-path run with retry and
     admission enabled; the policy run cannot measure them because it bypasses

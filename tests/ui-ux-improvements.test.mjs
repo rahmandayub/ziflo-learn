@@ -96,12 +96,12 @@ test('End button uses outlined destructive style with confirmation dialog', () =
   assert.match(navContent, /role="alertdialog"/, 'Confirmation dialog must have alertdialog role')
 })
 
-test('Backend Gemini Live prompt contains code-switching instructions', () => {
+test('Backend Gemini Live prompt keeps code-switching handling language-neutral', () => {
   const clientContent = readFileSync('backend/internal/gemini/client.go', 'utf8')
 
   assert.match(clientContent, /Code-switching/, 'Prompt must contain code-switching instructions')
-  assert.match(clientContent, /Indonesian/, 'Prompt must mention Indonesian handling')
   assert.match(clientContent, /In English you could say/, 'Prompt must suggest English equivalent template')
+  assert.doesNotMatch(clientContent, /Indonesian/, 'Prompt must not single out one native language')
 })
 
 test('Desktop side panel and session summary components exist', () => {

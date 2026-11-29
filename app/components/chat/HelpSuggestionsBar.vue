@@ -13,8 +13,6 @@ const props = withDefaults(
     userLevel: string
     tryWithoutHelp: boolean
     activeReadText: string | null
-    activeReadTranslation?: string | null
-    showIndonesian: boolean
     screenState?: string
     // Remaining explicit Hint presses (P3.14). 0 disables the affordance.
     hintsRemaining?: number
@@ -31,7 +29,6 @@ const emit = defineEmits<{
   (e: 'advance-stage'): void
   (e: 'dismiss'): void
   (e: 'toggle-try-without-help'): void
-  (e: 'toggle-indonesian'): void
   (e: 'play-audio', text: string): void
   (e: 'manual-trigger'): void
   // Minimal-pill tap: request + open the hint sheet (mobile) or zone (desktop).
@@ -42,7 +39,6 @@ const levelKey = computed(() =>
   props.userLevel in LEVEL_CONFIGS ? (props.userLevel as keyof typeof LEVEL_CONFIGS) : 'Intermediate'
 )
 const hasAudio = computed(() => LEVEL_CONFIGS[levelKey.value].hasAudio)
-const hasTranslation = computed(() => LEVEL_CONFIGS[levelKey.value].hasTranslation)
 
 const stageLabel = computed(() => {
   if (props.stage === 1) return 'Hint'
@@ -87,12 +83,6 @@ const primaryHintText = computed(() => {
           <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Say this to Kai:</p>
           <p class="text-xs sm:text-sm font-semibold text-ink break-words leading-relaxed">
             "{{ activeReadText }}"
-          </p>
-          <p
-            v-if="showIndonesian && activeReadTranslation"
-            class="text-xs text-emerald-900/80 italic mt-0.5 break-words"
-          >
-            {{ activeReadTranslation }}
           </p>
         </div>
       </div>
@@ -148,12 +138,6 @@ const primaryHintText = computed(() => {
           @click="emit('select-suggestion', s)"
         >
           <span class="leading-snug">{{ formatSuggestionText(s.text) }}</span>
-          <span
-            v-if="showIndonesian && s.translation_id"
-            class="text-xs text-ink-muted font-normal block leading-tight italic"
-          >
-            {{ s.translation_id }}
-          </span>
         </button>
 
         <!-- More help: secondary text button -->
@@ -169,28 +153,8 @@ const primaryHintText = computed(() => {
         </button>
       </div>
 
-      <!-- Footer controls row: translate + more time, no second header -->
+      <!-- Footer controls row: more time, no second header -->
       <div class="flex items-center gap-2 pt-2 px-1 border-t border-border/40 text-xs">
-        <button
-          v-if="hasTranslation"
-          type="button"
-          class="min-h-[44px] px-3 py-2 rounded-full border text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 shrink-0"
-          :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
-          :aria-pressed="showIndonesian ? 'true' : 'false'"
-          title="Translate hint suggestions to Indonesian"
-          :aria-label="showIndonesian ? 'Hide hint translation' : 'Translate hint suggestions to Indonesian'"
-          @click="emit('toggle-indonesian')"
-        >
-          <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path d="m5 8 6 6"/>
-            <path d="m4 14 6-6 2-3"/>
-            <path d="M2 5h12"/>
-            <path d="M7 2h1"/>
-            <path d="m22 22-5-10-5 10"/>
-            <path d="M14 18h6"/>
-          </svg>
-          <span class="font-bold">{{ showIndonesian ? '✓ ID' : 'ID' }}</span>
-        </button>
         <button
           type="button"
           class="min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40 border border-dashed"

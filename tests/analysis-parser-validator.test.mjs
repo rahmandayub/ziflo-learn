@@ -50,7 +50,6 @@ test('parseAndValidateAnalysis correctly parses valid multi-error sentence', () 
         rule: "Use 'am a' after 'I' to describe identity or a habit with a noun like 'night owl'.",
         example_correct: 'I am usually a night owl.',
         example_incorrect: 'I usually night owl.',
-        rule_id_hint: "Gunakan 'am a' sebelum 'night owl' untuk mendeskripsikan kebiasaan/identitas.",
       },
       {
         span_original: 'enjoying must be a morning person',
@@ -59,7 +58,6 @@ test('parseAndValidateAnalysis correctly parses valid multi-error sentence', () 
         rule: "Use 'being' after 'enjoy' because the verb enjoy takes a gerund.",
         example_correct: "I'm enjoying being a morning person.",
         example_incorrect: "I'm enjoying must be a morning person.",
-        rule_id_hint: "Gunakan 'being' setelah 'enjoy' karena enjoy diikuti kata kerja bentuk gerund (-ing).",
       },
     ],
   }

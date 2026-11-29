@@ -5,8 +5,7 @@ import (
 )
 
 type SuggestionItem struct {
-	Text          string `json:"text"`
-	TranslationID string `json:"translation_id,omitempty"`
+	Text string `json:"text"`
 }
 
 // GenerateFallbackSuggestions provides instantaneous, high quality fallback suggestions
@@ -28,30 +27,25 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 		case 1:
 			return []SuggestionItem{
 				{
-					Text:          "Tell Kai a simple fact about yourself or your day.",
-					TranslationID: "Ceritakan pada Kai satu hal sederhana tentang dirimu atau harimu.",
+					Text: "Tell Kai a simple fact about yourself or your day.",
 				},
 			}
 		case 2:
 			return []SuggestionItem{
 				{
-					Text:          "I usually...",
-					TranslationID: "Saya biasanya...",
+					Text: "I usually...",
 				},
 				{
-					Text:          "Yesterday, I...",
-					TranslationID: "Kemarin, saya...",
+					Text: "Yesterday, I...",
 				},
 			}
 		default: // Stage 3: full sentences
 			return []SuggestionItem{
 				{
-					Text:          "I usually prefer mornings because it is quiet.",
-					TranslationID: "Saya biasanya lebih suka pagi karena tenang.",
+					Text: "I usually prefer mornings because it is quiet.",
 				},
 				{
-					Text:          "I am a night owl because I focus better late.",
-					TranslationID: "Saya orang malam karena lebih fokus larut malam.",
+					Text: "I am a night owl because I focus better late.",
 				},
 			}
 		}
@@ -86,34 +80,28 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 		case 1:
 			return []SuggestionItem{
 				{
-					Text:          "Kai asked: " + qClean,
-					TranslationID: "Kai bertanya: " + qClean,
+					Text: "Kai asked: " + qClean,
 				},
 			}
 		case 2:
 			return []SuggestionItem{
 				{
-					Text:          "I usually tend to...",
-					TranslationID: "Saya biasanya cenderung...",
+					Text: "I usually tend to...",
 				},
 				{
-					Text:          "To be honest, I think...",
-					TranslationID: "Sejujurnya, menurut saya...",
+					Text: "To be honest, I think...",
 				},
 				{
-					Text:          "In my experience...",
-					TranslationID: "Dari pengalaman saya...",
+					Text: "In my experience...",
 				},
 			}
 		default: // Stage 3: full example sentence
 			return []SuggestionItem{
 				{
-					Text:          "I'd definitely say I'm more of a morning person these days.",
-					TranslationID: "Saya pasti mengatakan saya lebih suka pagi hari akhir-akhir ini.",
+					Text: "I'd definitely say I'm more of a morning person these days.",
 				},
 				{
-					Text:          "It really depends on my work schedule throughout the week.",
-					TranslationID: "Itu sangat tergantung pada jadwal kerja saya sepanjang minggu.",
+					Text: "It really depends on my work schedule throughout the week.",
 				},
 			}
 		}
