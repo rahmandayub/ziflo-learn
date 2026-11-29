@@ -15,6 +15,18 @@ test('the key panel is mounted in the live settings popover', () => {
   assert.match(popover(), /<ApiKeyPanel/, 'the panel must be in the template')
 })
 
+test('the key panel is visible in minimal (welcome) settings mode', () => {
+  // Regression: the welcome screen opens settings in minimal mode exactly when
+  // a keyless user taps Kai, so gating the panel behind !props.minimal leaves
+  // the "add your key" banner with nowhere to add it.
+  assert.doesNotMatch(
+    popover(),
+    /<ApiKeyPanel[^>]*v-if="!props\.minimal"/,
+    'the key panel must not be hidden in minimal mode'
+  )
+  assert.match(popover(), /<ApiKeyPanel/, 'the panel must stay in the template')
+})
+
 test('the panel posts to /me/api-key and clears the plaintext after save', () => {
   const vue = panel()
   assert.match(vue, /auth\.saveApiKey\(/, 'panel saves through the auth composable')

@@ -41,9 +41,10 @@ const togglePeek = (id: number): void => {
   expandedPeekId.value = expandedPeekId.value === id ? null : id
 }
 
-/* Quiet bubble: the marked sentence plus a short "N fix" chip. The category
- * lives in the aria-label (screen readers) and in Live Notes (sight); the
- * fixed sentence itself is the link into the sheet. */
+/* Quiet bubble: the marked sentence plus a subtle inline fix indicator.
+ * Collapsing keeps the indicator flush with the text (zero extra vertical
+ * lines); expanding reveals the corrected phrasing below a dashed proofread
+ * seam with a semantic check — no nested card, no generic left border. */
 
 /**
  * Chat is a light indicator, not a second explanation.
@@ -150,13 +151,13 @@ onMounted(() => {
     <div
       id="chatStream"
       ref="scrollEl"
-      class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 sm:space-y-5 w-full max-w-[700px] mx-auto chat-scroll-mask"
+      class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-3.5 sm:space-y-4 w-full max-w-[700px] mx-auto chat-scroll-mask"
       @scroll="onScroll"
     >
       <div v-if="messages.length === 0" class="flex flex-col items-start" aria-label="Connecting">
         <div
           v-if="status !== 'error'"
-          class="bg-white px-5 py-4 rounded-[26px] max-w-[85%] sm:max-w-[75%] shadow-md border border-ink/10 flex items-center space-x-2"
+          class="bg-white px-5 py-4 rounded-[22px] rounded-tl-[6px] max-w-[85%] sm:max-w-[75%] shadow-sm border border-ink/10 flex items-center space-x-2"
           aria-label="Connecting"
         >
           <span class="w-12 h-2.5 rounded-full bg-border animate-pulse"></span>
@@ -171,7 +172,7 @@ onMounted(() => {
             <!-- Kai: primary, high-contrast, larger -->
             <div v-if="msg.role !== 'user'" class="flex flex-col items-start">
               <div
-                class="bg-white text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[24px] rounded-tl-[8px] max-w-[88%] sm:max-w-[85%] font-ui text-[17px] sm:text-lg leading-relaxed font-medium shadow-md border border-ink/10 transition-all duration-300 break-words relative"
+                class="bg-white text-ink px-5 py-3.5 sm:px-6 sm:py-4 rounded-[22px] rounded-tl-[6px] max-w-[88%] sm:max-w-[85%] font-ui text-[17px] sm:text-lg leading-relaxed font-medium shadow-sm border border-ink/10 transition-all duration-300 break-words relative"
                 :class="msg.streaming ? 'ring-2 ring-coral/20' : ''"
               >
                 <div class="chat-formatted">
@@ -203,17 +204,16 @@ onMounted(() => {
               >{{ t('chat.interruptedContinued') }}</span>
             </div>
 
-            <!-- User: distinct accent surface so the two voices are never
-                 confused by position alone; width follows the content. -->
+            <!-- User: distinct warm accent surface aligned with Kai's corner language -->
             <div v-else class="flex flex-col items-end">
               <div
                 :id="'msg-' + msg.id"
                 tabindex="-1"
-                class="user-bubble bg-coral-soft text-ink px-4 py-3 sm:px-5 sm:py-3.5 rounded-[24px] rounded-tr-[8px] w-fit min-w-[8.5rem] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-300 break-words flex flex-col focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="user-bubble bg-coral-soft text-ink border border-coral/20 px-4 py-3 sm:px-5 sm:py-3.5 rounded-[22px] rounded-tr-[6px] w-fit min-w-[8.5rem] max-w-[88%] sm:max-w-[85%] font-ui text-[15px] sm:text-base leading-relaxed font-normal shadow-2xs transition-all duration-200 break-words flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-coral/40"
                 :class="[
                   msg.streaming ? 'is-streaming' : '',
                   isRecording ? 'opacity-70' : '',
-                  isHighlighted(msg) ? 'ring-2 ring-coral/50' : '',
+                  isHighlighted(msg) ? 'ring-2 ring-coral/45 border-coral/40' : '',
                 ]"
                 @mouseenter="emit('hover-correction', msg.id)"
                 @mouseleave="emit('hover-correction', null)"
@@ -231,12 +231,11 @@ onMounted(() => {
                   <span>{{ t('chat.voiceNote') }}</span>
                 </div>
 
-                <!-- Peekable indicator: the learner's own sentence with the
-                     wrong words marked, then a tiny chevron toggle. The fixed
-                     sentence is the link; the rule and examples stay in Live
-                     Notes. The toggle sits inline after the sentence: when the
-                     peek opens, the chevron is pushed down below it and returns
-                     when collapsed. -->
+                <!-- Inline Quick Info disclosure: the learner's sentence stays
+                     primary with wavy error marks and an inline-baseline fix
+                     trigger (44px touch cushion via ::after, zero line-height
+                     bloat). Expanding reveals the corrected phrasing below a
+                     dashed seam (no nested card, no left border bar). -->
                 <template v-else-if="(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && shouldShowFeedback">
                   <span class="sr-only">{{ t('correction.screenReader', { text: msg.text, count: correctionCountLabel(correctionCount(msg)) }) }}</span>
                   <div class="leading-relaxed" aria-hidden="true">
@@ -246,33 +245,69 @@ onMounted(() => {
                     </template>
                     <button
                       type="button"
-                      class="correction-toggle inline-flex min-w-[44px] min-h-[44px] items-center justify-center align-middle -ml-1 px-3 text-ink-faint hover:text-coral transition focus:outline-none focus-visible:underline focus-visible:underline-offset-4 focus-visible:decoration-coral/60"
+                      class="correction-toggle relative inline-flex items-center gap-0.5 align-baseline ml-1 px-1.5 py-[2px] rounded-md text-xs leading-tight font-semibold text-[#9A2E1B] bg-coral/[0.08] hover:bg-coral/[0.16] hover:text-coral transition-colors cursor-pointer select-none focus:outline-none focus-visible:underline focus-visible:underline-offset-4 focus-visible:decoration-coral/60"
+                      :class="isPeekOpen(msg) ? 'bg-coral/[0.16]' : ''"
                       :title="t('correction.chipHint')"
                       :aria-label="fixCountLabel(correctionCount(msg)) + '. ' + t('correction.chipHint')"
                       :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
                       @click="togglePeek(msg.id)"
                     >
-                      <svg class="w-3.5 h-3.5 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
-                        <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
+                      <span>{{ fixCountLabel(correctionCount(msg)) }}</span>
+                      <svg
+                        class="w-3.5 h-3.5 shrink-0 transition-transform duration-200"
+                        :class="isPeekOpen(msg) ? 'rotate-180' : ''"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.5"
+                        aria-hidden="true"
+                      >
+                        <path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
                   </div>
-                  <!-- Inline peek: fixed sentence only, the sentence itself
-                       is the link into the sheet. Collapsed by default. -->
-                  <button
-                    v-if="isPeekOpen(msg)"
-                    type="button"
-                    class="mt-1.5 w-full min-w-0 rounded-xl bg-white/80 border border-emerald-200/70 px-2.5 py-2 min-h-[44px] text-left animate-fade-in focus:outline-none focus:ring-2 focus:ring-coral/40"
-                    :aria-label="'Open full correction in Live Notes'"
-                    @click="emit('seek-correction', msg.id)"
-                  >
-                    <p class="text-[15px] sm:text-base leading-relaxed text-ink break-words">
-                      <template v-for="(part, cIdx) in getCorrectionSegments(msg).correctedSegments" :key="'peek-' + cIdx">
-                        <span v-if="!part.isChanged">{{ part.text }}</span>
-                        <span v-else class="font-bold text-emerald-900 bg-emerald-50 px-0.5 rounded">{{ part.text }}</span>
-                      </template>
-                    </p>
-                  </button>
+                  <!-- Expanded Quick Info: flush proofread seam (no nested card or left border).
+                       The corrected sentence itself links into Live Notes. -->
+                  <Transition name="quick-info">
+                    <div
+                      v-if="isPeekOpen(msg)"
+                      class="quick-info-panel mt-2 pt-2 border-t border-dashed border-coral/25"
+                    >
+                      <button
+                        type="button"
+                        class="group w-full min-w-0 min-h-[44px] flex items-center justify-between gap-2 text-left px-1 py-1 rounded-lg hover:bg-coral/[0.06] active:bg-coral/[0.1] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-coral/40"
+                        :aria-label="'Open full correction in Live Notes'"
+                        @click="emit('seek-correction', msg.id)"
+                      >
+                        <svg
+                          class="w-3.5 h-3.5 mt-[5px] self-start shrink-0 text-emerald-800"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.5"
+                          aria-hidden="true"
+                        >
+                          <path d="M20 6 9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span class="min-w-0 flex-1 text-[14.5px] sm:text-[15px] leading-relaxed text-ink/80 break-words">
+                          <template v-for="(part, cIdx) in getCorrectionSegments(msg).correctedSegments" :key="'peek-' + cIdx">
+                            <span v-if="!part.isChanged">{{ part.text }}</span>
+                            <span v-else class="font-semibold text-emerald-950 bg-emerald-500/15 px-1 py-px rounded-[4px]">{{ part.text }}</span>
+                          </template>
+                        </span>
+                        <svg
+                          class="w-3.5 h-3.5 shrink-0 text-ink-muted/80 group-hover:text-coral transition-colors"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          aria-hidden="true"
+                        >
+                          <path d="M7 17 17 7M7 7h10v10" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </button>
+                    </div>
+                  </Transition>
                 </template>
 
                 <!-- While recording: show plain text dimmed, no correction detail -->
@@ -286,11 +321,11 @@ onMounted(() => {
 
                 <div
                   v-if="msg.streaming || msg.feedbackStatus === 'pending' || (msg.feedbackStatus === 'good' && !msg.correction) || msg.feedbackStatus === 'unavailable'"
-                  class="self-end mt-1.5 pt-0.5 flex items-center min-h-[18px]"
+                  class="self-end mt-1 flex items-center min-h-[18px]"
                 >
                   <div
                     v-if="msg.streaming || msg.feedbackStatus === 'pending'"
-                    class="flex items-center gap-1.5 text-xs font-semibold text-ink-muted transition-opacity duration-200"
+                    class="flex items-center gap-1.5 text-xs font-medium text-ink-muted transition-opacity duration-200"
                     role="status"
                     aria-label="Checking grammar"
                   >
@@ -304,7 +339,7 @@ onMounted(() => {
                        the chip must not imply the sentence was correct. -->
                   <div
                     v-else-if="msg.feedbackStatus === 'unavailable'"
-                    class="flex items-center gap-1 text-xs font-semibold text-ink-muted bg-surface-soft px-2 py-0.5 rounded-full border border-border/70"
+                    class="flex items-center gap-1 text-xs font-medium text-ink-muted bg-surface-soft/90 px-2 py-px rounded-full border border-border/70"
                     :title="t('chat.feedbackUnavailableHint')"
                     :aria-label="t('chat.feedbackUnavailableHint')"
                   >
@@ -317,7 +352,7 @@ onMounted(() => {
                   </div>
                   <div
                     v-else-if="msg.feedbackStatus === 'good' && !msg.correction"
-                    class="flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 transition-all duration-200"
+                    class="flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50/85 px-2 py-px rounded-full border border-emerald-300 transition-all duration-200"
                     :title="t('chat.looksGood')"
                     :aria-label="t('chat.looksGood')"
                   >
@@ -337,7 +372,7 @@ onMounted(() => {
           class="flex flex-col items-start max-w-[680px] mx-auto"
           aria-label="Kai is speaking"
         >
-          <div class="bg-white px-5 py-4 rounded-[26px] max-w-[88%] sm:max-w-[85%] shadow-md border border-ink/10 flex items-center space-x-2">
+          <div class="bg-white px-5 py-4 rounded-[22px] rounded-tl-[6px] max-w-[88%] sm:max-w-[85%] shadow-sm border border-ink/10 flex items-center space-x-2">
             <span class="w-12 h-2.5 rounded-full bg-border animate-pulse"></span>
             <span class="w-6 h-2.5 rounded-full bg-border animate-pulse [animation-delay:150ms]"></span>
             <span class="sr-only">{{ t('chat.speakingSkeleton', { persona: persona }) }}</span>
@@ -376,6 +411,31 @@ onMounted(() => {
   text-underline-offset: 3px;
   color: #a82a15; /* 6.3:1 on #FFF0EB */
   font-weight: 600;
+}
+
+/* Keep the collapsed Quick Info toggle compact inside line flow while
+   guaranteeing a 44x44px touch cushion around it for mobile accessibility. */
+.correction-toggle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+}
+
+/* Smooth reveal for the expanded Quick Info annotation. */
+.quick-info-enter-active,
+.quick-info-leave-active {
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+.quick-info-enter-from,
+.quick-info-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* Streaming user bubble: a coral gradient ring sweeps around the bubble while
@@ -430,6 +490,10 @@ onMounted(() => {
   .animate-spin,
   .user-bubble.is-streaming::before {
     animation: none !important;
+  }
+  .quick-info-enter-active,
+  .quick-info-leave-active {
+    transition: none !important;
   }
 }
 </style>

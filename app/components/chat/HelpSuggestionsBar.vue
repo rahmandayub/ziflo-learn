@@ -60,6 +60,15 @@ const formatSuggestionText = (text: string) => {
   const unquoted = text.replace(/^["'“](.*)["'”]$/, '$1').trim()
   return `"${unquoted}"`
 }
+
+// A hint that arrives on its own (timer, meta utterance) must be readable in
+// the live view: the detail block is desktop-only and the sheet opens only on
+// tap, so the live bar shows the first suggestion itself.
+const primaryHintText = computed(() => {
+  if (!props.isVisible) return ''
+  const first = props.suggestions[0]
+  return first ? formatSuggestionText(first.text) : ''
+})
 </script>
 
 <template>
@@ -200,14 +209,62 @@ const formatSuggestionText = (text: string) => {
       </div>
     </div>
 
-    <!-- Minimal Hint pill: the only live hint view. Tapping it opens the hint
-         sheet with the full suggestions. Shows remaining manual hints. -->
+    <!-- Live hint without the sheet: an unasked hint would otherwise be
+         invisible on mobile, where the detail block is hidden and the sheet
+         stays closed. It takes the pill's place; tapping opens the sheet for
+         the full list. With nothing to show, the pill asks for a hint and
+         shows the remaining manual budget. -->
     <div
       v-if="!activeReadText"
-      class="flex items-center justify-center min-h-[30px]"
+      class="flex items-center justify-center min-h-[30px] w-full"
       :class="mode === 'detail' ? 'hidden' : 'xl:hidden'"
     >
       <button
+        v-if="primaryHintText"
+        type="button"
+        data-hint-live
+        class="group w-full max-w-[520px] min-h-[52px] text-left rounded-2xl border border-coral/25 bg-coral-soft/60 py-2 pl-2.5 pr-2 shadow-2xs flex items-center gap-2.5 animate-fade-in cursor-pointer transition-colors hover:border-coral/45 hover:bg-coral-soft active:bg-coral-soft focus:outline-none focus:ring-2 focus:ring-coral/40"
+        :title="t('hint.showTitle')"
+        @click="emit('open-sheet')"
+      >
+        <span
+          class="w-8 h-8 shrink-0 rounded-full bg-surface ring-1 ring-coral/20 text-coral flex items-center justify-center"
+          aria-hidden="true"
+        >
+          <svg
+            class="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+            <path d="M9 18h6"></path>
+            <path d="M10 22h4"></path>
+          </svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-[10px] font-bold uppercase tracking-[0.14em] leading-none mb-1 text-[#D9381E]">{{ stageLabel }}</span>
+          <span class="block text-[13px] leading-snug text-ink line-clamp-2">{{ primaryHintText }}</span>
+        </span>
+        <svg
+          class="w-4 h-4 shrink-0 text-ink-muted/70 group-hover:text-coral transition-colors"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </button>
+
+      <button
+        v-else
         id="hintBtn"
         type="button"
         class="min-h-[44px] text-xs font-semibold px-3.5 py-1.5 rounded-full border transition shadow-2xs flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40"

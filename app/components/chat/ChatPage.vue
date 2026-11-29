@@ -104,6 +104,7 @@ const {
   currentStage,
   currentSuggestions,
   isHelpVisible,
+  hintWindowOpen,
   isRequesting,
   tryWithoutHelp,
   activeSuggestionToRead,
@@ -135,6 +136,12 @@ const onStart = (topic?: string) => {
 }
 
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
+
+// The Hint entry belongs to the learner's turn: while Kai is still thinking or
+// speaking there is nothing to answer yet, so no hint affordance is mounted.
+const tutorTalking = computed(
+  () => conversationState.value === 'ai_speaking' || conversationState.value === 'thinking'
+)
 const showMobileNotes = ref(false)
 type SheetStop = 'peek' | 'half' | 'full'
 type UnifiedView = 'notes' | 'saved'
@@ -685,10 +692,10 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
             <span id="retryCallBtn" class="hidden" aria-hidden="true"></span>
           </div>
 
-          <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens -->
+          <!-- Scaffolded Help Suggestions Bar: stays mounted while recording so the hint never collapses when the mic opens. It only exists once the turn's hint window has opened and Kai is done talking: no Hint entry before the first hint. -->
           <HelpSuggestionsBar
             mode="pill"
-            v-if="status !== 'idle' && status !== 'error' && isOnline"
+            v-if="status !== 'idle' && status !== 'error' && isOnline && hintWindowOpen && !tutorTalking"
             :suggestions="currentSuggestions"
             :stage="currentStage"
             :is-visible="isHelpVisible"

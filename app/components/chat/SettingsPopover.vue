@@ -222,8 +222,10 @@ const selectClass =
         </p>
       </div>
 
-      <!-- BYOK: the user's own Gemini key gates every call. -->
-      <ApiKeyPanel v-if="!props.minimal" />
+      <!-- BYOK: the user's own Gemini key gates every call. Always visible,
+           including minimal (welcome) mode: a keyless tap opens this exact
+           panel, so hiding it here leaves the banner with no fix. -->
+      <ApiKeyPanel />
 
       <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
 

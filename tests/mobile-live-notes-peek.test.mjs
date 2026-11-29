@@ -137,14 +137,28 @@ test('peek shows the fixed sentence as the link, no extra labels', () => {
   assert.match(c, /seek-correction/, 'tapping the fixed sentence seeks the correction')
 })
 
-test('peek toggle keeps an accessible hit area while looking small', () => {
+test('peek toggle keeps an accessible hit area while staying compact inline', () => {
   const c = chat()
-  const block = c.match(/correction-toggle[\s\S]{0,800}/)
+  const block = c.match(/class="correction-toggle[\s\S]*?<\/button>/)
   assert.ok(block, 'toggle block exists')
-  assert.ok(block[0].includes('min-w-[44px]') && block[0].includes('min-h-[44px]'), 'toggle keeps a 44px hit area')
-  assert.ok(block[0].includes('w-3.5 h-3.5'), 'visible arrow stays tiny inside the hit area')
-  assert.doesNotMatch(block[0], /rounded-full/, 'toggle has no circle ring')
+  assert.ok(block[0].includes('w-3.5 h-3.5'), 'visible arrow stays tiny inside the toggle')
+  assert.doesNotMatch(block[0], /rounded-full/, 'toggle has no heavy pill ring')
   assert.doesNotMatch(block[0], /focus:ring/, 'toggle has no ring focus style')
+  assert.match(
+    c,
+    /\.correction-toggle::after[\s\S]*min-width:\s*44px[\s\S]*min-height:\s*44px/,
+    'toggle maintains a 44px touch cushion via ::after without inflating collapsed line height'
+  )
+})
+
+test('expanded quick info uses a flush proofread seam instead of a nested card or left border', () => {
+  const c = chat()
+  const panel = c.match(/quick-info-panel[\s\S]{0,1100}/)
+  assert.ok(panel, 'quick-info-panel exists')
+  assert.match(panel[0], /border-t border-dashed/, 'uses a subtle dashed proofread seam')
+  assert.doesNotMatch(panel[0], /border-l-/, 'does not use a generic left border bar')
+  assert.doesNotMatch(panel[0], /bg-white\/80/, 'does not wrap quick info in an opaque nested card')
+  assert.doesNotMatch(panel[0], /rounded-xl/, 'does not use nested card box radius')
 })
 
 // --- Task 4: trigger badge --------------------------------------------------

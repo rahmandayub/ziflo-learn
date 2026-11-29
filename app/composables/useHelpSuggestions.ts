@@ -108,6 +108,10 @@ export function useHelpSuggestions(options: {
   const activeSuggestionTranslation = ref<string | null>(null)
   const showIndonesian = ref(false)
   const hasUsedHelpThisTurn = ref(false)
+  // Whether this turn has reached its hint window. The manual Hint entry does
+  // not exist before the first hint is offered: nobody should be able to ask
+  // for help with a question Kai has not finished asking.
+  const hintWindowOpen = ref(false)
 
   // Latency adaptivity
   const latencySamples = ref<number[]>([])
@@ -147,6 +151,7 @@ export function useHelpSuggestions(options: {
     activeSuggestionToRead.value = null
     activeSuggestionTranslation.value = null
     hasUsedHelpThisTurn.value = false
+    hintWindowOpen.value = false
   }
 
   const loadSuggestionsForStage = (stage: 1 | 2 | 3) => {
@@ -173,6 +178,9 @@ export function useHelpSuggestions(options: {
     }
 
     currentSuggestions.value = items ?? []
+    // Producing a hint is what opens the turn's hint window: from here on the
+    // learner may also ask for one by hand.
+    hintWindowOpen.value = true
     isHelpVisible.value = true
   }
 
@@ -187,6 +195,14 @@ export function useHelpSuggestions(options: {
   // unasked and should never be "used up".
   const hintsRemaining = ref(MAX_MANUAL_HINTS)
   const hintsExhausted = computed(() => hintsRemaining.value <= 0)
+
+  // A call starts from `connecting` with a cleared transcript. The previous
+  // session's hint and its budget must not survive that: a stale hint would
+  // show up with the new call's first message, before any timer has run.
+  const resetForNewSession = () => {
+    resetForNewQuestion()
+    hintsRemaining.value = MAX_MANUAL_HINTS
+  }
 
   const triggerImmediately = () => {
     clearTimer()
@@ -296,14 +312,25 @@ export function useHelpSuggestions(options: {
     }
   })
 
-  // Reset when question advances (new Kai turn completes)
+  // Reset when question advances (new Kai turn completes), and drop everything
+  // when the transcript is cleared: the next call must not inherit this hint.
   watch(currentQuestion, (newQ, oldQ) => {
-    if (newQ && newQ !== oldQ) {
+    if (!newQ) {
+      if (oldQ) resetForNewSession()
+      return
+    }
+    if (newQ !== oldQ) {
       resetForNewQuestion()
       if (conversationState.value === 'listening') {
         armTimer()
       }
     }
+  })
+
+  // Every call — fresh or reconnect — passes through `connecting`. Clearing the
+  // hint there is what keeps it from appearing before the new call's timer.
+  watch(status, (state) => {
+    if (state === 'connecting') resetForNewSession()
   })
 
   // Check if learner spoke a meta utterance to trigger help immediately
@@ -331,6 +358,7 @@ export function useHelpSuggestions(options: {
     currentStage,
     currentSuggestions,
     isHelpVisible,
+    hintWindowOpen,
     isRequesting,
     tryWithoutHelp,
     activeSuggestionToRead,
