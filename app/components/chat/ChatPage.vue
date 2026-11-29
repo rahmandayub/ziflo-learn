@@ -134,14 +134,21 @@ const onStart = (topic?: string) => {
 
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
 const showMobileNotes = ref(false)
+const sheetCloseBtn = ref<HTMLButtonElement | null>(null)
+const sheetTriggerBtn = ref<HTMLButtonElement | null>(null)
 
-// Count of correctable turns for the mobile sheet header / trigger badge.
+// Count of notes turns for the mobile sheet header / trigger badge.
+// Same predicate as the panel's sessionCorrections (DesktopSidePanel):
+// a correction, an enhancement placeholder, or enhancement alternatives.
 const mobileNotesCount = computed(
   () =>
     messages.value.filter(
       (m) =>
         m.role === 'user' &&
-        (m.correction || (m.analysis && m.analysis.status === 'corrected')) &&
+        (m.correction ||
+          (m.analysis && m.analysis.status === 'corrected') ||
+          m.enhancementPending ||
+          (m.enhancement && m.enhancement.alternatives.length > 0)) &&
         !m.hidden
     ).length
 )
@@ -164,10 +171,16 @@ const seenNotesCount = ref(0)
 const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.value)
 
 // Lock background scroll while the sheet is open; never leak it on
-// unmount or route change.
+// unmount or route change. Opening moves focus into the dialog (the close
+// button); closing returns it to the trigger that opened it.
 watch(showMobileNotes, (open) => {
   if (typeof document === 'undefined') return
   document.body.style.overflow = open ? 'hidden' : ''
+  if (open) {
+    nextTick(() => sheetCloseBtn.value?.focus())
+  } else {
+    nextTick(() => sheetTriggerBtn.value?.focus())
+  }
 })
 
 // Swipe-down on the grabber/header dismisses the sheet (touch only).
@@ -533,6 +546,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             <!-- Mobile Live Notes entry (bottom sheet trigger, <xl only) -->
             <div class="xl:hidden flex justify-center pt-2">
               <button
+                ref="sheetTriggerBtn"
                 type="button"
                 class="relative text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 min-h-[44px] rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :aria-expanded="showMobileNotes ? 'true' : 'false'"
@@ -595,6 +609,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               📝 Live Notes ({{ mobileNotesCount }})
             </p>
             <button
+              ref="sheetCloseBtn"
               type="button"
               class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
               aria-label="Close Live Notes"

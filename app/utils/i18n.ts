@@ -57,6 +57,8 @@ const en: Messages = {
   'notes.saved': 'Saved',
   'notes.save': 'Save',
   'notes.noErrors': 'No errors yet! Speaking fluently. 🌱',
+  // Peek link in the chat bubble: opens the full correction in Live Notes.
+  'notes.detailLink': 'Detail in Live Notes >',
 
   // --- Repeat marker ------------------------------------------------------
   // Shown when the same category keeps coming back in one session.

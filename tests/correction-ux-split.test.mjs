@@ -18,10 +18,10 @@ test('chat bubble shows the sentence and a chip; panel shows the corrected sente
   const c = chat()
   // Bubble: original sentence only, with marked errors and a count chip.
   // The corrected sentence may appear inline, but only inside the collapsed-by-
-  // default peek block (isPeekOpen / expandedPeekId / BETTER).
+  // default peek block (isPeekOpen / expandedPeekId / notes.better).
   assert.match(c, /getCorrectionSegments\(msg\)\.originalSegments/, 'bubble renders the learner sentence')
   assert.match(c, /isPeekOpen|expandedPeekId/, 'inline correction lives behind a peek toggle')
-  assert.match(c, /BETTER/, 'peek labels the corrected sentence')
+  assert.match(c, /notes\.better/, 'peek labels the corrected sentence via i18n')
   assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
   assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
 

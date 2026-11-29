@@ -11,10 +11,10 @@ test('bubble peek shows BETTER inline, collapsed by default', () => {
   const c = chat()
   assert.match(c, /expandedPeekId/, 'bubble tracks which peek is open')
   assert.match(c, /togglePeek|isPeekOpen/, 'bubble can toggle the peek')
-  assert.match(c, /BETTER/, 'peek shows the BETTER label inline')
+  assert.match(c, /notes\.better/, 'peek shows the BETTER label inline via i18n')
   assert.match(c, /correctedSegments/, 'peek renders the corrected sentence')
   assert.match(c, /aria-expanded/, 'peek toggle exposes expanded state')
-  assert.match(c, /Detail in Live Notes/, 'peek links to the full notes detail')
+  assert.match(c, /notes\.detailLink/, 'peek links to the full notes detail via i18n')
   assert.match(c, /emit\('seek-correction', msg\.id\)/, 'detail link seeks the correction')
 })
 
@@ -65,6 +65,47 @@ test('side panel hides its own header inside the mobile sheet', () => {
   assert.ok(
     p.includes('hide-header') || p.includes('hideHeader'),
     'sheet passes hide-header to the panel'
+  )
+})
+
+// --- Final review fix pass -------------------------------------------------
+
+test('sheet header count matches the cards the panel shows', () => {
+  const p = page()
+  // The header/trigger count must include enhancement-only turns, exactly
+  // like the panel sessionCorrections filter does.
+  assert.ok(
+    p.includes('enhancementPending') && p.includes('enhancement'),
+    'mobileNotesCount uses the same predicate as the panel cards'
+  )
+})
+
+test('bubble peek copy uses i18n keys, not hardcoded English', () => {
+  const c = chat()
+  assert.doesNotMatch(c, />BETTER</, 'peek label is not hardcoded')
+  assert.match(c, /notes\.better/, 'peek label uses the notes.better key')
+  assert.doesNotMatch(c, /Detail in Live Notes >/, 'detail link is not hardcoded')
+})
+
+test('dialog sheet moves and restores focus', () => {
+  const p = page()
+  assert.ok(
+    p.includes('sheetCloseBtn') || p.includes('sheetClose'),
+    'close button is focusable by ref for initial focus'
+  )
+  assert.ok(
+    p.includes('.focus()'),
+    'sheet moves focus on open and restores it on close'
+  )
+})
+
+test('peek toggle meets the 44px touch target', () => {
+  const c = chat()
+  const chipBlock = c.match(/correction-chip[\s\S]{0,800}/)
+  assert.ok(chipBlock, 'chip block exists')
+  assert.ok(
+    chipBlock[0].includes('min-h-[44px]') || c.includes('min-h-[44px]'),
+    'peek toggle meets the 44px touch target'
   )
 })
 

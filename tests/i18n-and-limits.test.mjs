@@ -16,6 +16,7 @@ test('every new user-facing string resolves through the catalogue', () => {
     'status.reconnecting', 'status.error',
     'chat.checking', 'chat.looksGood',
     'notes.youSaid', 'notes.better', 'notes.why', 'notes.anotherExample',
+    'notes.detailLink',
     'correction.count.one', 'correction.count.other',
     'repeat.2', 'repeat.3', 'repeat.n',
     'hint.label', 'hint.exhausted', 'hint.exhaustedTitle',

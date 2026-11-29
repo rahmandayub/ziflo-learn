@@ -247,7 +247,7 @@ onMounted(() => {
                   </div>
                   <button
                     type="button"
-                    class="mt-1.5 inline-flex items-center gap-1.5 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
+                    class="mt-1.5 inline-flex min-h-[44px] items-center gap-1.5 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                     :title="t('correction.chipHint')"
                     :aria-label="'See ' + correctionCountLabel(correctionCount(msg)) + ' in Live Notes'"
                     :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
@@ -264,7 +264,7 @@ onMounted(() => {
                     v-if="isPeekOpen(msg)"
                     class="mt-1.5 w-full min-w-0 rounded-xl bg-white/80 border border-emerald-200/70 px-2.5 py-2 space-y-1.5 animate-fade-in"
                   >
-                    <p class="text-xs font-bold uppercase tracking-wide text-ink-muted">BETTER</p>
+                    <p class="text-xs font-bold uppercase tracking-wide text-ink-muted">{{ t('notes.better') }}</p>
                     <p class="text-[15px] sm:text-base leading-relaxed text-ink break-words">
                       <template v-for="(part, cIdx) in getCorrectionSegments(msg).correctedSegments" :key="'peek-' + cIdx">
                         <span v-if="!part.isChanged">{{ part.text }}</span>
@@ -273,11 +273,11 @@ onMounted(() => {
                     </p>
                     <button
                       type="button"
-                      class="text-xs font-semibold text-[#B3301A] hover:underline focus:outline-none focus:ring-2 focus:ring-coral/40 rounded px-0.5 py-0.5"
+                      class="min-h-[44px] text-xs font-semibold text-[#B3301A] hover:underline focus:outline-none focus:ring-2 focus:ring-coral/40 rounded px-0.5 py-0.5"
                       :aria-label="'Open full correction in Live Notes'"
                       @click="emit('seek-correction', msg.id)"
                     >
-                      Detail in Live Notes &gt;
+                      {{ t('notes.detailLink') }}
                     </button>
                   </div>
                 </template>

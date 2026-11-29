@@ -13,7 +13,7 @@ test('Correction bubble is a light indicator: marked sentence plus a count chip'
   assert.match(content, /correctionCountLabel/, 'Bubble must show a correction count chip')
   assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
   assert.match(content, /isPeekOpen|expandedPeekId/, 'Corrected sentence lives behind a peek toggle')
-  assert.match(content, /BETTER/, 'Peek labels the corrected sentence')
+  assert.match(content, /notes\.better/, 'Peek labels the corrected sentence via i18n')
   assert.doesNotMatch(
     content,
     /getRule\(/,
