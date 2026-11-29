@@ -134,6 +134,10 @@ const onStart = (topic?: string) => {
 
 const { screenState } = useScreenState({ status, conversationState, isTalking, persona: props.persona })
 const showMobileNotes = ref(false)
+type SheetStop = 'peek' | 'half' | 'full'
+const sheetStop = ref<SheetStop>('half')
+const sheetDragY = ref(0)
+const sheetDragging = ref(false)
 const sheetCloseBtn = ref<HTMLButtonElement | null>(null)
 const sheetTriggerBtn = ref<HTMLButtonElement | null>(null)
 
@@ -184,16 +188,11 @@ watch([showMobileNotes, sheetStop], ([open, stop]) => {
   }
 })
 
-// --- Drag-to-minimize sheet: peek / half / full stops ----------------------
+// --- Drag-to-minimize sheet gestures (state lives above with showMobileNotes) ----------------------
 // The sheet opens at half for a quick look (mic still visible behind the
 // backdrop fade) and at full when seeking a specific card. Dragging the
 // grabber/header follows the finger; release snaps to the nearest stop in
 // the drag direction. Below peek the sheet closes.
-type SheetStop = 'peek' | 'half' | 'full'
-const sheetStop = ref<SheetStop>('half')
-const sheetDragY = ref(0)
-const sheetDragging = ref(false)
-
 let sheetDragStartY: number | null = null
 let sheetDragLastY: number | null = null
 

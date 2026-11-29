@@ -97,6 +97,17 @@ test('sheet supports peek/half/full stops with drag snapping', () => {
   assert.match(p, /sheetBackdropOpacity|backdropOpacity/, 'backdrop fades with the sheet fraction')
 })
 
+test('sheet stop state is declared before its first use (no TDZ)', () => {
+  const src = page()
+  const decl = src.indexOf("const sheetStop = ref<SheetStop>('half')")
+  assert.ok(decl !== -1, 'sheetStop is declared')
+  for (const use of ['sheetStop.value = stop', 'watch([showMobileNotes, sheetStop]']) {
+    const idx = src.indexOf(use)
+    assert.ok(idx !== -1, 'sheet uses ' + use)
+    assert.ok(decl < idx, 'sheetStop declared before ' + use)
+  }
+})
+
 test('dialog sheet moves and restores focus', () => {
   const p = page()
   assert.ok(
