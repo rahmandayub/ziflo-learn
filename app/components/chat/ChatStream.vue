@@ -246,13 +246,13 @@ onMounted(() => {
                     </template>
                     <button
                       type="button"
-                      class="correction-toggle inline-flex min-w-[44px] min-h-[44px] items-center justify-center align-middle text-ink-muted hover:text-coral transition focus:outline-none focus:ring-2 focus:ring-coral/40 rounded-full"
+                      class="correction-toggle inline-flex min-w-[44px] min-h-[44px] items-center justify-center align-middle -ml-1 px-3 text-ink-faint hover:text-coral transition focus:outline-none focus-visible:underline focus-visible:underline-offset-4 focus-visible:decoration-coral/60"
                       :title="t('correction.chipHint')"
                       :aria-label="fixCountLabel(correctionCount(msg)) + '. ' + t('correction.chipHint')"
                       :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
                       @click="togglePeek(msg.id)"
                     >
-                      <svg class="w-7 h-7 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                      <svg class="w-3.5 h-3.5 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
                         <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>

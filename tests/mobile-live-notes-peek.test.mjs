@@ -127,7 +127,7 @@ test('bubble toggle is a tiny chevron, not a pill button', () => {
   assert.doesNotMatch(chipBlock[0], /formatCategoryChip/, 'toggle shows no category name')
   assert.doesNotMatch(chipBlock[0], /correction-chip/, 'toggle shows no pill label span')
   assert.match(chipBlock[0], /rotate-90|rotate-180/, 'chevron rotates when peek opens')
-  assert.match(chipBlock[0], /w-7 h-7|min-w-\[28px\]|min-h-\[28px\]/, 'toggle is a small arrow target, not a big pill')
+  assert.match(chipBlock[0], /w-3.5 h-3.5/, 'toggle is a tiny arrow, not a big pill')
 })
 
 test('peek shows the fixed sentence as the link, no extra labels', () => {
@@ -142,7 +142,9 @@ test('peek toggle keeps an accessible hit area while looking small', () => {
   const block = c.match(/correction-toggle[\s\S]{0,800}/)
   assert.ok(block, 'toggle block exists')
   assert.ok(block[0].includes('min-w-[44px]') && block[0].includes('min-h-[44px]'), 'toggle keeps a 44px hit area')
-  assert.ok(block[0].includes('w-7 h-7'), 'visible arrow stays small inside the hit area')
+  assert.ok(block[0].includes('w-3.5 h-3.5'), 'visible arrow stays tiny inside the hit area')
+  assert.doesNotMatch(block[0], /rounded-full/, 'toggle has no circle ring')
+  assert.doesNotMatch(block[0], /focus:ring/, 'toggle has no ring focus style')
 })
 
 // --- Task 4: trigger badge --------------------------------------------------
