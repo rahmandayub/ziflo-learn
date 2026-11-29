@@ -7,7 +7,10 @@ import { readFileSync } from 'node:fs'
 const sessionTs = () => readFileSync('app/composables/useLiveSession.ts', 'utf8')
 const nuxtConfig = () => readFileSync('nuxt.config.ts', 'utf8')
 const configGo = () => readFileSync('backend/internal/config/config.go', 'utf8')
-const sessionGo = () => readFileSync('backend/internal/session/session.go', 'utf8')
+const sessionGo = () =>
+  readFileSync('backend/internal/session/session.go', 'utf8') +
+  '\n' +
+  readFileSync('backend/internal/session/resumption.go', 'utf8')
 const envExample = () => readFileSync('backend/.env.example', 'utf8')
 
 // ------------------------------------------------------------- opt-in flags
