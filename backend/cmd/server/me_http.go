@@ -255,6 +255,9 @@ func (d *appDeps) handleDeleteAccount(w http.ResponseWriter, r *http.Request, se
 	}
 	// Force-close every live WS of the user first (design §8). The gate's
 	// heartbeat/refund goroutines observe the gone account and stop quietly.
+	if d.resumeStore != nil {
+		d.resumeStore.Delete(sess.UserID)
+	}
 	if d.live != nil {
 		d.live.CloseByUser(sess.UserID)
 	}

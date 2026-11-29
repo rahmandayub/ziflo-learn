@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/db"
@@ -40,15 +41,16 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 	trusted := trustedNets(cfg)
 	tpmCeiling, safetyPct, minSpacingMs, v2BudgetPct, v2MaxConcurrent := cfg.LimiterConfig()
 	deps := &appDeps{
-		cfg:     cfg,
-		store:   store,
-		metrics: metrics,
-		limiter: auth.NewLimiter(cfg.RegisterPerIPPerHour),
-		sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
-		trusted: trusted,
-		live:    NewLiveRegistry(),
-		breaker: NewGlobalBreaker(cfg.DailyCallsGlobal),
-		adm:     adm,
+		cfg:         cfg,
+		store:       store,
+		metrics:     metrics,
+		limiter:     auth.NewLimiter(cfg.RegisterPerIPPerHour),
+		sem:         auth.NewSemaphore(auth.Argon2MaxConcurrent),
+		trusted:     trusted,
+		live:        NewLiveRegistry(),
+		resumeStore: NewResumeStore(DefaultResumeTTL),
+		breaker:     NewGlobalBreaker(cfg.DailyCallsGlobal),
+		adm:         adm,
 		// One limiter built from config: before this, the process instance was
 		// NewPerKeyLimiter(RateLimitConfig{}), so ZIFLO_TPM_* was ignored.
 		geminiLimiter: gemini.NewPerKeyLimiter(gemini.RateLimitConfig{
@@ -76,7 +78,12 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 	// that user (design §8): the OAuth hook is the seam, wired after the
 	// OAuth client exists.
 	if deps.live != nil && deps.oauth != nil {
-		deps.oauth.OnSessionsRevoked = deps.live.CloseByUser
+		deps.oauth.OnSessionsRevoked = func(userID uuid.UUID) {
+			if deps.resumeStore != nil {
+				deps.resumeStore.Delete(userID)
+			}
+			deps.live.CloseByUser(userID)
+		}
 	}
 	return deps
 }

@@ -138,10 +138,28 @@ func (cs *clientSlot) markSetupComplete() {
 }
 
 // SetInitialResumeHandle seeds a persisted resume handle before Start() dials.
+// A non-empty handle marks the session as already established so initial dial
+// fallbacks skip the kickoff greeting.
 func (s *Session) SetInitialResumeHandle(handle string) {
 	s.resumeMu.Lock()
 	s.resumeHandle = handle
 	s.resumeMu.Unlock()
+	if handle != "" {
+		s.geminiMu.Lock()
+		s.firstSetupDone = true
+		s.geminiMu.Unlock()
+	}
+}
+
+// ResumeHandle returns the current resumable Gemini session handle.
+func (s *Session) ResumeHandle() string {
+	return s.getResumeHandle()
+}
+
+// FirstSetupDone reports whether initial session setup has completed or was
+// seeded from a persisted resume handle.
+func (s *Session) FirstSetupDone() bool {
+	return s.isFirstSetupDone()
 }
 
 // SetOnResumeUpdate registers a callback invoked whenever Gemini issues a new

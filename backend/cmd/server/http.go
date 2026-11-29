@@ -38,6 +38,9 @@ type appDeps struct {
 	// process, created by newHandler; the /me/usage handler reads it for
 	// callActive and Task 11 reserves/releases around the Gemini dial.
 	live *LiveRegistry
+	// resumeStore holds short-lived per-user Gemini resumption handles
+	// scoped by settings fingerprint for seamless WS auto-reconnects (?resume=1).
+	resumeStore *ResumeStore
 	// breaker is the optional process-wide daily circuit breaker
 	// (ZIFLO_DAILY_CALLS_GLOBAL, 0 = off). admitCall checks it before
 	// every ChargeCall; Task 11 maps its rejection to quota_exceeded.

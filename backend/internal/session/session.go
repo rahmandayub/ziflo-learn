@@ -2,6 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,6 +220,27 @@ func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, user
 // SetStyleSuggestions sets the per-user "Style suggestions" toggle (Phase 4).
 // Default OFF; the client persists it and sends it as ?style=1.
 func (s *Session) SetStyleSuggestions(on bool) { s.styleSuggestions = on }
+
+// SettingsFingerprint computes a canonical SHA-256 hex digest over the
+// length-prefixed, whitespace-trimmed session settings tuple so cross-WS
+// resumption only reuses handles with matching learner configuration.
+func SettingsFingerprint(lang, level, voice, persona, topic string) string {
+	h := sha256.New()
+	var lenBuf [8]byte
+	for _, field := range []string{lang, level, voice, persona, topic} {
+		trimmed := strings.TrimSpace(field)
+		binary.BigEndian.PutUint64(lenBuf[:], uint64(len(trimmed)))
+		h.Write(lenBuf[:])
+		h.Write([]byte(trimmed))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// SettingsFingerprint returns the canonical fingerprint of this session's
+// normalized settings.
+func (s *Session) SettingsFingerprint() string {
+	return SettingsFingerprint(s.targetLang, s.userLevel, s.voiceName, s.personaName, s.topic)
+}
 
 // SetCredentials attaches the authenticated caller and their decrypted Gemini
 // key. The WS gate calls this exactly once, after it resolves the key from the

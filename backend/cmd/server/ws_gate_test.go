@@ -38,13 +38,14 @@ func newWSHarness(t *testing.T, cfg *config.Config) *wsHarness {
 	t.Helper()
 	store, _ := authTestSetup(t)
 	d := &appDeps{
-		cfg:     cfg,
-		store:   store,
-		limiter: auth.NewLimiter(cfg.RegisterPerIPPerHour),
-		sem:     auth.NewSemaphore(auth.Argon2MaxConcurrent),
-		live:    NewLiveRegistry(),
-		breaker: NewGlobalBreaker(cfg.DailyCallsGlobal),
-		adm:     newAdmission(cfg, store),
+		cfg:         cfg,
+		store:       store,
+		limiter:     auth.NewLimiter(cfg.RegisterPerIPPerHour),
+		sem:         auth.NewSemaphore(auth.Argon2MaxConcurrent),
+		live:        NewLiveRegistry(),
+		breaker:     NewGlobalBreaker(cfg.DailyCallsGlobal),
+		adm:         newAdmission(cfg, store),
+		resumeStore: NewResumeStore(DefaultResumeTTL),
 	}
 	// BYOK: the gate resolves a per-user key before charging. The harness
 	// installs the same test KEK the real server builds from config.
@@ -164,6 +165,11 @@ func userIDOf(t *testing.T, h *wsHarness, email string) uuid.UUID {
 // dialWS opens /ws/live with the given session cookie and Origin. An empty
 // origin sends no Origin header at all (like a non-browser tool).
 func (h *wsHarness) dialWS(cookie *http.Cookie, origin string) (*websocket.Conn, *http.Response, error) {
+	return h.dialWSWithQuery(cookie, origin, "")
+}
+
+// dialWSWithQuery opens /ws/live with an optional raw query string.
+func (h *wsHarness) dialWSWithQuery(cookie *http.Cookie, origin, rawQuery string) (*websocket.Conn, *http.Response, error) {
 	header := http.Header{}
 	if cookie != nil {
 		header.Set("Cookie", cookie.Name+"="+cookie.Value)
@@ -171,7 +177,11 @@ func (h *wsHarness) dialWS(cookie *http.Cookie, origin string) (*websocket.Conn,
 	if origin != "" {
 		header.Set("Origin", origin)
 	}
-	return websocket.DefaultDialer.Dial(h.wsURL, header)
+	target := h.wsURL
+	if rawQuery != "" {
+		target += "?" + rawQuery
+	}
+	return websocket.DefaultDialer.Dial(target, header)
 }
 
 // readWSErrorCode reads the next frame and returns its error code. Refusal
@@ -934,4 +944,161 @@ func TestCallTimeLimitWarnsBeforeClose(t *testing.T) {
 	}
 	// The warning is non-fatal: the call stays open past the notice.
 	expectStillOpen(t, conn, "call after time-limit warning")
+}
+
+func TestWSGateResumesStoredHandleOnlyWhenResumeParamSet(t *testing.T) {
+	cfg := testCfg()
+	h := newWSHarness(t, cfg)
+	const email = "resume-param@example.com"
+	cookie := h.register(t, email)
+	uid := userIDOf(t, h, email)
+
+	const baseQuery = "lang=English&level=Intermediate&voice=Aoede&persona=Kai&topic=travel"
+	fp := sessionFingerprint("English", "Intermediate", "Aoede", "Kai", "travel")
+	h.deps.resumeStore.Put(uid, fp, "tok-abc")
+
+	type dialSnapshot struct {
+		handle         string
+		firstSetupDone bool
+	}
+	seen := make(chan dialSnapshot, 4)
+	h.deps.dialServe = func(_ context.Context, call *wsCall) error {
+		seen <- dialSnapshot{
+			handle:         call.sess.ResumeHandle(),
+			firstSetupDone: call.sess.FirstSetupDone(),
+		}
+		for {
+			if _, _, err := call.conn.ReadMessage(); err != nil {
+				return nil
+			}
+		}
+	}
+
+	waitReleased := func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for h.deps.live.IsActive(uid) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if h.deps.live.IsActive(uid) {
+			t.Fatal("live slot still held after WS closed")
+		}
+	}
+
+	// With ?resume=1 and matching fingerprint, call.sess receives the stored handle
+	// and skips the kickoff greeting (firstSetupDone == true).
+	conn1, _, err := h.dialWSWithQuery(cookie, "https://ok.example.com", baseQuery+"&resume=1")
+	if err != nil {
+		t.Fatalf("dial with resume=1: %v", err)
+	}
+	select {
+	case snap := <-seen:
+		if snap.handle != "tok-abc" || !snap.firstSetupDone {
+			t.Fatalf("resumed session = %+v, want handle=\"tok-abc\" firstSetupDone=true", snap)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resumed dialServe never ran")
+	}
+	conn1.Close()
+	waitReleased()
+
+	// Without ?resume=1, any stored handle is cleared and the call starts fresh.
+	conn2, _, err := h.dialWSWithQuery(cookie, "https://ok.example.com", baseQuery)
+	if err != nil {
+		t.Fatalf("dial without resume=1: %v", err)
+	}
+	defer conn2.Close()
+	select {
+	case snap := <-seen:
+		if snap.handle != "" || snap.firstSetupDone {
+			t.Fatalf("fresh session = %+v, want handle=\"\" firstSetupDone=false", snap)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fresh dialServe never ran")
+	}
+	if got, ok := h.deps.resumeStore.Get(uid, fp); ok || got != "" {
+		t.Fatalf("resumeStore after fresh dial = (%q, %v), want cleared", got, ok)
+	}
+	conn2.Close()
+	waitReleased()
+}
+
+func TestWSGateClearsResumeStoreOnQuotaExceededAndCloseByUser(t *testing.T) {
+	t.Run("heartbeat_quota", func(t *testing.T) {
+		cfg := testCfg()
+		h := newWSHarness(t, cfg)
+		const email = "resume-quota@example.com"
+		cookie := h.register(t, email)
+		uid := userIDOf(t, h, email)
+
+		fp := sessionFingerprint("English", "Intermediate", "Aoede", "Kai", "travel")
+		h.deps.resumeStore.Put(uid, fp, "tok-quota")
+		h.deps.hbCharge = func(_ context.Context, _ uuid.UUID, _ time.Time, _ int) (bool, error) {
+			return false, nil
+		}
+		h.deps.wsHeartbeatInterval = 20 * time.Millisecond
+		started := make(chan struct{})
+		h.deps.dialServe = blockDial(started)
+
+		conn, _, err := h.dialWSWithQuery(cookie, "https://ok.example.com", "lang=English&level=Intermediate&voice=Aoede&persona=Kai&topic=travel&resume=1")
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("call never started")
+		}
+		if got := readWSErrorCode(t, conn); got != "quota_exceeded" {
+			t.Fatalf("mid-call refusal code = %q, want quota_exceeded", got)
+		}
+		expectClosedSoon(t, conn, "call after mid-call quota exhaustion")
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok := h.deps.resumeStore.Get(uid, fp); !ok {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("resumeStore was not cleared after heartbeatQuota")
+	})
+
+	t.Run("delete_account_and_oauth_revoke_hook", func(t *testing.T) {
+		cfg := testCfg()
+		h := newWSHarness(t, cfg)
+		const email = "resume-delete@example.com"
+		cookie := h.register(t, email)
+		uid := userIDOf(t, h, email)
+
+		fp := sessionFingerprint("English", "Intermediate", "Aoede", "Kai", "travel")
+		h.deps.resumeStore.Put(uid, fp, "tok-del")
+
+		req, _ := http.NewRequest(http.MethodDelete, h.srv.URL+"/me/account",
+			strings.NewReader(`{"password":"correct horse battery staple"}`))
+		req.AddCookie(cookie)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "Ziflo")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("DELETE /me/account: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("DELETE /me/account = %d, want 204", resp.StatusCode)
+		}
+		if got, ok := h.deps.resumeStore.Get(uid, fp); ok || got != "" {
+			t.Fatalf("resumeStore after DELETE /me/account = (%q, %v), want cleared", got, ok)
+		}
+
+		// Verify newAppDeps wires OnSessionsRevoked to clear resumeStore as well as CloseByUser.
+		store, _ := authTestSetup(t)
+		d := newAppDeps(testCfg(), nil, store)
+		uid2 := uuid.New()
+		d.resumeStore.Put(uid2, fp, "tok-link")
+		d.oauth.OnSessionsRevoked(uid2)
+		if got, ok := d.resumeStore.Get(uid2, fp); ok || got != "" {
+			t.Fatalf("resumeStore after OnSessionsRevoked = (%q, %v), want cleared", got, ok)
+		}
+	})
 }

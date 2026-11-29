@@ -268,6 +268,25 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if d.resumeStore != nil {
+		fp := call.sess.SettingsFingerprint()
+		if r.URL.Query().Get("resume") == "1" {
+			if handle, ok := d.resumeStore.Get(userID, fp); ok {
+				call.sess.SetInitialResumeHandle(handle)
+			}
+		} else {
+			d.resumeStore.Delete(userID)
+		}
+		call.sess.SetOnResumeUpdate(func(handle string) {
+			d.resumeStore.Put(userID, fp, handle)
+		})
+		clearResume := func() {
+			d.resumeStore.Delete(userID)
+		}
+		call.sess.SetOnExplicitEnd(clearResume)
+		call.sess.SetOnTerminalClose(clearResume)
+	}
+
 	// Heartbeat and warning ride alongside the blocking provider leg and
 	// write through the session, so all three writers (session loops,
 	// heartbeat, warning) serialise on the session's clientMu. done closes
@@ -341,9 +360,15 @@ func (d *appDeps) wsHeartbeatLoop(done <-chan struct{}, call *wsCall, userID uui
 			case heartbeatCharged:
 				failures = 0
 			case heartbeatGone:
+				if d.resumeStore != nil {
+					d.resumeStore.Delete(userID)
+				}
 				log.Printf("[WS] heartbeat: account gone, stopping quietly")
 				return
 			case heartbeatQuota:
+				if d.resumeStore != nil {
+					d.resumeStore.Delete(userID)
+				}
 				call.sendErrorFrame("quota_exceeded")
 				_ = call.conn.Close()
 				return
