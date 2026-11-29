@@ -9,6 +9,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -84,5 +85,20 @@ func TestSetupMessageCarriesNoToolConfig(t *testing.T) {
 		if strings.Contains(string(raw), "toolConfig") {
 			t.Errorf("profile %q: setup payload must not contain toolConfig: %s", profile, raw)
 		}
+	}
+}
+
+func TestIsInactivityClose(t *testing.T) {
+	if !IsInactivityClose(errors.New("websocket: close 1008 (policy violation): Session closed due to client inactivity.")) {
+		t.Fatal("expected 1008 inactivity close to return true")
+	}
+	if IsInactivityClose(errors.New("websocket: close 1007 (invalid payload data): API key not valid.")) {
+		t.Fatal("1007 invalid key must not classify as inactivity")
+	}
+	if IsInactivityClose(errors.New("websocket: close 1008 (policy violation): Requested entity was not found.")) {
+		t.Fatal("non-inactivity 1008 must not classify as inactivity")
+	}
+	if IsInactivityClose(nil) {
+		t.Fatal("nil error must return false")
 	}
 }

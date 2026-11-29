@@ -2,6 +2,7 @@
 package gemini
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -84,5 +85,29 @@ func TestPedagogicalRules(t *testing.T) {
 	// Check stage 1 hint rule
 	if !strings.Contains(prompt, "Never format stage 1 as a first-person quoted sentence") {
 		t.Error("System prompt must require stage 1 to be hints/ideas and not first-person quoted sentences")
+	}
+}
+
+func TestBuildSetupMessageIncludesContextWindowCompression(t *testing.T) {
+	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	msg := client.buildSetupMessage("English", "Intermediate", "", "Kai", "handle-123", "travel")
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatalf("marshal setup: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal setup: %v", err)
+	}
+	setup, ok := decoded["setup"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing setup object in %s", raw)
+	}
+	cwc, ok := setup["contextWindowCompression"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing contextWindowCompression in %s", raw)
+	}
+	if _, ok := cwc["slidingWindow"].(map[string]any); !ok {
+		t.Fatalf("missing slidingWindow in %v", cwc)
 	}
 }

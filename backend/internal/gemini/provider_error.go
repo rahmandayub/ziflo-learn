@@ -138,6 +138,16 @@ func IsRateLimitError(err any) bool {
 	return ClassifyProviderError(err) == ProviderErrorRateLimited
 }
 
+// IsInactivityClose reports whether err represents a routine Gemini Live 1008
+// WebSocket close triggered by client inactivity rather than an unexpected drop.
+func IsInactivityClose(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "1008") && strings.Contains(lower, "inactivity")
+}
+
 // ShouldRetryTransport reports whether a failed enhancement transport call
 // may be retried. The answer is always false: the repair path fires only on
 // a validator violation (same session, one targeted turn), never on a

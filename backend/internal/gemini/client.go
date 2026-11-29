@@ -372,6 +372,9 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 			SessionResumption: &SessionResumptionConfig{
 				Handle: resumeHandle,
 			},
+			ContextWindowCompression: &ContextWindowCompressionConfig{
+				SlidingWindow: &SlidingWindowConfig{},
+			},
 			// Manual VAD. Auto-VAD would end the server-side turn on any pause
 			// in the streamed audio, so a mid-hold breath made Gemini answer
 			// while the user was still talking. Disabling it hands turn

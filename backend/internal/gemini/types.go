@@ -21,6 +21,9 @@ type SetupConfig struct {
 	// with the last token. See:
 	// https://ai.google.dev/gemini-api/docs/live-api/session-management
 	SessionResumption *SessionResumptionConfig `json:"sessionResumption,omitempty"`
+	// ContextWindowCompression removes the 15-minute audio-only Live API
+	// session cap via sliding window compression.
+	ContextWindowCompression *ContextWindowCompressionConfig `json:"contextWindowCompression,omitempty"`
 }
 
 type Tool struct {
@@ -72,6 +75,14 @@ type SessionResumptionConfig struct {
 	// Empty/nil = start a new session but still receive token updates.
 	Handle string `json:"handle,omitempty"`
 }
+
+// ContextWindowCompressionConfig mirrors setup.contextWindowCompression.
+type ContextWindowCompressionConfig struct {
+	SlidingWindow *SlidingWindowConfig `json:"slidingWindow,omitempty"`
+}
+
+// SlidingWindowConfig mirrors setup.contextWindowCompression.slidingWindow.
+type SlidingWindowConfig struct{}
 
 type GenerationConfig struct {
 	ResponseModalities []string      `json:"responseModalities,omitempty"`
