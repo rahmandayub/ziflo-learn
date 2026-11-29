@@ -186,6 +186,18 @@ test('opening one sheet closes the other', () => {
   assert.ok(openNotes[0].includes('Hint') || openNotes[0].includes('hint'), 'opening notes folds the hint sheet')
 })
 
+test('hint sheet has one header: single bulb and single close', () => {
+  const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
+  const pg = page()
+  // Panel body carries no dismiss X of its own; the sheet header owns it.
+  assert.doesNotMatch(h, /aria-label="Dismiss suggestions"/, 'no second dismiss X in the panel')
+  // One bulb lives in the sheet header, none in the panel body.
+  const sheetBulbs = (pg.match(/<span aria-hidden="true">💡<\/span>/g) || []).length
+  assert.ok(sheetBulbs <= 1, 'at most one bulb in the hint sheet header')
+  const panelBulbs = (h.match(/aria-hidden="true">💡</g) || []).length
+  assert.equal(panelBulbs, 1, 'pill keeps its single bulb affordance')
+})
+
 test('hint pill meets the 44px touch target', () => {
   const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   assert.ok(h.includes('min-h-[44px]'), 'hint pill meets the 44px touch target')

@@ -684,11 +684,20 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             >
               <button
                 type="button"
-                class="text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
-                :aria-label="hintStop === 'full' ? 'Minimize Hint' : 'Expand Hint'"
+                class="flex items-center gap-1.5 min-w-0 text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
+                :aria-label="hintStop === 'full' ? 'Minimize Hint, stage ' + currentStage + ' of 3' : 'Expand Hint, stage ' + currentStage + ' of 3'"
                 @click="hintStop = hintStop === 'full' ? 'half' : hintStop === 'half' ? 'peek' : 'half'"
               >
-                💡 Hint ({{ currentStage }}/3)
+                <span aria-hidden="true">💡</span>
+                <span class="shrink-0">Hint ({{ currentStage }}/3)</span>
+                <span class="flex items-center gap-1" aria-hidden="true">
+                  <span
+                    v-for="dot in 3"
+                    :key="'hdot-' + dot"
+                    class="w-2 h-2 rounded-full"
+                    :class="dot <= currentStage ? 'bg-coral' : 'bg-border'"
+                  ></span>
+                </span>
               </button>
               <button
                 ref="hintCloseBtn"

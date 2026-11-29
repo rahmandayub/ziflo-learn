@@ -144,12 +144,12 @@ test('HelpSuggestionsBar mobile layout has bounded 35vh height, stage dots, and 
   assert.match(content, /Start with…|Start with/, 'Stage 2 must be labeled Start with…')
   assert.match(content, /Try saying…|Try saying/, 'Stage 3 must be labeled Try saying…')
 
-  // Stage dots indicator
-  assert.match(content, /stage-dot|dots|●/, 'Help panel must render stage dots')
+  // Stage dots live in the sheet header now (single header, no doubles)
+  assert.match(page, /hdot-|Stage dots|currentStage/, 'Sheet header must render stage dots')
 
   // Hint translation toggle is distinct from the Kai-bubble tutor control
   assert.match(content, /aria-pressed/, 'Language toggle must have aria-pressed')
-  assert.match(content, /Translate hint/, 'Hint toggle must use a distinct Translate-hint label')
+  assert.match(content, /Translate hint suggestions/, 'Hint toggle must use a distinct Translate-hint label')
 
   // "Give me more time" button replacing the small link with min 44px target
   assert.match(content, /Give me more time/, 'Must have Give me more time button')

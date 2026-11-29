@@ -128,68 +128,6 @@ const formatSuggestionText = (text: string) => {
       aria-label="Suggested responses"
       aria-live="polite"
     >
-      <div class="flex items-center justify-between text-xs text-ink-muted px-1 border-b border-border/40 pb-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-sm select-none shrink-0" aria-hidden="true">💡</span>
-          <span class="font-bold text-ink text-xs sm:text-sm shrink-0">{{ stageLabel }}</span>
-          <!-- Stage dots (1 of 3) -->
-          <div
-            class="flex items-center gap-1 ml-1"
-            role="status"
-            :aria-label="`Stage ${stage} of 3`"
-            title="Stage dots"
-          >
-            <span
-              v-for="dot in 3"
-              :key="'dot-' + dot"
-              class="w-2 h-2 rounded-full transition-colors duration-200"
-              :class="dot <= stage ? 'bg-coral' : 'bg-border'"
-              aria-hidden="true"
-            ></span>
-            <span class="sr-only">Stage {{ stage }} of 3</span>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <!-- Hint translation toggle: translates hint suggestions only, never the tutor's message.
-               The single tutor-message control lives on the latest Kai bubble (ChatStream). -->
-          <button
-            v-if="hasTranslation"
-            type="button"
-            class="min-h-[44px] px-3 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-            :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
-            :aria-pressed="showIndonesian ? 'true' : 'false'"
-            title="Translate hint suggestions to Indonesian"
-            :aria-label="showIndonesian ? 'Hide hint translation' : 'Translate hint suggestions to Indonesian'"
-            @click="emit('toggle-indonesian')"
-          >
-            <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <path d="m5 8 6 6"/>
-              <path d="m4 14 6-6 2-3"/>
-              <path d="M2 5h12"/>
-              <path d="M7 2h1"/>
-              <path d="m22 22-5-10-5 10"/>
-              <path d="M14 18h6"/>
-            </svg>
-            <span class="font-bold">{{ showIndonesian ? '✓ Hint translated' : 'Translate hint' }}</span>
-          </button>
-
-          <!-- Dismiss help bar (min 44x44px target) -->
-          <button
-            type="button"
-            class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-            title="Dismiss suggestions"
-            aria-label="Dismiss suggestions"
-            @click="emit('dismiss')"
-          >
-            <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
-        </div>
-      </div>
-
       <!-- Suggestion chips (Clicking displays suggestion, does NOT auto-send) -->
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <button
@@ -222,8 +160,28 @@ const formatSuggestionText = (text: string) => {
         </button>
       </div>
 
-      <!-- Footer controls row: Give me more time = tertiary/ghost -->
-      <div class="flex items-center justify-between pt-2 px-1 border-t border-border/40 text-xs">
+      <!-- Footer controls row: translate + more time, no second header -->
+      <div class="flex items-center gap-2 pt-2 px-1 border-t border-border/40 text-xs">
+        <button
+          v-if="hasTranslation"
+          type="button"
+          class="min-h-[44px] px-3 py-2 rounded-full border text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40 shrink-0"
+          :class="showIndonesian ? 'bg-coral-soft border-coral/50 text-[#D9381E]' : 'border-border bg-white hover:bg-slate-50 text-ink'"
+          :aria-pressed="showIndonesian ? 'true' : 'false'"
+          title="Translate hint suggestions to Indonesian"
+          :aria-label="showIndonesian ? 'Hide hint translation' : 'Translate hint suggestions to Indonesian'"
+          @click="emit('toggle-indonesian')"
+        >
+          <svg class="w-3.5 h-3.5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path d="m5 8 6 6"/>
+            <path d="m4 14 6-6 2-3"/>
+            <path d="M2 5h12"/>
+            <path d="M7 2h1"/>
+            <path d="m22 22-5-10-5 10"/>
+            <path d="M14 18h6"/>
+          </svg>
+          <span class="font-bold">{{ showIndonesian ? '✓ ID' : 'ID' }}</span>
+        </button>
         <button
           type="button"
           class="min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-coral/40 border border-dashed"
