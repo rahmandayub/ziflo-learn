@@ -39,14 +39,16 @@ test('mobile notes sheet is a bottom modal with backdrop and grabber', () => {
   assert.doesNotMatch(p, /max-h-\[55vh\]/, 'old short sheet bound is gone')
 })
 
-test('opening the sheet folds the hint panel', () => {
+test('opening the sheet covers the hint without dismissing it', () => {
   const p = page()
-  assert.match(p, /dismissHelp/, 'page can dismiss the hint panel')
-  const openBlock = p.match(/showMobileNotes\.value = true[\s\S]{0,200}/)
-  assert.ok(openBlock, 'sheet opens via showMobileNotes')
-  // The dismiss call must sit near a sheet-open site (toggle or seek path).
-  const nearOpen = p.includes('dismissHelp()')
-  assert.ok(nearOpen, 'opening the sheet dismisses the hint panel')
+  const openUnified = p.match(/const openUnifiedSheet[\s\S]{0,700}/)
+  assert.ok(openUnified, 'openUnifiedSheet exists')
+  assert.ok(openUnified[0].includes('showMobileNotes.value = true'), 'sheet opens via showMobileNotes')
+  // The backdrop covers the live hint while the sheet is open. Dismissing it
+  // here brought the ask-for-hint pill back after closing Live Notes instead
+  // of the hint the learner was reading.
+  assert.doesNotMatch(openUnified[0], /dismissHelp\(\)/, 'opening the sheet keeps the live hint')
+  assert.match(p, /@dismiss="dismissHelp"/, 'the learner can still dismiss the hint by hand')
 })
 
 // --- Task 3: compact panel inside the sheet ---------------------------------

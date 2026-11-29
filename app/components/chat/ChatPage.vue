@@ -256,9 +256,10 @@ const closeHintSheet = () => {
 }
 
 const openUnifiedSheet = (view: UnifiedView = 'notes', stop: SheetStop = 'half') => {
-  // The sheet is the deep-dive; the hint panel is the quick suggestion.
-  // They never stay expanded together over the mic.
-  dismissHelp()
+  // The sheet is the deep-dive; the hint is the quick suggestion. Opening the
+  // sheet only covers the hint (backdrop + fixed panel), it does not spend it:
+  // dismissing here left the learner with the ask-for-hint pill after closing
+  // Live Notes, instead of the hint they were reading.
   showHintSheet.value = false
   unifiedView.value = view
   sheetStop.value = stop
