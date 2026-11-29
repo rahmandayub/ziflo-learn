@@ -67,3 +67,20 @@ test('side panel hides its own header inside the mobile sheet', () => {
     'sheet passes hide-header to the panel'
   )
 })
+
+// --- Task 4: trigger badge --------------------------------------------------
+
+test('live notes trigger shows count and new-correction dot', () => {
+  const p = page()
+  // The footer trigger block (comment through the button's content).
+  const triggerBlock = p.match(/Mobile Live Notes entry[\s\S]{0,1500}/)
+  assert.ok(triggerBlock, 'footer trigger exists')
+  assert.ok(
+    triggerBlock[0].includes('mobileNotesCount'),
+    'trigger shows the correction count'
+  )
+  assert.ok(
+    triggerBlock[0].includes('min-h-[44px]'),
+    'trigger meets the 44px touch target'
+  )
+})

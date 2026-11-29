@@ -6,14 +6,18 @@ test('Correction bubble is a light indicator: marked sentence plus a count chip'
   const content = readFileSync('app/components/chat/ChatStream.vue', 'utf8')
 
   // The bubble marks the wrong words in the learner's sentence and shows how
-  // many corrections exist. The corrected sentence lives in Live Notes only.
+  // many corrections exist. The corrected sentence may appear inline, but only
+  // inside the collapsed-by-default peek (BETTER + detail link); the rule and
+  // examples still live in Live Notes only.
   assert.match(content, /correction-mark/, 'Wrong words must be marked inline')
   assert.match(content, /correctionCountLabel/, 'Bubble must show a correction count chip')
   assert.match(content, /seek-correction/, 'Chip must focus the matching Live Notes card')
+  assert.match(content, /isPeekOpen|expandedPeekId/, 'Corrected sentence lives behind a peek toggle')
+  assert.match(content, /BETTER/, 'Peek labels the corrected sentence')
   assert.doesNotMatch(
     content,
-    /getCorrectionSegments\(msg\)\.correctedSegments/,
-    'Bubble must not reprint the corrected sentence in green'
+    /getRule\(/,
+    'Bubble must not render the rule'
   )
 })
 

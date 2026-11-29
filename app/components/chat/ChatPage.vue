@@ -151,11 +151,17 @@ const openMobileNotes = () => {
   // They never stay expanded together over the mic.
   dismissHelp()
   showMobileNotes.value = true
+  // Everything on screen is now seen.
+  seenNotesCount.value = mobileNotesCount.value
 }
 
 const closeMobileNotes = () => {
   showMobileNotes.value = false
 }
+
+// Corrections the learner has not opened the sheet for yet.
+const seenNotesCount = ref(0)
+const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.value)
 
 // Lock background scroll while the sheet is open; never leak it on
 // unmount or route change.
@@ -528,12 +534,19 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
             <div class="xl:hidden flex justify-center pt-2">
               <button
                 type="button"
-                class="text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
+                class="relative text-xs font-semibold text-ink-muted hover:text-ink px-3 py-1.5 min-h-[44px] rounded-full border border-border bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/40"
                 :aria-expanded="showMobileNotes ? 'true' : 'false'"
                 aria-label="Open Live Notes bottom sheet"
                 @click="showMobileNotes ? closeMobileNotes() : openMobileNotes()"
               >
-                📝 Live Notes
+                <span class="inline-flex items-center gap-1.5">
+                  📝 Live Notes ({{ mobileNotesCount }})
+                  <span
+                    v-if="hasUnseenNotes"
+                    class="w-2 h-2 rounded-full bg-coral"
+                    aria-hidden="true"
+                  ></span>
+                </span>
               </button>
             </div>
           </footer>
