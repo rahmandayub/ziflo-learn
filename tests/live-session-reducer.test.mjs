@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerNuxtResolver } from './helpers/nuxt-resolver.mjs'
+import { installBrowserStubs } from './helpers/browser-stubs.mjs'
 
 test('ChatMsg type supports isVoice and eliminates emoji placeholder', () => {
   const content = readFileSync('app/composables/useLiveSession.ts', 'utf8')
@@ -437,5 +439,136 @@ test('useLiveSession appends user transcript chunks to active user turn without 
     /target\.text\s*=\s*analysis\.original/,
     'reducer must not overwrite the transcript with the model sentence'
   )
+})
+
+test('barge-in turn overlap resets lastTurnCompleteId so subsequent turn_complete is not dropped', async () => {
+  registerNuxtResolver()
+  const restoreBrowser = installBrowserStubs()
+
+  const BaseWorkletNode = globalThis.AudioWorkletNode
+  let latestWorklet = null
+  globalThis.AudioWorkletNode = class extends BaseWorkletNode {
+    constructor(...args) {
+      super(...args)
+      latestWorklet = this
+    }
+  }
+
+  const sockets = []
+  const savedWebSocket = globalThis.WebSocket
+  globalThis.WebSocket = class FakeWebSocket {
+    static OPEN = 1
+    constructor(url) {
+      this.url = url
+      this.readyState = 1
+      this.sent = []
+      sockets.push(this)
+    }
+    send(payload) {
+      this.sent.push(payload)
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+
+  const savedFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ callActive: false, callsLeft: 50, minutesLeft: 240 }),
+  })
+
+  const { useLiveSession } = await import('../app/composables/useLiveSession.ts')
+  const store = useLiveSession()
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const socket = () => sockets[sockets.length - 1]
+  const emit = (msg) => socket().onmessage({ data: JSON.stringify(msg) })
+  const lastTurnStartId = () => {
+    const sent = socket().sent
+    for (let i = sent.length - 1; i >= 0; i--) {
+      if (typeof sent[i] !== 'string') continue
+      try {
+        const f = JSON.parse(sent[i])
+        if (f.type === 'turn_start') return f.turn_id
+      } catch {}
+    }
+    throw new Error('no turn_start sent')
+  }
+  const sendVoicedChunks = () => {
+    for (let i = 0; i < 3; i++) {
+      latestWorklet.port.onmessage({ data: { buffer: new ArrayBuffer(2560), rms: 0.1 } })
+    }
+  }
+
+  try {
+    store.endCall()
+    await sleep(5)
+    await store.startCall()
+    await sleep(10)
+    socket().onopen?.()
+    emit({ type: 'status', status: 'listening', session_id: 'barge-in-test' })
+
+    // Turn 1: user speaks and Kai starts replying.
+    store.isTalking.value = true
+    await sleep(5)
+    sendVoicedChunks()
+    store.isTalking.value = false
+    await sleep(5)
+    const turn1 = lastTurnStartId()
+    emit({ type: 'transcript', speaker: 'user', message: 'Hello Kai', turn_id: turn1 })
+    emit({ type: 'audio', data: 'AA==' })
+    emit({ type: 'transcript', speaker: 'kai', message: 'Let me explain that...', turn_id: turn1 })
+
+    // Barge-in (Turn 2): sendTurnStart mints turn2 while Kai is still speaking.
+    // Backend advances turnSeq = turn2, then Gemini's interrupted turnComplete
+    // for turn 1 arrives tagged with turn_id = turn2 BEFORE sendTurnEnd runs.
+    store.isTalking.value = true
+    await sleep(5)
+    const turn2 = lastTurnStartId()
+    assert.equal(turn2, turn1 + 1, 'barge-in mints a new turn id')
+    emit({ type: 'interrupted' })
+    emit({ type: 'turn_complete', turn_id: turn2 })
+
+    // User finishes speaking Turn 2 -> sendTurnEnd sends turn_complete for turn2.
+    sendVoicedChunks()
+    store.isTalking.value = false
+    await sleep(5)
+
+    // Kai replies to Turn 2, then Turn 2's real turn_complete arrives with turn_id = turn2.
+    emit({ type: 'transcript', speaker: 'user', message: 'Actually wait', turn_id: turn2 })
+    emit({ type: 'transcript', speaker: 'kai', message: 'Sure, go ahead!', turn_id: turn2 })
+    const kaiTurn2 = store.messages.value.find((m) => m.role === 'kai' && m.turnId === turn2)
+    assert.ok(kaiTurn2, 'Kai bubble for turn 2 must exist')
+    assert.equal(kaiTurn2.streaming, true, 'Kai bubble starts streaming')
+
+    emit({ type: 'turn_complete', turn_id: turn2 })
+    await sleep(10)
+
+    assert.equal(
+      kaiTurn2.streaming,
+      false,
+      'post-barge-in turn_complete for turn2 must NOT be dropped as a duplicate'
+    )
+
+    // Also verify case 'interrupted' itself clears lastTurnCompleteId when an
+    // interrupted turn_complete lands before the interrupted event.
+    store.isTalking.value = true
+    await sleep(5)
+    const turn3 = lastTurnStartId()
+    emit({ type: 'turn_complete', turn_id: turn3 })
+    emit({ type: 'interrupted' })
+    emit({ type: 'transcript', speaker: 'kai', message: 'Resuming after interrupt', turn_id: turn3 })
+    emit({ type: 'turn_complete', turn_id: turn3 })
+    await sleep(10)
+    const kaiTurn3 = store.messages.value.find((m) => m.role === 'kai' && m.turnId === turn3)
+    assert.ok(kaiTurn3, 'Kai bubble for turn 3 must exist')
+    assert.equal(kaiTurn3.streaming, false, 'turn_complete after interrupted must not be dropped')
+  } finally {
+    store.endCall()
+    globalThis.fetch = savedFetch
+    globalThis.WebSocket = savedWebSocket
+    restoreBrowser()
+  }
 })
 

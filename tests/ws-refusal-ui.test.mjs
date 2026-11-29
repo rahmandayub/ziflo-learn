@@ -12,16 +12,20 @@ const restoreBrowser = installBrowserStubs()
 const sockets = []
 class FakeWebSocket {
   static OPEN = 1
-  constructor() {
+  constructor(url) {
+    this.url = url
     this.readyState = 1
     this.sent = []
+    this.events = []
     sockets.push(this)
   }
   send(payload) {
     this.sent.push(payload)
+    this.events.push({ type: 'send', payload })
   }
   close() {
     this.readyState = 3
+    this.events.push({ type: 'close' })
   }
 }
 globalThis.WebSocket = FakeWebSocket
@@ -130,4 +134,44 @@ test('reauth_required on delete offers sign-in with return=delete-account', asyn
     assigned.some((url) => url.includes('return=delete-account')),
     'sign-in must carry return=delete-account so the delete view resumes'
   )
+})
+
+test('fresh startCall connects without resume=1, and unexpected onclose reconnects with resume=1', async () => {
+  await goLive()
+  const firstSock = socket()
+  const firstUrl = new URL(firstSock.url)
+  assert.equal(firstUrl.searchParams.get('resume'), null, 'fresh startCall must not include resume=1')
+
+  const countBefore = sockets.length
+  firstSock.readyState = 3
+  firstSock.onclose?.()
+
+  const deadline = Date.now() + 1500
+  while (sockets.length === countBefore && Date.now() < deadline) {
+    await sleep(25)
+  }
+  assert.ok(sockets.length > countBefore, 'unexpected onclose must schedule reconnect startCall')
+
+  const reconnectSock = socket()
+  const reconnectUrl = new URL(reconnectSock.url)
+  assert.equal(reconnectUrl.searchParams.get('resume'), '1', 'reconnect startCall must include resume=1')
+  store.endCall()
+})
+
+test('endCall sends {"type":"session_end"} on open socket before closing it', async () => {
+  await goLive()
+  const sock = socket()
+  const eventsBefore = sock.events.length
+
+  store.endCall()
+
+  const tail = sock.events.slice(eventsBefore)
+  const sessionEndIdx = tail.findIndex(
+    (e) => e.type === 'send' && e.payload === JSON.stringify({ type: 'session_end' })
+  )
+  const closeIdx = tail.findIndex((e) => e.type === 'close')
+  assert.notEqual(sessionEndIdx, -1, 'endCall must send {"type":"session_end"} on open socket')
+  assert.notEqual(closeIdx, -1, 'endCall must close the socket')
+  assert.ok(sessionEndIdx < closeIdx, 'session_end must be sent before close()')
+  assert.equal(sock.readyState, 3, 'socket must be closed after endCall')
 })

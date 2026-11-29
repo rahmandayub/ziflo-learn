@@ -1182,6 +1182,7 @@ function createLiveSession() {
     // logs, so both sides agree on turn identity (DEBUGGING-STANDARDS TRC-3).
     turnSeq++
     setTurn(turnSeq)
+    lastTurnCompleteId = null
     // Stamp the open capture with the turn that is actually starting. The
     // bubble may have been created before activityStart (first voiced chunk),
     // so this is where a user turn gets its identity.
@@ -1234,6 +1235,7 @@ function createLiveSession() {
   const sendTurnEnd = (reason: string) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     finalizeUserVoiceTurn()
+    lastTurnCompleteId = null
     // 3 separate 80ms silence chunks (1280 Int16 samples each).
     for (let i = 0; i < 3; i++) {
       ws.send(new Int16Array(1280).buffer as ArrayBuffer)
@@ -1874,6 +1876,9 @@ function createLiveSession() {
       if (styleSuggestions.value) {
         params.set('style', '1')
       }
+      if (reconnecting) {
+        params.set('resume', '1')
+      }
       const wsUrl = resolveWsUrl(params)
       info('ws.connecting')
       ws = new WebSocket(wsUrl)
@@ -2132,6 +2137,7 @@ function createLiveSession() {
               // Keep interruptedThisTurn=true until next AI audio chunk so a
               // single transient cannot re-trigger an interrupt storm.
               interruptStreak = 0
+              lastTurnCompleteId = null
               break
 
             case 'turn_complete':
@@ -2376,6 +2382,9 @@ function createLiveSession() {
       // Prevent onclose from overriding our intentional idle state.
       const sock = ws
       ws = null
+      if (sock.readyState === WebSocket.OPEN) {
+        try { sock.send(JSON.stringify({ type: 'session_end' })) } catch (_) {}
+      }
       try { sock.close() } catch (_) {}
     }
 
