@@ -208,6 +208,29 @@ test('notes sheet has one count header, no doubled corrections row', () => {
   assert.ok(row && row[0].includes('hideHeader'), 'corrections/saved row is desktop-only')
 })
 
+test('saved from sheet closes the sheet, no stacked modals', () => {
+  const pg = page()
+  const fn = pg.match(/const openSavedFromSheet[\s\S]{0,300}/)
+  assert.ok(fn, 'openSavedFromSheet exists')
+  assert.ok(fn[0].includes('closeMobileNotes()'), 'sheet closes first')
+  assert.ok(fn[0].includes("emit('open-saved')"), 'drawer opens after')
+})
+
+test('sheet header buttons do not leak touches to drag', () => {
+  const pg = page()
+  for (const label of ['Open Saved Corrections', 'Close Live Notes', 'Close Hint', 'Minimize Hint']) {
+    const i = pg.indexOf(label)
+    assert.ok(i !== -1, label + ' exists')
+    const open = pg.lastIndexOf('<button', i)
+    assert.ok(open !== -1, label + ' sits in a button')
+    const end = pg.indexOf('>', i)
+    assert.ok(end !== -1, label + ' button tag closes')
+    const ctx = pg.slice(open, end)
+    assert.ok(ctx.includes('@touchstart.stop'), label + ' stops touchstart')
+    assert.ok(ctx.includes('@click.stop'), label + ' stops click')
+  }
+})
+
 test('hint pill meets the 44px touch target', () => {
   const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   assert.ok(h.includes('min-h-[44px]'), 'hint pill meets the 44px touch target')

@@ -235,6 +235,13 @@ const closeMobileNotes = () => {
   showMobileNotes.value = false
 }
 
+// Saved drawer from the sheet header: never stack two modals. The sheet
+// closes first so the drawer (z-50) opens over a clean backdrop.
+const openSavedFromSheet = () => {
+  closeMobileNotes()
+  emit('open-saved')
+}
+
 // Corrections the learner has not opened the sheet for yet.
 const seenNotesCount = ref(0)
 const hasUnseenNotes = computed(() => mobileNotesCount.value > seenNotesCount.value)
@@ -686,7 +693,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
                 type="button"
                 class="flex items-center gap-1.5 min-w-0 text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
                 :aria-label="hintStop === 'full' ? 'Minimize Hint, stage ' + currentStage + ' of 3' : 'Expand Hint, stage ' + currentStage + ' of 3'"
-                @click="hintStop = hintStop === 'full' ? 'half' : hintStop === 'half' ? 'peek' : 'half'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="hintStop = hintStop === 'full' ? 'half' : hintStop === 'half' ? 'peek' : 'half'"
               >
                 <span aria-hidden="true">💡</span>
                 <span class="shrink-0">Hint ({{ currentStage }}/3)</span>
@@ -704,7 +713,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
                 type="button"
                 class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                 aria-label="Close Hint"
-                @click="closeHintSheet()"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="closeHintSheet()"
               >
                 <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                   <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -832,7 +843,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
               type="button"
               class="text-xs font-bold uppercase tracking-wider text-ink focus:outline-none focus:ring-2 focus:ring-coral/40 rounded"
               :aria-label="sheetStop === 'full' ? 'Minimize Live Notes' : 'Expand Live Notes'"
-              @click="sheetStop = sheetStop === 'full' ? 'half' : sheetStop === 'half' ? 'peek' : 'half'"
+              @touchstart.stop
+              @touchend.stop
+              @click.stop="sheetStop = sheetStop === 'full' ? 'half' : sheetStop === 'half' ? 'peek' : 'half'"
             >
               📝 Live Notes ({{ mobileNotesCount }})
             </button>
@@ -842,7 +855,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
                 class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                 title="Open Saved Corrections"
                 aria-label="Open Saved Corrections"
-                @click="emit('open-saved')"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="openSavedFromSheet()"
               >
                 <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                   <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
@@ -853,7 +868,9 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk })
                 type="button"
                 class="w-11 h-11 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                 aria-label="Close Live Notes"
-                @click="closeMobileNotes()"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="closeMobileNotes()"
               >
               <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
