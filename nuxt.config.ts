@@ -33,6 +33,27 @@ export default defineNuxtConfig({
         delete plugins['tailwindcss/nesting']
       })
     },
+    // @nuxt/vite-builder 4.7.0 still injects the deprecated `css.devSourcemap`
+    // key (client + server builds), which Vite 8 warns about. Translate it to
+    // `dev.sourcemap.css` and drop the legacy key before Vite resolves the
+    // config. An explicitly set `dev.sourcemap.css` always wins; the legacy
+    // value only fills an unset slot — mirroring Vite's own fallback rule.
+    // Remove this shim once the builder sets the new key itself.
+    function cssDevSourcemapCompatFix(_options, nuxt) {
+      nuxt.hook('vite:extendConfig', (config) => {
+        const legacy = (config as { css?: { devSourcemap?: boolean } }).css?.devSourcemap
+        if (legacy === undefined) return
+        const dev = ((config as { dev?: unknown }).dev ?? {}) as {
+          sourcemap?: boolean | { js?: boolean; css?: boolean }
+        }
+        if (typeof dev.sourcemap !== 'boolean') {
+          dev.sourcemap = { ...dev.sourcemap, css: dev.sourcemap?.css ?? legacy }
+        }
+        ;(config as { dev?: unknown }).dev = dev
+        const css = (config as { css?: Record<string, unknown> }).css
+        if (css) delete css.devSourcemap
+      })
+    },
   ],
   app: {
     head: {
