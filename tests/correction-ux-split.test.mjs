@@ -17,8 +17,11 @@ const hint = () => readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'u
 test('chat bubble shows the sentence and a chip; panel shows the corrected sentence', () => {
   const c = chat()
   // Bubble: original sentence only, with marked errors and a count chip.
+  // The corrected sentence may appear inline, but only inside the collapsed-by-
+  // default peek block (isPeekOpen / expandedPeekId / BETTER).
   assert.match(c, /getCorrectionSegments\(msg\)\.originalSegments/, 'bubble renders the learner sentence')
-  assert.doesNotMatch(c, /correctedSegments/, 'bubble must not render the corrected sentence')
+  assert.match(c, /isPeekOpen|expandedPeekId/, 'inline correction lives behind a peek toggle')
+  assert.match(c, /BETTER/, 'peek labels the corrected sentence')
   assert.doesNotMatch(c, /notes\.why/, 'bubble must not carry the explanation')
   assert.doesNotMatch(c, /getRule\(/, 'bubble must not render the rule')
 

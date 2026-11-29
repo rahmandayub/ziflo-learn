@@ -29,8 +29,17 @@ const showJump = ref(false)
 let pinned = true
 
 const isRecording = computed(() => props.screenState === 'recording')
-// Single transient card in center: feedback hides while recording or while hint panel is open.
-const shouldShowFeedback = computed(() => !isRecording.value && !props.hintOpen)
+// Peek stays visible while recording is off, even when the hint panel is open:
+// the bubble is the quick-look, the sheet is the deep-dive.
+const shouldShowFeedback = computed(() => !isRecording.value)
+
+// Mobile peek: one bubble open at a time, collapsed by default. The corrected
+// sentence is shown inline; the rule stays in Live Notes.
+const expandedPeekId = ref<number | null>(null)
+const isPeekOpen = (msg: ChatMsg): boolean => expandedPeekId.value === msg.id
+const togglePeek = (id: number): void => {
+  expandedPeekId.value = expandedPeekId.value === id ? null : id
+}
 
 const formatCategoryChip = (msg: ChatMsg): string => {
   const raw = msg.turnCorrection?.category || msg.analysis?.errors[0]?.category || msg.correction?.category || 'grammar'
@@ -101,7 +110,18 @@ const jumpToLatest = () => {
 
 watch(
   () => props.messages,
-  () => {
+  (next, prev) => {
+    // A new corrected turn closes the old peek so two inline corrections are
+    // never open at once.
+    if (expandedPeekId.value !== null) {
+      const prevIds = new Set((prev || []).map((m) => m.id))
+      const arrived = (next || []).some(
+        (m) =>
+          !prevIds.has(m.id) &&
+          (m.correction || (m.analysis && m.analysis.status === 'corrected'))
+      )
+      if (arrived) expandedPeekId.value = null
+    }
     nextTick(() => {
       if (pinned) {
         scrollToBottom()
@@ -214,9 +234,9 @@ onMounted(() => {
                   <span>{{ t('chat.voiceNote') }}</span>
                 </div>
 
-                <!-- Light indicator only: the learner's own sentence with the
-                     wrong words marked, then a chip. The corrected sentence and
-                     the explanation live in Live Notes. -->
+                <!-- Peekable indicator: the learner's own sentence with the
+                     wrong words marked, then a chip that expands the corrected
+                     sentence inline. The rule and examples stay in Live Notes. -->
                 <template v-else-if="(msg.correction || (msg.analysis && msg.analysis.status === 'corrected')) && shouldShowFeedback">
                   <span class="sr-only">{{ t('correction.screenReader', { text: msg.text, count: correctionCountLabel(correctionCount(msg)) }) }}</span>
                   <div class="leading-relaxed" aria-hidden="true">
@@ -230,14 +250,36 @@ onMounted(() => {
                     class="mt-1.5 inline-flex items-center gap-1.5 self-start text-xs font-bold rounded-full px-2.5 py-1 bg-white border border-coral/40 text-[#B3301A] hover:bg-coral-soft hover:border-coral/70 transition focus:outline-none focus:ring-2 focus:ring-coral/40"
                     :title="t('correction.chipHint')"
                     :aria-label="'See ' + correctionCountLabel(correctionCount(msg)) + ' in Live Notes'"
-                    @click="emit('seek-correction', msg.id)"
+                    :aria-expanded="isPeekOpen(msg) ? 'true' : 'false'"
+                    @click="togglePeek(msg.id)"
                   >
                     <span class="correction-chip">{{ correctionCountLabel(correctionCount(msg)) }}</span>
                     <span class="text-ink-muted font-semibold">{{ formatCategoryChip(msg) }}</span>
-                    <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                    <svg class="w-3 h-3 shrink-0 transition-transform duration-150" :class="isPeekOpen(msg) ? 'rotate-90' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
                       <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                   </button>
+                  <!-- Inline peek: corrected sentence only, collapsed by default. -->
+                  <div
+                    v-if="isPeekOpen(msg)"
+                    class="mt-1.5 w-full min-w-0 rounded-xl bg-white/80 border border-emerald-200/70 px-2.5 py-2 space-y-1.5 animate-fade-in"
+                  >
+                    <p class="text-xs font-bold uppercase tracking-wide text-ink-muted">BETTER</p>
+                    <p class="text-[15px] sm:text-base leading-relaxed text-ink break-words">
+                      <template v-for="(part, cIdx) in getCorrectionSegments(msg).correctedSegments" :key="'peek-' + cIdx">
+                        <span v-if="!part.isChanged">{{ part.text }}</span>
+                        <span v-else class="font-bold text-emerald-900 bg-emerald-50 px-0.5 rounded">{{ part.text }}</span>
+                      </template>
+                    </p>
+                    <button
+                      type="button"
+                      class="text-xs font-semibold text-[#B3301A] hover:underline focus:outline-none focus:ring-2 focus:ring-coral/40 rounded px-0.5 py-0.5"
+                      :aria-label="'Open full correction in Live Notes'"
+                      @click="emit('seek-correction', msg.id)"
+                    >
+                      Detail in Live Notes &gt;
+                    </button>
+                  </div>
                 </template>
 
                 <!-- While recording: show plain text dimmed, no correction detail -->
