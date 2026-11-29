@@ -174,7 +174,9 @@ const onHintDragMove = (e: TouchEvent) => {
   const t = e.touches[0]
   if (!t) return
   hintDragLastY = t.clientY
-  hintDragY.value = Math.max(-600, Math.min(600, t.clientY - hintDragStartY))
+  // Down-only follow: the sheet never lifts off the bottom edge while the
+  // finger moves. Raw upward travel is read on release via hintDragLastY.
+  hintDragY.value = Math.max(0, Math.min(600, t.clientY - hintDragStartY))
 }
 // Time-based flick velocity (px/s): one decisive gesture closes from any
 // stop instead of stepping full → half → peek → close one stop per drag.
@@ -186,6 +188,9 @@ const snapHintSheet = () => {
   if (!hintDragging.value) return
   hintDragging.value = false
   const dy = hintDragY.value
+  // Raw travel (up is negative): dy is clamped to >= 0 for the follow, so
+  // upward gestures must be read from the raw last position instead.
+  const raw = (hintDragLastY ?? hintDragStartY ?? 0) - (hintDragStartY ?? 0)
   const velocity = hintVelocity()
   hintDragY.value = 0
   hintDragStartY = null
@@ -197,16 +202,16 @@ const snapHintSheet = () => {
     return
   }
   // Decisive up: expand toward full from any stop in one drag.
-  if (dy < -140 || (dy < -40 && velocity < -500)) {
+  if (raw < -140 || (raw < -40 && velocity < -500)) {
     hintStop.value = 'full'
     return
   }
-  if (Math.abs(dy) < 24) return
+  if (Math.abs(raw) < 24 && Math.abs(dy) < 24) return
   if (hintStop.value === 'peek' && dy > 80) {
     closeHintSheet()
-  } else if (hintStop.value === 'peek' && dy < -80) {
+  } else if (hintStop.value === 'peek' && raw < -80) {
     hintStop.value = 'half'
-  } else if (hintStop.value === 'half' && dy < -80) {
+  } else if (hintStop.value === 'half' && raw < -80) {
     hintStop.value = 'full'
   } else if (hintStop.value === 'full' && dy > 80) {
     hintStop.value = 'half'
@@ -326,8 +331,9 @@ const onSheetDragMove = (e: TouchEvent) => {
   const t = e.touches[0]
   if (!t) return
   sheetDragLastY = t.clientY
-  // Track both directions; up is clamped so the sheet never flies off.
-  sheetDragY.value = Math.max(-600, Math.min(600, t.clientY - sheetDragStartY))
+  // Down-only follow: the sheet never lifts off the bottom edge while the
+  // finger moves. Raw upward travel is read on release via sheetDragLastY.
+  sheetDragY.value = Math.max(0, Math.min(600, t.clientY - sheetDragStartY))
 }
 const sheetVelocity = () => {
   const dt = Math.max(1, Date.now() - sheetDragStartTime)
@@ -337,6 +343,9 @@ const snapSheet = () => {
   if (!sheetDragging.value) return
   sheetDragging.value = false
   const dy = sheetDragY.value
+  // Raw travel (up is negative): dy is clamped to >= 0 for the follow, so
+  // upward gestures must be read from the raw last position instead.
+  const raw = (sheetDragLastY ?? sheetDragStartY ?? 0) - (sheetDragStartY ?? 0)
   const velocity = sheetVelocity()
   sheetDragY.value = 0
   sheetDragStartY = null
@@ -348,17 +357,17 @@ const snapSheet = () => {
     return
   }
   // Decisive up: expand to full from any stop in one drag.
-  if (dy < -140 || (dy < -40 && velocity < -500)) {
+  if (raw < -140 || (raw < -40 && velocity < -500)) {
     sheetStop.value = 'full'
     return
   }
-  if (Math.abs(dy) < 24) return
+  if (Math.abs(raw) < 24 && Math.abs(dy) < 24) return
   // Medium drags nudge one stop in the drag direction; peek down closes.
   if (sheetStop.value === 'peek' && dy > 80) {
     closeMobileNotes()
-  } else if (sheetStop.value === 'peek' && dy < -80) {
+  } else if (sheetStop.value === 'peek' && raw < -80) {
     sheetStop.value = 'half'
-  } else if (sheetStop.value === 'half' && dy < -80) {
+  } else if (sheetStop.value === 'half' && raw < -80) {
     sheetStop.value = 'full'
   } else if (sheetStop.value === 'full' && dy > 80) {
     sheetStop.value = 'half'
@@ -866,7 +875,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
           v-if="showMobileNotes"
           class="unified-sheet-panel sheet-panel xl:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-border bg-canvas shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           :class="[sheetMaxHeight, sheetDragging ? 'transition-none' : 'transition-transform duration-[280ms] ease-[cubic-bezier(.32,.72,.35,1)]']"
-          :style="sheetDragging && sheetDragY !== 0 ? { transform: `translateY(${sheetDragY}px)` } : {}"
+          :style="sheetDragging && sheetDragY > 0 ? { transform: `translateY(${sheetDragY}px)` } : {}"
           role="dialog"
           aria-modal="true"
           :aria-labelledby="sheetTitleId"

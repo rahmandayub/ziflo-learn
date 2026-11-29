@@ -264,7 +264,10 @@ test('one decisive drag down closes the sheet from any stop', () => {
 
 test('drag up expands the sheet toward full', () => {
   const p = page()
-  assert.match(p, /Math\.max\(-/, 'upward drag is tracked for expand, not clamped to zero')
+  // Follow stays down-only so the sheet never lifts off the bottom edge;
+  // the expand decision reads the raw upward travel on release.
+  assert.doesNotMatch(p, /Math\.max\(-600/, 'follow never goes negative')
+  assert.ok(p.includes('const raw = ('), 'snap reads raw up-travel')
   assert.ok(p.includes("sheetStop.value = 'full'"), 'release can land on full from a drag')
 })
 
