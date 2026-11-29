@@ -181,9 +181,12 @@ test('opening one sheet closes the other', () => {
   const p = page()
   assert.match(p, /closeHintSheet/, 'hint closer exists')
   assert.match(p, /closeMobileNotes/, 'notes closer exists')
-  const openNotes = p.match(/const openMobileNotes[\s\S]{0,400}/)
-  assert.ok(openNotes, 'openMobileNotes exists')
-  assert.ok(openNotes[0].includes('Hint') || openNotes[0].includes('hint'), 'opening notes folds the hint sheet')
+  const openUnified = p.match(/const openUnifiedSheet[\s\S]{0,500}/)
+  assert.ok(openUnified, 'openUnifiedSheet exists')
+  assert.ok(openUnified[0].includes('showHintSheet.value = false'), 'opening unified folds the hint sheet')
+  const openHint = p.match(/const openHintSheet[\s\S]{0,300}/)
+  assert.ok(openHint, 'openHintSheet exists')
+  assert.ok(openHint[0].includes('showMobileNotes.value = false'), 'opening hint folds the unified sheet')
 })
 
 test('hint sheet has one header: single bulb and single close', () => {
@@ -208,17 +211,16 @@ test('notes sheet has one count header, no doubled corrections row', () => {
   assert.ok(row && row[0].includes('hideHeader'), 'corrections/saved row is desktop-only')
 })
 
-test('saved from sheet closes the sheet, no stacked modals', () => {
+test('unified sheet opens saved in place, no stacked modals', () => {
   const pg = page()
-  const fn = pg.match(/const openSavedFromSheet[\s\S]{0,300}/)
-  assert.ok(fn, 'openSavedFromSheet exists')
-  assert.ok(fn[0].includes('closeMobileNotes()'), 'sheet closes first')
-  assert.ok(fn[0].includes("emit('open-saved')"), 'drawer opens after')
+  assert.doesNotMatch(pg, /openSavedFromSheet/, 'old drawer handoff is gone')
+  assert.ok(pg.includes("unifiedView = 'saved'"), 'bookmark opens the saved view in place')
+  assert.ok(pg.includes("unifiedView === 'saved'"), 'sheet renders the saved view')
 })
 
 test('sheet header buttons do not leak touches to drag', () => {
   const pg = page()
-  for (const label of ['Open Saved Corrections', 'Close Live Notes', 'Close Hint', 'Minimize Hint']) {
+  for (const label of ['Open Saved Corrections', 'Back to Live Notes', 'Close Saved Corrections', 'Close Hint']) {
     const i = pg.indexOf(label)
     assert.ok(i !== -1, label + ' exists')
     const open = pg.lastIndexOf('<button', i)
@@ -234,4 +236,41 @@ test('sheet header buttons do not leak touches to drag', () => {
 test('hint pill meets the 44px touch target', () => {
   const h = readFileSync('app/components/chat/HelpSuggestionsBar.vue', 'utf8')
   assert.ok(h.includes('min-h-[44px]'), 'hint pill meets the 44px touch target')
+})
+
+// --- Unified sheet: notes + saved in one bottom sheet ----------------------
+
+test('unified sheet hosts notes and saved views switched by bookmark icon', () => {
+  const p = page()
+  assert.match(p, /unifiedView/, 'sheet tracks which view is shown')
+  assert.match(p, /openSavedSheet|openUnifiedSheet/, 'sheet can open a specific view on demand')
+  assert.match(p, /Open Saved Corrections/, 'notes view reaches saved via bookmark')
+  assert.match(p, /Back to Live Notes/, 'saved view returns via explicit back')
+  assert.doesNotMatch(p, /openSavedFromSheet/, 'old drawer handoff is gone')
+})
+
+test('one decisive drag down closes the sheet from any stop', () => {
+  const p = page()
+  assert.match(p, /sheetDragStartTime/, 'drag records start time for velocity')
+  assert.match(p, /Date\.now\(\)/, 'velocity is time-based')
+  const snap = p.match(/const snapSheet[\s\S]{0,1400}/)
+  assert.ok(snap, 'snapSheet exists')
+  // Decisive close must come before any stepwise stop assignment.
+  const closeIdx = snap[0].indexOf('closeMobileNotes()')
+  const halfIdx = snap[0].indexOf("sheetStop.value = 'half'")
+  assert.ok(closeIdx !== -1 && halfIdx !== -1, 'snap has both close and step paths')
+  assert.ok(closeIdx < halfIdx, 'decisive drag closes directly instead of stepping one stop')
+})
+
+test('drag up expands the sheet toward full', () => {
+  const p = page()
+  assert.match(p, /Math\.max\(-/, 'upward drag is tracked for expand, not clamped to zero')
+  assert.ok(p.includes("sheetStop.value = 'full'"), 'release can land on full from a drag')
+})
+
+test('mobile open-saved entries route to the unified sheet, desktop keeps drawer', () => {
+  const app = readFileSync('app/pages/app.vue', 'utf8')
+  assert.ok(app.includes('matchMedia') && app.includes('1280'), 'app routes saved by viewport')
+  assert.ok(app.includes('openSavedSheet') || app.includes('openUnified'), 'mobile saved opens the unified sheet')
+  assert.ok(app.includes('SavedCorrectionsDrawer'), 'desktop drawer stays mounted')
 })
