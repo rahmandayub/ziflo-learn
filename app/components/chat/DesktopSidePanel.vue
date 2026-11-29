@@ -15,8 +15,11 @@ const props = withDefaults(
     // Turn id hovered in the chat stream, so the matching card can answer.
     hoveredTurnId?: number | null
     forceVisible?: boolean
+    // Inside the mobile sheet the sheet owns the header (Live Notes + X),
+    // so the panel hides its own Hide-notes row to avoid a double header.
+    hideHeader?: boolean
   }>(),
-  { screenState: '', highlightId: null, hoveredTurnId: null, forceVisible: false }
+  { screenState: '', highlightId: null, hoveredTurnId: null, forceVisible: false, hideHeader: false }
 )
 
 const emit = defineEmits<{
@@ -384,8 +387,9 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
       <span>{{ toastText }}</span>
     </div>
 
-    <!-- Header with Clear Collapse Toggle (WCAG AA accessible) -->
-    <div class="p-3.5 border-b border-border/70 flex items-center justify-between bg-canvas shrink-0">
+    <!-- Header with Clear Collapse Toggle (WCAG AA accessible).
+         Hidden inside the mobile sheet: the sheet owns its own header. -->
+    <div v-if="!hideHeader" class="p-3.5 border-b border-border/70 flex items-center justify-between bg-canvas shrink-0">
       <div v-if="!isCollapsed" class="flex items-center space-x-2 min-w-0">
         <span class="text-base select-none" aria-hidden="true">📝</span>
         <h2 class="text-xs font-bold uppercase tracking-wider text-ink">Live Notes</h2>

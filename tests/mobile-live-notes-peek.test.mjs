@@ -49,3 +49,21 @@ test('opening the sheet folds the hint panel', () => {
   const nearOpen = p.includes('dismissHelp()')
   assert.ok(nearOpen, 'opening the sheet dismisses the hint panel')
 })
+
+// --- Task 3: compact panel inside the sheet ---------------------------------
+
+test('side panel hides its own header inside the mobile sheet', () => {
+  const panel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
+  assert.match(panel, /hideHeader/, 'panel defines a hideHeader prop')
+  // The Hide-notes header row must be conditional on that prop.
+  const headerGated =
+    panel.includes('v-if="!hideHeader"') ||
+    panel.includes('v-if="!hideHeader &&') ||
+    /v-show="!hideHeader"/.test(panel)
+  assert.ok(headerGated, 'panel header is hidden when hideHeader is set')
+  const p = page()
+  assert.ok(
+    p.includes('hide-header') || p.includes('hideHeader'),
+    'sheet passes hide-header to the panel'
+  )
+})
