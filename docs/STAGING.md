@@ -39,9 +39,14 @@ make keygen                      # paste the output into ZIFLO_KEY_ENCRYPTION_KE
 # a VPS usually already has something on those. Only the host side changes; the
 # container keeps listening on 8080.
 
-# ZIFLO_TRUSTED_PROXY_CIDR must cover the Docker bridge (172.16.0.0/12 by
-# default). Without it every request looks like it came from one IP and the
-# per-IP caps become process-wide limits.
+# ZIFLO_TRUSTED_PROXY_CIDR must cover the compose bridge, because that is what
+# the proxy appears as inside the container. This is NOT docker0: on a host with
+# other Docker stacks the compose network gets its own subnet (172.19.0.0/16 in
+# one real deployment). Without the right value every request looks like it came
+# from one IP and the per-IP caps become process-wide limits. 172.16.0.0/12
+# covers all Docker private ranges; to pin the exact subnet instead:
+#   docker network inspect ziflo-staging_default --format '{{(index .IPAM.Config 0).Subnet}}'
+#   docker logs ziflo-staging-app-1 | grep "New client connected"   # the peer it sees
 
 # `make staging-up` refuses to run while any secret is empty or still CHANGE_ME
 # (staging-check), so a half-filled .env.staging fails fast instead of booting
@@ -63,6 +68,14 @@ curl -fsS http://127.0.0.1:9417/ready       # {"status":"ready"}
 Then point the vhost at it (see `deploy/nginx/ziflo.conf`), replacing
 `server_name`, the certificate paths, and the `proxy_pass` port if you changed
 `ZIFLO_APP_PORT`. Reload nginx and open **https://your-domain**.
+
+> **Managed panels rewrite the vhost.** CloudPanel (and similar) regenerate
+> `sites-enabled/<domain>.conf` whenever you change the domain or re-issue a
+> certificate, which silently drops hand-added directives. After any panel
+> change, confirm these three survive: `Strict-Transport-Security`,
+> `Permissions-Policy` (the `microphone=(self)` grant) and
+> `location = /metrics { return 404; }`. The app sets every other security
+> header itself.
 
 Migrations run automatically at server start (advisory-locked, so a restart is
 safe). There is no separate migrate step.
