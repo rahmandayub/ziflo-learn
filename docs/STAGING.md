@@ -5,11 +5,12 @@ A staging instance runs the API, the WebSocket and the pre-rendered Nuxt app in
 and `/ws/live` are same-site, so there is no CORS rule and no `SameSite=None`
 escape hatch.
 
-A **TLS front door (Caddy)** sits in front, and it is not optional: staging runs
-`ZIFLO_ENV=staging`, which forces `ZIFLO_COOKIE_SECURE=1` and the `__Host-`
-session cookie. Browsers only send that cookie over HTTPS, so plain HTTP would
-silently look like "not logged in". The app port is therefore not published at
-all — Caddy is the only way in.
+A **TLS front door is not optional**, but it is not part of this Compose stack:
+staging runs `ZIFLO_ENV=staging`, which forces `ZIFLO_COOKIE_SECURE=1` and the
+`__Host-` session cookie. Browsers only send that cookie over HTTPS, so plain
+HTTP would silently look like "not logged in". The app therefore publishes on
+**127.0.0.1 only** — your host's web server (nginx behind the control panel) is
+the only way in. A reference vhost is in `deploy/nginx/ziflo.conf`.
 
 Every call uses the **signed-in user's own Gemini key** (pure BYOK). The server
 holds no platform key.
@@ -17,6 +18,8 @@ holds no platform key.
 ## 1. Prerequisites
 
 - Docker with Compose v2.
+- An nginx vhost with a valid TLS certificate for your domain (the control
+  panel normally issues and renews it).
 - A Google AI Studio key to test with (the tester pastes it into Settings).
 
 ## 2. First run
@@ -29,7 +32,16 @@ cp .env.staging.example .env.staging
 make keygen                      # paste the output into ZIFLO_KEY_ENCRYPTION_KEY
 
 # Set a long random ZIFLO_STAGING_DB_PASSWORD, and ZIFLO_STAGING_ORIGIN to
-# exactly what the browser will use (http://localhost:8080 for a local run).
+# exactly what the browser will use — https, host, NO trailing slash, and no
+# port when you serve on 443.
+
+# ZIFLO_APP_PORT defaults to 9417. It is deliberately not 8080/3000/8000/8443:
+# a VPS usually already has something on those. Only the host side changes; the
+# container keeps listening on 8080.
+
+# ZIFLO_TRUSTED_PROXY_CIDR must cover the Docker bridge (172.16.0.0/12 by
+# default). Without it every request looks like it came from one IP and the
+# per-IP caps become process-wide limits.
 
 # `make staging-up` refuses to run while any secret is empty or still CHANGE_ME
 # (staging-check), so a half-filled .env.staging fails fast instead of booting
@@ -38,26 +50,27 @@ make staging-up                  # build + start
 docker compose --env-file .env.staging -f docker-compose.staging.yml ps
 ```
 
-The staging stack is the Compose project **`ziflo-staging`** (pinned in the
-compose file). That keeps its `db` container from colliding with the dev
-stack's `ziflo-db-1`; both can run on one machine. If you change the host port,
-remember `ZIFLO_STAGING_ORIGIN` must match it.
+The stack is the Compose project **`ziflo-staging`** (pinned in the compose
+file). That keeps its `db` container from colliding with the dev stack's
+`ziflo-db-1`; both can run on one machine.
+
+Check the app is healthy before wiring the proxy:
 
 ```bash
-curl -kfsS https://localhost:8443/ready   # {"status":"ready"} (-k: internal CA)
+curl -fsS http://127.0.0.1:9417/ready       # {"status":"ready"}
 ```
 
-Open **https://localhost:8443** and accept the certificate once (Caddy's
-internal CA). For a real domain, set `ZIFLO_STAGING_SITE` and remove
-`tls internal` from `Caddyfile` to get an automatic Let's Encrypt certificate.
+Then point the vhost at it (see `deploy/nginx/ziflo.conf`), replacing
+`server_name`, the certificate paths, and the `proxy_pass` port if you changed
+`ZIFLO_APP_PORT`. Reload nginx and open **https://your-domain**.
 
 Migrations run automatically at server start (advisory-locked, so a restart is
 safe). There is no separate migrate step.
 
 ## 3. Smoke test
 
-1. Open `https://localhost:8443/` — the marketing page renders (the SPA is
-   served by the same server).
+1. Open `https://your-domain/` — the marketing page renders (the SPA is served
+   by the same container).
 2. Register at `/signin`, then open `/app`.
 3. **Without** a key: pressing Start is blocked with "Add your Gemini API key…"
    and the settings panel opens. No socket, no charge.
@@ -69,6 +82,10 @@ safe). There is no separate migrate step.
    the last four characters) and start a call: you must get the
    **"key is invalid"** card, not a generic outage card, and no quota charge.
 
+Step 5 is the one that proves the proxy is configured correctly: if
+`proxy_read_timeout` or the WebSocket upgrade headers are missing, the call
+drops after 60 seconds or never connects at all.
+
 ## 4. What "staging" changes vs dev
 
 | Concern | Dev (`ZIFLO_ENV=dev`) | Staging (`ZIFLO_ENV=staging`) |
@@ -77,7 +94,8 @@ safe). There is no separate migrate step.
 | KEK | optional | **required at startup** and for `/ready` |
 | Cookie | non-secure by default | forced `Secure` + `__Host-`; TLS required |
 | Origins | localhost defaults warn | `ZIFLO_ALLOWED_ORIGINS` required |
-| SPA | Nuxt dev server proxies | Go serves `.output/public` behind Caddy |
+| SPA | Nuxt dev server proxies | Go serves `.output/public` behind the host proxy |
+| App port | 8080 on localhost | loopback only, `ZIFLO_APP_PORT` (default 9417) |
 
 ## 5. Operations
 
@@ -88,13 +106,17 @@ docker compose --env-file .env.staging -f docker-compose.staging.yml down   # da
 docker compose --env-file .env.staging -f docker-compose.staging.yml down -v # WIPE DATA
 ```
 
-Health endpoints:
+Health endpoints (reachable from the host, not through the vhost):
 
 - `GET /health` — process is up (DB-free).
 - `GET /ready` — 200 only when the model is configured, the KEK is present
   (non-dev) and Postgres answers. Returns a machine-readable `reason`
   (`missing_key_encryption_key`, `missing_database`, `database_unavailable`)
   otherwise; point your orchestrator at this one.
+
+`ZIFLO_METRICS_TOKEN` gates `/metrics` inside the app; the reference vhost also
+returns 404 for it, so the endpoint is not reachable from the internet either
+way.
 
 ## 6. Security notes
 
@@ -106,8 +128,14 @@ Health endpoints:
 - Logs deny `api_key`/`key` fields and scrub `AIza…` values (see
   `internal/obs/log.go`).
 - Deleting the account cascades the key row away.
-- `/metrics` is open unless `ZIFLO_METRICS_TOKEN` is set: set it, or do not
-  publish the port beyond the host.
+- Header responsibilities are split: the app sets `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy` and `Cross-Origin-Resource-Policy`; the
+  vhost must add `Strict-Transport-Security` and `Permissions-Policy` (the
+  `microphone=(self)` grant), because `nuxt generate` does not apply the
+  `routeRules` headers declared in `nuxt.config.ts`.
+- `/metrics` is unauthenticated unless `ZIFLO_METRICS_TOKEN` is set. Keep the
+  vhost's `location = /metrics { return 404; }` unless you are scraping it
+  deliberately.
 
 ## 7. Known limits (documented, not hidden)
 
@@ -115,8 +143,13 @@ Health endpoints:
   (`ZIFLO_TPM_CEILING`); a per-user ceiling needs a limiter refactor. Under
   BYOK the practical limit is the user's own Google quota, which surfaces as
   `upstream_rate_limited`.
-- The limiter is in-memory per process: running two app containers means two
-  independent buckets.
+- The limiter, the live-call registry, the OAuth state store and the resume
+  store are all in-memory per process: **this stack runs as a single instance**.
+  Two app containers would mean two independent buckets and two active-call
+  registries.
+- `net/http` shutdown does not wait for hijacked connections, so a redeploy
+  drops in-flight calls, and the in-memory resume store means a dropped call
+  cannot resume across a restart. Restart between sessions.
 - Key rotation is not automated. `user_api_keys.key_version` records the KEK
   that sealed each row, so rotation is a rewrite pass — not implemented yet.
 - Saving a key does not probe the provider. A wrong key is reported on the

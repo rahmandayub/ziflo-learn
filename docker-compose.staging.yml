@@ -14,13 +14,14 @@ name: ziflo-staging
 # Required env:
 #   ZIFLO_STAGING_DB_PASSWORD  Postgres password
 #   ZIFLO_KEY_ENCRYPTION_KEY   output of `make keygen` (never reuse dev keys)
-#   ZIFLO_STAGING_SITE         public hostname for the TLS front door (default localhost)
-#   ZIFLO_STAGING_ORIGIN       public origin INCLUDING https, e.g. https://localhost
-#   ZIFLO_STAGING_PORT         HTTPS host port (default 8443)
+#   ZIFLO_STAGING_ORIGIN       public origin INCLUDING https, e.g. https://ziflo.example.com
+#   ZIFLO_APP_PORT             loopback host port for the app (default 9417)
 #
-# A TLS front door (Caddy) is part of the stack, not an extra: staging forces
-# ZIFLO_COOKIE_SECURE=1 and the __Host- cookie, which a browser only sends over
-# TLS. See docs/STAGING.md.
+# TLS is terminated by the host's own web server (nginx behind the control
+# panel), not by a container in this stack. The app therefore publishes on
+# 127.0.0.1 only: the proxy is the only way in, and the __Host-/Secure cookie
+# contract cannot be satisfied over plain HTTP anyway. A reference server block
+# lives in deploy/nginx/ziflo.conf.
 
 services:
   db:
@@ -52,10 +53,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # The app port is NOT published: Caddy is the only way in, so nobody can
-    # reach the API over plain HTTP and skip the Secure-cookie contract.
-    expose:
-      - "8080"
+    # Loopback only, and deliberately not a well-known port: the host already
+    # runs the panel's web server and whatever else, so 8080/3000/8000 are
+    # commonly taken. Only the host side is configurable — the container keeps
+    # listening on 8080 (Dockerfile EXPOSE and the image healthcheck agree).
+    #
+    # Binding 0.0.0.0 here would expose the API and /ws/live over plain HTTP and
+    # make the Secure cookie silently unusable. Never widen this.
+    ports:
+      - "127.0.0.1:${ZIFLO_APP_PORT:-9417}:8080"
     environment:
       # ZIFLO_ENV must NOT be "dev": every production gate applies. Migrations
       # run at startup, so no separate migrate step is needed.
@@ -81,6 +87,10 @@ services:
       ZIFLO_REGISTER_PER_IP_PER_HOUR: ${ZIFLO_REGISTER_PER_IP_PER_HOUR:-10}
       ZIFLO_TPM_CEILING: ${ZIFLO_TPM_CEILING:-67000}
       ZIFLO_METRICS_TOKEN: ${ZIFLO_METRICS_TOKEN:-}
+      # The proxy runs on the host and reaches the container over the Docker
+      # bridge, so the app would otherwise see the bridge IP for every user and
+      # collapse the per-IP caps into process-wide ones. Set this to the Docker
+      # private range (or the exact network) in .env.staging.
       ZIFLO_TRUSTED_PROXY_CIDR: ${ZIFLO_TRUSTED_PROXY_CIDR:-}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ready || exit 1"]
@@ -89,23 +99,5 @@ services:
       start_period: 20s
       retries: 5
 
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_started
-    ports:
-      - "${ZIFLO_STAGING_PORT:-8443}:443"
-      - "${ZIFLO_STAGING_HTTP_PORT:-8081}:80"
-    environment:
-      ZIFLO_STAGING_SITE: ${ZIFLO_STAGING_SITE:-localhost}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ziflo_staging_caddy:/data
-      - ziflo_staging_caddy_config:/config
-
 volumes:
   ziflo_staging_pgdata:
-  ziflo_staging_caddy:
-  ziflo_staging_caddy_config:
