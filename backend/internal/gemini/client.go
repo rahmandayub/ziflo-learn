@@ -338,11 +338,20 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 	return systemPrompt
 }
 
+// setupWriteTimeout bounds the setup frame write so a stalled peer cannot
+// block SendSetupWithResume indefinitely. Overridden in tests.
+var setupWriteTimeout = 3 * time.Second
+
 func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) error {
 	setupMsg := c.buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic)
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(setupWriteTimeout))
+	defer c.conn.SetWriteDeadline(time.Time{})
 	return c.conn.WriteJSON(setupMsg)
 }
 
