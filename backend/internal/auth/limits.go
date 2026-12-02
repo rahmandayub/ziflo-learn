@@ -43,7 +43,10 @@ const (
 	registerWindow  = time.Hour
 	// Verification resends are their own budget: one per mail-send, cheap for
 	// the user to hit by accident, expensive for us to repeat.
-	resendLimit            = 3
+	resendLimit = 3
+	// Reset emails per address per hour. Keyed by address (not IP) so a loop
+	// cannot fill one inbox, while a shared NAT never blocks a household.
+	resetEmailLimit        = 3
 	bucketIdleTTL          = time.Hour
 	RegisterPerHourDefault = 3
 )
@@ -71,6 +74,7 @@ type Limiter struct {
 	register      map[string]*bucket
 	user          map[string]*bucket
 	resend        map[string]*bucket
+	resetEmail    map[string]*bucket
 	registerLimit int
 	now           func() time.Time
 }
@@ -93,6 +97,7 @@ func NewLimiterWithClock(registerPerHour int, now func() time.Time) *Limiter {
 		register:      make(map[string]*bucket),
 		user:          make(map[string]*bucket),
 		resend:        make(map[string]*bucket),
+		resetEmail:    make(map[string]*bucket),
 		registerLimit: registerPerHour,
 		now:           now,
 	}
@@ -102,7 +107,7 @@ func NewLimiterWithClock(registerPerHour int, now func() time.Time) *Limiter {
 // per recently-active source), so a full sweep per operation is cheaper than
 // tracking generations. Call with mu held.
 func (l *Limiter) sweepLocked(now time.Time) {
-	for _, m := range []map[string]*bucket{l.ip, l.loginFail, l.register, l.user, l.resend} {
+	for _, m := range []map[string]*bucket{l.ip, l.loginFail, l.register, l.user, l.resend, l.resetEmail} {
 		for k, b := range m {
 			if now.Sub(b.last) > bucketIdleTTL {
 				delete(m, k)
@@ -184,6 +189,19 @@ func (l *Limiter) AllowRegister(ip string) bool {
 	now := l.now()
 	l.sweepLocked(now)
 	return l.takeLocked(l.register, ip, l.registerLimit, registerWindow, now)
+}
+
+// AllowResetEmail reports whether email may be sent another password-reset
+// link now (3/hour). The address is normalized first: citext makes
+// User@Example.com and user@example.com the same account, so they must share one
+// budget or the limit is trivially bypassed by changing case.
+func (l *Limiter) AllowResetEmail(email string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.sweepLocked(now)
+	key := strings.ToLower(strings.TrimSpace(email))
+	return l.takeLocked(l.resetEmail, key, resetEmailLimit, registerWindow, now)
 }
 
 // AllowEmailResend reports whether userID may be sent another verification

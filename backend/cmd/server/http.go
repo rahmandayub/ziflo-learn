@@ -83,6 +83,12 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("POST /auth/register", csrfGuard(http.HandlerFunc(d.handleRegister)))
 	mux.Handle("POST /auth/login", csrfGuard(http.HandlerFunc(d.handleLogin)))
 	mux.Handle("POST /auth/logout", csrfGuard(d.requireSession(d.handleLogout)))
+	// Account recovery. forgot answers 202 for every address (no enumeration)
+	// and mails a 1-hour, single-use link; reset spends that link and revokes
+	// every session; change is the signed-in path and needs the old password.
+	mux.Handle("POST /auth/password/forgot", csrfGuard(http.HandlerFunc(d.handleForgotPassword)))
+	mux.Handle("POST /auth/password/reset", csrfGuard(http.HandlerFunc(d.handleResetPassword)))
+	mux.Handle("POST /auth/password/change", csrfGuard(d.requireSession(d.handleChangePassword)))
 	// The verification link is opened from a mail client, so it is a plain GET
 	// with no CSRF guard: the token is the capability, and there is no session
 	// to ride on. Resending needs a session because it spends a mail budget.
