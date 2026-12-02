@@ -167,3 +167,61 @@ way.
   that sealed each row, so rotation is a rewrite pass — not implemented yet.
 - Saving a key does not probe the provider. A wrong key is reported on the
   first call as `upstream_invalid_key`, which costs the user nothing.
+
+## Email verification
+
+Registration proves nothing about the mailbox by itself, so a new password
+account starts **unverified**. The server mails a single-use link (24 h), and
+opening it sets `email_verified_at`.
+
+While a mailer is configured:
+
+| Action | Unverified | Verified |
+|---|---|---|
+| Sign in, browse, settings | yes | yes |
+| Start a live call (`/ws/live`) | refused, `email_unverified` | yes |
+| Resend the link | 3/hour per user | 400 `already_verified` |
+
+The gate lives before the call slot and before any charge, so a refused call
+costs nothing and never reaches the provider.
+
+### Turning it on
+
+Set both `ZIFLO_SMTP_ADDR` and `ZIFLO_SMTP_FROM` in `.env.staging`, plus the
+mailbox credentials. `make staging-check` refuses a placeholder password once
+the address is set.
+
+```
+ZIFLO_SMTP_ADDR=mail.ziflo.id:587   # 587 = STARTTLS, 465 = implicit TLS
+ZIFLO_SMTP_FROM=Ziflo <no-reply@ziflo.id>
+ZIFLO_SMTP_USERNAME=no-reply@ziflo.id
+ZIFLO_SMTP_PASSWORD=<mailbox password>
+ZIFLO_SMTP_TLS=                     # empty infers from the port
+```
+
+`ziflo.id` publishes `v=spf1 mx -all`, which already authorises the MX host to
+send; delivery to a new mailbox therefore does not need a DNS change. Still
+worth checking the first message lands in the inbox and not in spam — add
+`_dmarc` and DKIM on the mail host if it does.
+
+### Turning it off
+
+Leave `ZIFLO_SMTP_ADDR` and `ZIFLO_SMTP_FROM` empty. Registration still works,
+accounts stay unverified, and **nothing is blocked** — enforcing a gate nobody
+can clear would lock every user out. The banner stays hidden because the flag
+never becomes true. Setting only one of the two refuses startup: a half
+configured mailer is a typo, not a configuration.
+
+### Why the link and not a code
+
+Same proof, less state: one token, one click, no resend-typing loop, and no
+second rate-limit surface for guessing a six-digit code.
+
+### Squatting
+
+An unverified account does not own its address. Registering the same email
+again after 60 seconds replaces the unverified row (sessions and tokens go with
+it), so someone who registered a mailbox they do not control cannot lock the
+owner out. The 60-second window is what makes a double-submitted form a
+duplicate instead of an account replacement. A verified account is never
+displaced.

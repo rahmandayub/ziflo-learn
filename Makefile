@@ -196,6 +196,15 @@ staging-check: ## Refuse to start staging with a missing or placeholder secret
 			echo ".env.staging: $$v is missing or still CHANGE_ME"; exit 1; \
 		fi; \
 	done
+	@addr=$$(grep -E "^ZIFLO_SMTP_ADDR=" .env.staging | cut -d= -f2-); \
+	if [ -n "$$addr" ]; then \
+		for v in ZIFLO_SMTP_FROM ZIFLO_SMTP_USERNAME ZIFLO_SMTP_PASSWORD; do \
+			value=$$(grep -E "^$$v=" .env.staging | cut -d= -f2-); \
+			if [ -z "$$value" ] || [ "$$value" = "CHANGE_ME" ]; then \
+				echo ".env.staging: $$v is required once ZIFLO_SMTP_ADDR is set (and must not be CHANGE_ME)"; exit 1; \
+			fi; \
+		done; \
+	fi
 	@echo "OK: .env.staging has the required secrets"
 
 staging-up: staging-check ## Build and start the staging stack (needs .env.staging)

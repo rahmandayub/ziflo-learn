@@ -87,6 +87,16 @@ services:
       ZIFLO_REGISTER_PER_IP_PER_HOUR: ${ZIFLO_REGISTER_PER_IP_PER_HOUR:-10}
       ZIFLO_TPM_CEILING: ${ZIFLO_TPM_CEILING:-67000}
       ZIFLO_METRICS_TOKEN: ${ZIFLO_METRICS_TOKEN:-}
+      # Email verification (signup proof of mailbox ownership). Set ADDR and
+      # FROM together or not at all: with both empty the feature is off and
+      # accounts stay unverified. With them set, unverified accounts can sign in
+      # but cannot start a call, and registration mails a single-use link.
+      ZIFLO_SMTP_ADDR: ${ZIFLO_SMTP_ADDR:-}
+      ZIFLO_SMTP_FROM: ${ZIFLO_SMTP_FROM:-}
+      ZIFLO_SMTP_USERNAME: ${ZIFLO_SMTP_USERNAME:-}
+      ZIFLO_SMTP_PASSWORD: ${ZIFLO_SMTP_PASSWORD:-}
+      # implicit|starttls. Empty falls back to the port: 465 is implicit TLS.
+      ZIFLO_SMTP_TLS: ${ZIFLO_SMTP_TLS:-}
       # The proxy runs on the host and reaches the container over the Docker
       # bridge, so the app would otherwise see the bridge IP for every user and
       # collapse the per-IP caps into process-wide ones. Set this to the Docker
