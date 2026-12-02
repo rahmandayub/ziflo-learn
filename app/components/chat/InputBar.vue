@@ -99,6 +99,18 @@ const send = () => {
   if (!text) return
   emit('send-text', text)
   draft.value = ''
+  // Collapse the composer back to one row after sending.
+  const el = typeof document !== 'undefined' ? document.getElementById('messageInput') : null
+  if (el instanceof HTMLTextAreaElement) el.style.height = 'auto'
+}
+
+// LLM-style autogrow: the composer expands with the draft (up to ~5 rows)
+// instead of squeezing a scrolling single line.
+const onDraftInput = (e: Event) => {
+  const el = e.target
+  if (!(el instanceof HTMLTextAreaElement)) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 132)}px`
 }
 
 // Reactive audio volume based on active speaker
@@ -395,9 +407,10 @@ const isMicDisabled = computed(() =>
       </div>
     </div>
 
-    <!-- Text Input Mode (When keyboard icon clicked).
-         Mirrors the voice footer: destination-labeled switch button, status
-         line, send action, settings — so texting never feels like a dead end. -->
+    <!-- Text Input Mode: LLM-style composer. One rounded box holds the
+         draft area plus its toolbar (Talk + Settings left, Send right), so
+         the footer reads like a chat-app composer and Live Notes keeps its
+         own band underneath instead of flanking the field. -->
     <div v-else class="w-full max-w-[700px] mx-auto flex flex-col items-center px-4">
       <p
         id="textModeStatus"
@@ -408,73 +421,68 @@ const isMicDisabled = computed(() =>
       >
         {{ textModeStatus }}
       </p>
-      <div class="w-full flex items-center space-x-2.5">
-      <div class="flex flex-col items-center gap-1 shrink-0">
-      <button
-        type="button"
-        class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-        title="Switch back to voice"
-        aria-label="Switch back to voice"
-        @click="toggleKeyboardMode"
-      >
-        <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-          <line x1="12" x2="12" y1="19" y2="22"></line>
-        </svg>
-      </button>
-      <span class="text-xs text-ink-muted font-medium">Talk</span>
-      </div>
-
-      <input
-        id="messageInput"
-        v-model="draft"
-        type="text"
-        placeholder="Type your response here..."
-        class="flex-1 min-w-0 bg-white border border-border rounded-full py-2.5 px-4 text-sm text-ink placeholder-ink-muted focus:outline-none focus:ring-2 focus:ring-coral/30 focus:border-coral transition shadow-2xs"
-        @keydown.enter="send"
-      />
-
-      <button
-        id="sendBtn"
-        type="button"
-        class="shrink-0 w-11 h-11 rounded-full bg-coral hover:bg-[#ff5538] text-white flex items-center justify-center transition shadow-xs cursor-pointer disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-coral/40"
-        :disabled="!draft.trim() || props.disabled"
-        aria-label="Send message"
-        @click="send"
-      >
-        <svg class="w-4 h-4 ml-0.5 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="m22 2-7 20-4-9-9-4Z"></path>
-          <path d="M22 2 11 13"></path>
-        </svg>
-      </button>
-
-      <!-- Settings button in text mode -->
-      <div class="flex flex-col items-center gap-1 shrink-0">
-      <button
-        id="textSettingsBtn"
-        type="button"
-        class="w-11 h-11 rounded-full border border-border bg-white text-ink hover:bg-slate-50 flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
-        aria-label="Conversation settings"
-        title="Conversation settings"
-        @click="toggleSettings"
-      >
-        <svg
-          class="w-5 h-5 stroke-[2]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path
-            d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-          ></path>
-          <circle cx="12" cy="12" r="3"></circle>
-        </svg>
-      </button>
-      <span class="text-xs text-ink-muted font-medium">Settings</span>
-      </div>
+      <div class="w-full rounded-[26px] border border-border bg-white shadow-2xs transition focus-within:ring-2 focus-within:ring-coral/30 focus-within:border-coral px-2 pt-2 pb-1.5">
+        <textarea
+          id="messageInput"
+          v-model="draft"
+          rows="1"
+          placeholder="Type your response here..."
+          class="w-full min-w-0 bg-transparent px-3 pt-1.5 pb-1 text-sm text-ink placeholder-ink-muted resize-none overflow-y-auto max-h-[132px] focus:outline-none"
+          @input="onDraftInput"
+          @keydown.enter.exact.prevent="send"
+        />
+        <div class="flex items-center justify-between px-1 pt-1">
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="w-10 h-10 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+              title="Switch back to voice"
+              aria-label="Switch back to voice"
+              @click="toggleKeyboardMode"
+            >
+              <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" x2="12" y1="19" y2="22"></line>
+              </svg>
+            </button>
+            <button
+              id="textSettingsBtn"
+              type="button"
+              class="w-10 h-10 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+              aria-label="Conversation settings"
+              title="Conversation settings"
+              @click="toggleSettings"
+            >
+              <svg
+                class="w-5 h-5 stroke-[2]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                ></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+          <button
+            id="sendBtn"
+            type="button"
+            class="shrink-0 w-10 h-10 rounded-full bg-coral hover:bg-[#ff5538] text-white flex items-center justify-center transition shadow-xs cursor-pointer disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-coral/40"
+            :disabled="!draft.trim() || props.disabled"
+            aria-label="Send message"
+            @click="send"
+          >
+            <svg class="w-4 h-4 ml-0.5 stroke-[2.5]" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="m22 2-7 20-4-9-9-4Z"></path>
+              <path d="M22 2 11 13"></path>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </div>

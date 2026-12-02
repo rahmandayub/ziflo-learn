@@ -158,7 +158,7 @@ test('Session settings hold behavior only; profile pickers live in /settings', (
   assert.match(settings, /v-model="voice"/, '/settings must edit the voice')
 })
 
-test('Text mode footer mirrors voice mode: status, neutral switch, labels', () => {
+test('Text mode footer is an LLM-style composer, not flanking buttons', () => {
   const bar = readFileSync('app/components/chat/InputBar.vue', 'utf8')
 
   // State feedback: typing must not go blind while Kai speaks or thinks.
@@ -167,9 +167,16 @@ test('Text mode footer mirrors voice mode: status, neutral switch, labels', () =
   assert.match(bar, /Kai is speaking/, 'text status must cover Kai speaking')
   assert.match(bar, /role="status"/, 'text status must be announced')
 
-  // The voice switch must not impersonate a hot mic: neutral ink, not coral.
-  assert.doesNotMatch(bar, /bg-white text-coral/, 'no coral mic button in text mode')
+  // Composer: autogrowing textarea (Enter sends, Shift+Enter newlines).
+  assert.match(bar, /<textarea[^>]*id="messageInput"/, 'composer must use a textarea')
+  assert.match(bar, /@keydown\.enter\.exact/, 'plain Enter must send, Shift+Enter must break the line')
+  assert.match(bar, /onDraftInput/, 'composer must autogrow with the draft')
+
+  // Toolbar lives inside the composer box: Talk + Settings left, Send right.
   assert.match(bar, /aria-label="Switch back to voice"/, 'voice switch keeps its accessible name')
+  assert.doesNotMatch(bar, /bg-white text-coral/, 'no coral mic button in text mode')
+  assert.match(bar, /id="textSettingsBtn"/, 'settings stays reachable from the composer')
+  assert.match(bar, /id="sendBtn"/, 'send stays in the composer')
 })
 
 test('Desktop side panel and ChatPage responsive shells exist', () => {
