@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // staticHandler serves files from dir and falls back to index.html for paths
@@ -94,11 +95,27 @@ func routeIndexFor(dir string) (string, bool) {
 	return shell, true
 }
 
-func serveIndex(w http.ResponseWriter, r *http.Request, index string) {
-	// The shell must never be cached: it names hashed asset bundles that change
-	// every deploy.
-	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeFile(w, r, index)
+func serveIndex(w http.ResponseWriter, r *http.Request, shell string) {
+	// A stale shell is a wrong document, not merely an old asset: it pins the
+	// route payload, so a cached copy of "/" served at /signin makes Nuxt
+	// rewrite the address bar to "/". Revalidation cannot save it either —
+	// Last-Modified is the file's mtime, and a rebuild leaves that unchanged
+	// when Docker reuses the build layer, so If-Modified-Since answers 304 for
+	// a body that is no longer served at that URL. no-store plus a zero modtime
+	// makes every navigation take the file that is actually on disk.
+	f, err := os.Open(shell)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, info.Name(), time.Time{}, f)
 }
 
 // logStaticDir states what is being served so a staging log answers "is this

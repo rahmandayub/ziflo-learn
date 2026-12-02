@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Single-origin staging: the SPA is served by the same Go process as the API.
@@ -60,8 +61,8 @@ func TestStaticRootServesShellWithoutCaching(t *testing.T) {
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "ziflo-shell") {
 		t.Fatalf("/ = %d %q", rr.Code, rr.Body.String())
 	}
-	if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("shell Cache-Control = %q, want no-cache", cc)
+	if cc := rr.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("shell Cache-Control = %q, want no-store", cc)
 	}
 }
 
@@ -172,8 +173,8 @@ func TestStaticPrerenderedRouteServesItsOwnShell(t *testing.T) {
 		if strings.Contains(rr.Body.String(), "ziflo-shell") {
 			t.Fatalf("%s fell back to the root shell", target)
 		}
-		if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
-			t.Fatalf("%s Cache-Control = %q, want no-cache", target, cc)
+		if cc := rr.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("%s Cache-Control = %q, want no-store", target, cc)
 		}
 	}
 }
@@ -191,5 +192,33 @@ func TestStaticUnknownRouteWithoutFallbackUsesRootShell(t *testing.T) {
 	rr := serveStatic(t, dir, "/no-such-page")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "ziflo-shell") {
 		t.Fatalf("/no-such-page = %d %q, want the root shell", rr.Code, rr.Body.String())
+	}
+}
+
+// A browser that cached a route before a deploy revalidates with
+// If-Modified-Since, keyed on the file's mtime. Docker reusing a build layer can
+// leave that mtime unchanged while the URL starts serving a different document,
+// so a 304 would pin the stale shell forever.
+func TestStaticShellIgnoresConditionalRequests(t *testing.T) {
+	dir := staticRouteFixture(t)
+	h, err := staticHandler(dir)
+	if err != nil {
+		t.Fatalf("staticHandler: %v", err)
+	}
+	future := time.Now().UTC().Add(24 * time.Hour).Format(http.TimeFormat)
+	for _, target := range []string{"/", "/signin"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("If-Modified-Since", future)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s with If-Modified-Since = %d, want 200", target, rr.Code)
+		}
+		if rr.Body.Len() == 0 {
+			t.Fatalf("%s returned an empty body", target)
+		}
+		if lm := rr.Header().Get("Last-Modified"); lm != "" {
+			t.Fatalf("%s still advertises Last-Modified %q", target, lm)
+		}
 	}
 }
