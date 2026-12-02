@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useLiveSession } from '~/composables/useLiveSession'
+import { t } from '~/utils/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -41,8 +42,8 @@ const onSelectTopic = (topic: string) => {
 
 <template>
   <div class="welcome-root h-full flex-1 min-h-0 max-h-full flex flex-col justify-between w-full select-none px-6 py-5 sm:px-12 sm:py-6 overflow-hidden overscroll-none">
-    <!-- Top Navigation Row: Ziflo Brand Logo -->
-    <header class="welcome-header w-full flex items-center justify-start shrink-0">
+    <!-- Top Navigation Row: Ziflo Brand Logo + Profile entry -->
+    <header class="welcome-header w-full flex items-center justify-between shrink-0">
       <div class="flex items-center space-x-2.5">
         <img
           src="/ziflo-mark.svg"
@@ -51,6 +52,21 @@ const onSelectTopic = (topic: string) => {
         />
         <span class="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">Ziflo</span>
       </div>
+      <!-- Profile / account configuration: the TopNav gear is hidden on the
+           greeting screen, so this is the only entry to /settings before a
+           session starts (account, password, learning profile, API key). -->
+      <NuxtLink
+        id="welcomeProfileBtn"
+        to="/settings"
+        class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink-muted hover:text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20 shrink-0"
+        :title="t('settings.title')"
+        :aria-label="t('settings.title')"
+      >
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </NuxtLink>
     </header>
 
     <!-- Center Hero Section -->

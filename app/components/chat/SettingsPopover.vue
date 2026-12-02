@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { MicMode, TalkTrigger } from '~/composables/useLiveSession'
 import { useAuth } from '~/composables/useAuth'
+import { t } from '~/utils/i18n'
 import { micModeDescription } from '~/utils/micModePreference'
 import {
   fullPreferences,
@@ -122,19 +123,77 @@ onUnmounted(() => {
 
 const selectClass =
   'bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-medium text-slate-700 text-xs focus:ring-2 focus:ring-blue-500 outline-none'
+
+// --- Bottom-sheet drag to close (same gesture as the Live Notes sheet) --------
+// Drag handle: grabber + header row (touch-none zones). A decisive down flick
+// closes in one motion; small wobbles snap back. Content scrolls natively.
+const sheetDragY = ref(0)
+const sheetDragging = ref(false)
+let sheetDragStartY: number | null = null
+let sheetDragLastY: number | null = null
+let sheetDragStartTime = 0
+
+const onSheetDragStart = (e: TouchEvent) => {
+  const t = e.touches[0]
+  sheetDragStartY = t ? t.clientY : null
+  sheetDragLastY = sheetDragStartY
+  sheetDragStartTime = Date.now()
+  sheetDragging.value = true
+  sheetDragY.value = 0
+}
+const onSheetDragMove = (e: TouchEvent) => {
+  if (sheetDragStartY === null) return
+  const t = e.touches[0]
+  if (!t) return
+  sheetDragLastY = t.clientY
+  // Down-only follow: the sheet never lifts off the bottom edge.
+  sheetDragY.value = Math.max(0, Math.min(600, t.clientY - sheetDragStartY))
+}
+const snapSettingsSheet = () => {
+  if (!sheetDragging.value) return
+  sheetDragging.value = false
+  const dy = sheetDragY.value
+  const dt = Math.max(1, Date.now() - sheetDragStartTime)
+  const velocity = ((sheetDragLastY ?? sheetDragStartY ?? 0) - (sheetDragStartY ?? 0)) / (dt / 1000)
+  sheetDragY.value = 0
+  sheetDragStartY = null
+  sheetDragLastY = null
+  sheetDragStartTime = 0
+  // Decisive down (distance or flick velocity) closes; otherwise snap back.
+  if (dy > 100 || (dy > 40 && velocity > 500)) {
+    emit('close')
+  }
+}
 </script>
 
 <template>
   <div
     id="settingsPopover"
     role="dialog"
-    aria-modal="false"
+    aria-modal="true"
     :aria-label="props.minimal ? 'Practice setup' : 'Session Settings'"
-    class="absolute right-0 top-14 w-80 sm:w-96 max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 z-50 transition-all duration-200"
+    class="settings-sheet fixed inset-x-0 bottom-0 z-50 mx-auto w-full sm:max-w-md flex flex-col overflow-hidden rounded-t-3xl border border-border bg-white shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] max-h-[85dvh]"
+    :style="sheetDragging && sheetDragY > 0 ? { transform: `translateY(${sheetDragY}px)` } : {}"
   >
+    <!-- Grabber: drag handle, same affordance as the Live Notes sheet -->
     <div
-      class="flex items-center justify-between"
+      class="shrink-0 pt-2.5 pb-1 flex justify-center touch-none grabber cursor-grab active:cursor-grabbing"
+      aria-hidden="true"
+      @touchstart="onSheetDragStart"
+      @touchmove="onSheetDragMove"
+      @touchend="snapSettingsSheet"
+      @touchcancel="snapSettingsSheet"
+    >
+      <span class="h-1.5 w-12 rounded-full bg-border"></span>
+    </div>
+
+    <div
+      class="shrink-0 px-5 flex items-center justify-between touch-none"
       :class="props.minimal ? 'pb-2' : 'pb-4 border-b border-slate-100'"
+      @touchstart="onSheetDragStart"
+      @touchmove="onSheetDragMove"
+      @touchend="snapSettingsSheet"
+      @touchcancel="snapSettingsSheet"
     >
       <h3
         :class="props.minimal ? 'text-sm font-semibold text-ink' : 'text-base font-bold text-slate-800'"
@@ -143,8 +202,10 @@ const selectClass =
       </h3>
       <button
         id="closeSettingsBtn"
-        class="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition"
+        class="w-11 h-11 -mr-2 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition focus:outline-none focus:ring-2 focus:ring-coral/40"
         aria-label="Close settings"
+        @touchstart.stop
+        @touchend.stop
         @click="emit('close')"
       >
         <svg
@@ -162,7 +223,7 @@ const selectClass =
       </button>
     </div>
 
-    <div class="text-sm" :class="props.minimal ? 'space-y-2 pt-2' : 'space-y-4 py-4'">
+    <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-5 text-sm" :class="props.minimal ? 'space-y-2 pt-2' : 'space-y-4 pt-4'">
       <!-- Live controls: work mid-call, never disabled (hidden on welcome) -->
       <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Live · applies instantly</p>
       <ModeSwitcher v-if="!props.minimal" v-model:micMode="micMode" />
@@ -222,10 +283,20 @@ const selectClass =
         </p>
       </div>
 
-      <!-- BYOK: the user's own Gemini key gates every call. Always visible,
-           including minimal (welcome) mode: a keyless tap opens this exact
-           panel, so hiding it here leaves the banner with no fix. -->
-      <ApiKeyPanel />
+      <!-- BYOK key + Level live in /settings (single home for account-level
+           config). Minimal (welcome) mode links there instead of duplicating
+           the panels, so the keyless tap still has a one-tap fix. -->
+      <ApiKeyPanel v-if="!props.minimal" />
+      <NuxtLink
+        v-if="props.minimal"
+        id="practiceSetupSettingsLink"
+        to="/settings"
+        class="w-full py-2.5 px-3 rounded-xl border border-border bg-slate-50 hover:bg-slate-100 text-ink text-xs font-semibold flex items-center justify-between transition cursor-pointer"
+        @click="emit('close')"
+      >
+        <span>{{ t('practiceSetup.settingsNote') }}</span>
+        <span class="text-coral shrink-0 ml-2">{{ t('practiceSetup.openSettings') }} →</span>
+      </NuxtLink>
 
       <InterruptToggle v-if="!props.minimal" v-model:allow-interruption="allowInterruption" />
 
@@ -355,10 +426,10 @@ const selectClass =
       </div>
 
 
-      <!-- Difficulty (welcome minimal: label + picker only) -->
-      <div class="flex items-center justify-between">
+      <!-- Difficulty (full mode only: Level lives in /settings) -->
+      <div v-if="!props.minimal" class="flex items-center justify-between">
         <div class="flex items-center space-x-3">
-          <div v-if="!props.minimal" class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
+          <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
             <svg
               class="w-4 h-4"
               viewBox="0 0 24 24"
@@ -374,8 +445,8 @@ const selectClass =
             </svg>
           </div>
           <div>
-            <p class="font-medium" :class="props.minimal ? 'text-ink text-[13px]' : 'text-slate-700'">{{ props.minimal ? 'Level' : 'Difficulty' }}</p>
-            <p v-if="!props.minimal" class="text-xs text-slate-500">Target proficiency · next call</p>
+            <p class="font-medium text-slate-700">Difficulty</p>
+            <p class="text-xs text-slate-500">Target proficiency · next call</p>
           </div>
         </div>
         <select
@@ -436,3 +507,27 @@ const selectClass =
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Slide up from the bottom edge on open, like the Live Notes sheet. */
+.settings-sheet {
+  animation: settings-sheet-up 0.28s cubic-bezier(0.32, 0.72, 0.35, 1);
+}
+@keyframes settings-sheet-up {
+  from {
+    transform: translateY(48px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Reduced motion: sheet appears instantly, no spring. */
+@media (prefers-reduced-motion: reduce) {
+  .settings-sheet {
+    animation: none;
+  }
+}
+</style>

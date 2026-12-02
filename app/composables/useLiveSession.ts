@@ -2509,6 +2509,20 @@ function createLiveSession() {
     target.turnCorrection.saved = !target.turnCorrection.saved
   }
 
+  // Own the hang-up lifecycle: auth loss (logout, expired session,
+  // delete-account) must end the call even when /app is unmounted — e.g. the
+  // user signs out from /settings mid-call. UI shells keep their own watchers
+  // for the mounted case, but the singleton is the backstop so no WebSocket,
+  // microphone stream, or history ever survives the session that justified it
+  // (or leaks into the next account on a shared device). endCall is
+  // idempotent, so firing alongside a shell watcher is harmless.
+  watch(
+    () => useAuth().state.value,
+    (s, prev) => {
+      if (prev === 'ready' && s !== 'ready') endCall()
+    }
+  );
+
   return {
     status: currentStatus,
     phase,

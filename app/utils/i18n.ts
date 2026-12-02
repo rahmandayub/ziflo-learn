@@ -225,6 +225,8 @@ const en: Messages = {
   'settings.saved': 'Saved.',
   'settings.apiKey': 'Your Gemini key',
   'settings.signOut': 'Sign out',
+  'practiceSetup.settingsNote': 'API key and level live in Settings.',
+  'practiceSetup.openSettings': 'Open Settings',
 
   // --- Corrections sync (per-user localStorage migration + pending) -------
   'corrections.importTitle': 'Import corrections from this browser?',

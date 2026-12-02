@@ -41,9 +41,14 @@ test('pages gate their content on the guard placeholder', () => {
   }
 })
 
-test('leaving the app page tears the call down', () => {
-  const code = readFileSync('app/pages/app.vue', 'utf8')
-  assert.match(code, /onBeforeUnmount/, 'the app page must clean up on unmount')
-  assert.match(code, /endCall\(\)/, 'leaving the app page must hang up the live call')
-  assert.match(code, /prev === 'ready'[\s\S]{0,80}endCall\(\)/, 'auth leaving ready must hang up')
+test('leaving the app page preserves the call, auth loss still hangs up', () => {
+  const shell = readFileSync('app/pages/app.vue', 'utf8')
+  // A detour to /settings must not kill the live call or wipe history —
+  // otherwise "back" lands on greetings instead of the ongoing chat.
+  assert.doesNotMatch(shell, /onBeforeUnmount/, 'unmount must not hang up the live call')
+  assert.match(shell, /prev === 'ready'[\s\S]{0,80}endCall\(\)/, 'auth leaving ready must hang up')
+  // The singleton is the backstop: sign-out from /settings (shell unmounted)
+  // must still close the socket/mic and clear history.
+  const session = readFileSync('app/composables/useLiveSession.ts', 'utf8')
+  assert.match(session, /useAuth\(\)\.state\.value[\s\S]{0,120}endCall\(\)/, 'the live session must hang up when auth leaves ready')
 })

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import TopNav from '~/components/chat/TopNav.vue';
 import ChatPage from '~/components/chat/ChatPage.vue';
 import SettingsPopover from '~/components/chat/SettingsPopover.vue';
 import ResetModal from '~/components/chat/ResetModal.vue';
 import FocusMode from '~/components/chat/FocusMode.vue';
 import SavedCorrectionsDrawer from '~/components/chat/SavedCorrectionsDrawer.vue';
-import SessionSummaryModal from '~/components/chat/SessionSummaryModal.vue';
+import SessionSummaryView from '~/components/chat/SessionSummaryView.vue';
 import { useLiveSession, type ChatMsg } from '~/composables/useLiveSession';
 import { useAuth } from '~/composables/useAuth';
 import { useAuthRouteGuard } from '~/composables/useAuthRouteGuard';
@@ -172,12 +172,14 @@ watch(status, (s, prev) => {
 // expired session, delete-account) the guard moves us to /signin and the shell
 // unmounts, but the WebSocket and the microphone stream would stay open. Hang
 // up exactly when the session that justified the call is gone.
+//
+// NOTE: there is deliberately NO endCall() on unmount. The session is a shared
+// singleton, so a detour to /settings (profile, password, API key) must not
+// kill the live call or wipe history — otherwise "back" from settings would
+// land on the greetings screen instead of the ongoing chat. The auth watcher
+// below already covers every unmount that must hang up.
 watch(() => auth.state.value, (s, prev) => {
     if (prev === 'ready' && s !== 'ready') endCall();
-});
-
-onBeforeUnmount(() => {
-    endCall();
 });
 
 // Reset confirm: end the live call, clear history back to the idle system
@@ -337,52 +339,53 @@ onUnmounted(() => {
         />
 
         <ChatPage
+            v-if="!showSummary"
             ref="chatPageRef"
             :persona="persona"
             @open-saved="openSavedEntry"
         />
 
-        <!-- Settings Dialog (Centered modal overlay for both Welcome and Conversation views).
-         Visibility lives in the shared store; ChatPage entry points toggle it directly. -->
+        <!-- Session recap is a full view (not a modal overlay): it owns the
+             content slot while shown, with its own scroll + sticky actions. -->
+        <SessionSummaryView
+            v-else
+            :messages="summaryMessages"
+            :persona="persona"
+            @close="showSummary = false"
+            @practice-again="onPracticeAgain"
+        />
+
+        <!-- Settings bottom sheet (same gesture as Live Notes: drag down or
+             X to close). Visibility lives in the shared store; ChatPage entry
+             points toggle it directly. -->
         <div
             v-if="showSettings"
-            class="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4"
+            class="fixed inset-0 z-40 bg-slate-900/30 backdrop-blur-xs"
+            aria-hidden="true"
             @click="closeSettings"
-        >
-            <div class="relative w-80 sm:w-96" @click.stop>
-                <SettingsPopover
-                    class="!static !w-full !max-h-[85vh] shadow-2xl"
-                    :disabled="settingsDisabled"
-                    :minimal="isInitialWelcome"
-                    v-model:micMode="micMode"
-                    v-model:talkTrigger="talkTrigger"
-                    v-model:allowInterruption="allowInterruption"
-                    v-model:styleSuggestions="styleSuggestions"
-                    v-model:isMuted="isMuted"
-                    v-model:targetLanguage="targetLanguage"
-                    v-model:userLevel="userLevel"
-                    v-model:noiseThreshold="noiseThreshold"
-                    v-model:persona="persona"
-                    v-model:voice="voice"
-                    @close="closeSettings"
-                    @open-saved="() => { closeSettings(); openSavedEntry(); }"
-                />
-            </div>
-        </div>
+        ></div>
+        <SettingsPopover
+            v-if="showSettings"
+            :disabled="settingsDisabled"
+            :minimal="isInitialWelcome"
+            v-model:micMode="micMode"
+            v-model:talkTrigger="talkTrigger"
+            v-model:allowInterruption="allowInterruption"
+            v-model:styleSuggestions="styleSuggestions"
+            v-model:isMuted="isMuted"
+            v-model:targetLanguage="targetLanguage"
+            v-model:userLevel="userLevel"
+            v-model:noiseThreshold="noiseThreshold"
+            v-model:persona="persona"
+            v-model:voice="voice"
+            @close="closeSettings"
+            @open-saved="() => { closeSettings(); openSavedEntry(); }"
+        />
 
         <!-- Saved Corrections Drawer (Priority 6.2) -->
         <SavedCorrectionsDrawer
             :open="showSavedDrawer"
             @close="showSavedDrawer = false"
-        />
-
-        <!-- Session Summary Modal (Priority 6.2) -->
-        <SessionSummaryModal
-            :open="showSummary"
-            :messages="summaryMessages"
-            :persona="persona"
-            @close="showSummary = false"
-            @practice-again="onPracticeAgain"
         />
 
         <ResetModal

@@ -41,6 +41,18 @@ const savedBadgeText = computed(() => (savedCount.value > 9 ? '9+' : String(save
 
 const showConfirmEnd = ref(false)
 
+// Mobile overflow menu (kebab ⋮): the bar only fits identity + Saved + End.
+// Settings / Sign out / Delete live here on small screens; destructive and
+// rare actions stay two taps away mid-lesson. Desktop keeps every control
+// visible, so the menu button itself is md:hidden.
+const showMenu = ref(false)
+const toggleMenu = () => {
+  showMenu.value = !showMenu.value
+}
+const closeMenu = () => {
+  showMenu.value = false
+}
+
 // Single source of truth: screenState drives header + mic together.
 // Only `recording` labels Listening… with a red dot; waiting-for-user reads Ready.
 // props.status / props.conversationState feed useScreenState only — never branch on
@@ -67,6 +79,7 @@ const statusDotClass = computed(() =>
 const canHangUp = computed(() => statusLabel.value !== 'Error')
 
 const onEndClick = () => {
+  closeMenu()
   if (canHangUp.value) {
     showConfirmEnd.value = true
   } else {
@@ -111,10 +124,12 @@ const cancelDelete = () => auth.closeDeleteAccount()
 <template>
   <header
     v-if="auth.state.value === 'ready'"
-    class="w-full shrink-0 z-40 bg-canvas px-4 py-3 sm:px-10 sm:py-5 border-b border-border/40 select-none pt-[max(0.75rem,env(safe-area-inset-top))]"
+    class="w-full shrink-0 z-40 relative bg-canvas px-4 py-3 sm:px-10 sm:py-5 border-b border-border/40 select-none pt-[max(0.75rem,env(safe-area-inset-top))]"
   >
     <div class="w-full flex items-center justify-between gap-2">
-      <!-- Left Zone: Brand Logo (desktop) + Kai Avatar Identity + Status -->
+      <!-- Left Zone: Brand Logo (desktop) + Kai Avatar Identity + Status.
+           Mobile stacks name over status (chat-app pattern) so the status
+           label never truncates to a meaningless fragment. -->
       <div class="flex items-center space-x-2 sm:space-x-3 min-w-0 flex-1">
         <!-- Brand Logo on desktop (hidden on mobile below md) -->
         <div class="hidden md:flex items-center space-x-2 shrink-0">
@@ -133,22 +148,27 @@ const cancelDelete = () => auth.closeDeleteAccount()
             alt="Kai Avatar"
             class="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-border/80 shadow-2xs shrink-0"
           />
-          <span class="text-sm sm:text-base font-bold text-ink shrink-0">{{ persona }}</span>
-          <span
-            class="w-2.5 h-2.5 rounded-full transition-colors duration-200 shrink-0"
-            :class="statusDotClass"
-            aria-hidden="true"
-          ></span>
-          <span class="text-xs sm:text-sm font-semibold text-ink-muted truncate min-w-0 flex-1">{{ statusLabel }}</span>
+          <div class="min-w-0 flex-1 flex flex-col justify-center leading-tight md:flex-row md:items-center md:gap-x-2">
+            <span class="text-sm sm:text-base font-bold text-ink shrink-0 truncate">{{ persona }}</span>
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full transition-colors duration-200 shrink-0"
+                :class="statusDotClass"
+                aria-hidden="true"
+              ></span>
+              <span class="text-xs sm:text-sm font-semibold text-ink-muted truncate">{{ statusLabel }}</span>
+            </span>
+          </div>
         </div>
       </div>
 
-      <!-- Right Zone: Saved Corrections & End / Exit Pill Button -->
+      <!-- Right Zone: core session actions stay on the bar (Saved + End);
+           Settings / Sign out / Delete move into the kebab menu on mobile. -->
       <div class="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
         <button
           id="deleteAccountBtn"
           type="button"
-          class="w-11 h-11 rounded-full border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-400/30"
+          class="hidden md:flex w-11 h-11 rounded-full border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-400/30"
           :title="t('auth.deleteAccount')"
           :aria-label="t('auth.deleteAccount')"
           @click="auth.openDeleteAccount()"
@@ -165,7 +185,7 @@ const cancelDelete = () => auth.closeDeleteAccount()
         <NuxtLink
           id="settingsLink"
           to="/settings"
-          class="rounded-lg p-2 text-ink-muted hover:text-ink hover:bg-canvas"
+          class="hidden md:inline-flex rounded-lg p-2 text-ink-muted hover:text-ink hover:bg-canvas items-center"
           :title="t('settings.title')"
           :aria-label="t('settings.title')"
         >
@@ -178,7 +198,7 @@ const cancelDelete = () => auth.closeDeleteAccount()
         <button
           id="logoutBtn"
           type="button"
-          class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
+          class="hidden md:flex w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
           title="Sign out"
           aria-label="Sign out"
           @click="onLogout"
@@ -230,7 +250,109 @@ const cancelDelete = () => auth.closeDeleteAccount()
           </svg>
           <span class="hidden min-[400px]:inline">{{ canHangUp ? 'End' : 'Exit' }}</span>
         </button>
+
+        <!-- Mobile overflow (kebab): Saved stays on the bar; Settings,
+             Sign out and Delete live here below md. -->
+        <button
+          id="navMenuBtn"
+          type="button"
+          class="md:hidden w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20 shrink-0"
+          :aria-expanded="showMenu ? 'true' : 'false'"
+          aria-haspopup="menu"
+          aria-label="More options"
+          title="More options"
+          @click="toggleMenu"
+        >
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5" r="1.8"></circle>
+            <circle cx="12" cy="12" r="1.8"></circle>
+            <circle cx="12" cy="19" r="1.8"></circle>
+          </svg>
+        </button>
       </div>
+    </div>
+
+    <!-- Mobile dropdown panel + backdrop (closes on tap-outside / Escape) -->
+    <div
+      v-if="showMenu"
+      class="md:hidden fixed inset-0 z-40"
+      aria-hidden="true"
+      @click="closeMenu"
+    ></div>
+    <div
+      v-if="showMenu"
+      class="md:hidden absolute right-2 sm:right-4 top-full mt-1 z-50 w-60 rounded-2xl border border-border bg-white shadow-xl py-1.5 text-sm"
+      role="menu"
+      aria-label="More options"
+      @keydown.escape="closeMenu"
+    >
+      <button
+        id="menuSavedBtn"
+        type="button"
+        role="menuitem"
+        class="w-full min-h-[44px] px-4 py-2 flex items-center gap-3 text-ink hover:bg-slate-50 transition text-left cursor-pointer focus:outline-none focus:bg-slate-50"
+        :aria-label="savedCount > 0 ? `Saved corrections, ${savedCount} items` : 'Saved corrections, 0 items'"
+        @click="closeMenu(); emit('open-saved')"
+      >
+        <svg class="w-4 h-4 text-coral stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+        </svg>
+        <span class="flex-1 font-medium">Saved corrections</span>
+        <span
+          v-if="savedCount > 0"
+          class="min-w-[20px] h-5 px-1 rounded-full bg-coral text-white text-xs font-bold inline-flex items-center justify-center"
+          aria-hidden="true"
+        >
+          {{ savedBadgeText }}
+        </span>
+      </button>
+      <NuxtLink
+        id="menuSettingsLink"
+        to="/settings"
+        role="menuitem"
+        class="w-full min-h-[44px] px-4 py-2 flex items-center gap-3 text-ink hover:bg-slate-50 transition focus:outline-none focus:bg-slate-50"
+        :aria-label="t('settings.title')"
+        @click="closeMenu"
+      >
+        <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l.06.06a2 2 0 1 1-2.83-2.83l-.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span class="font-medium">{{ t('settings.title') }}</span>
+      </NuxtLink>
+      <button
+        id="menuLogoutBtn"
+        type="button"
+        role="menuitem"
+        class="w-full min-h-[44px] px-4 py-2 flex items-center gap-3 text-ink hover:bg-slate-50 transition text-left cursor-pointer focus:outline-none focus:bg-slate-50"
+        aria-label="Sign out"
+        @click="closeMenu(); onLogout()"
+      >
+        <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        <span class="font-medium">Sign out</span>
+      </button>
+      <div class="my-1 border-t border-border/60" aria-hidden="true"></div>
+      <button
+        id="menuDeleteAccountBtn"
+        type="button"
+        role="menuitem"
+        class="w-full min-h-[44px] px-4 py-2 flex items-center gap-3 text-rose-600 hover:bg-rose-50 transition text-left cursor-pointer focus:outline-none focus:bg-rose-50"
+        :aria-label="t('auth.deleteAccount')"
+        @click="closeMenu(); auth.openDeleteAccount()"
+      >
+        <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"></path>
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <line x1="10" y1="11" x2="10" y2="17"></line>
+          <line x1="14" y1="11" x2="14" y2="17"></line>
+        </svg>
+        <span class="font-medium">{{ t('auth.deleteAccount') }}</span>
+      </button>
     </div>
 
     <!-- Confirmation Dialog for End Session (Priority 4) -->

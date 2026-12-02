@@ -15,16 +15,21 @@ test('the key panel is mounted in the live settings popover', () => {
   assert.match(popover(), /<ApiKeyPanel/, 'the panel must be in the template')
 })
 
-test('the key panel is visible in minimal (welcome) settings mode', () => {
-  // Regression: the welcome screen opens settings in minimal mode exactly when
-  // a keyless user taps Kai, so gating the panel behind !props.minimal leaves
-  // the "add your key" banner with nowhere to add it.
-  assert.doesNotMatch(
+test('the key panel lives in full settings mode, minimal links to /settings', () => {
+  // API key config has a single home (/settings). The welcome "Practice setup"
+  // (minimal) modal must not duplicate the panel — instead it links there, so
+  // the keyless tap still has a one-tap fix without a dead end.
+  assert.match(
     popover(),
     /<ApiKeyPanel[^>]*v-if="!props\.minimal"/,
-    'the key panel must not be hidden in minimal mode'
+    'the key panel must be gated to full (in-call) mode'
   )
   assert.match(popover(), /<ApiKeyPanel/, 'the panel must stay in the template')
+  assert.match(
+    popover(),
+    /id="practiceSetupSettingsLink"[^>]*to="\/settings"|to="\/settings"[^>]*id="practiceSetupSettingsLink"/,
+    'minimal mode must link to /settings'
+  )
 })
 
 test('the panel posts to /me/api-key and clears the plaintext after save', () => {

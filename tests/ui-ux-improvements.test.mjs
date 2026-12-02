@@ -96,6 +96,34 @@ test('End button uses outlined destructive style with confirmation dialog', () =
   assert.match(navContent, /role="alertdialog"/, 'Confirmation dialog must have alertdialog role')
 })
 
+test('Mobile chat header collapses rare actions into a kebab menu', () => {
+  const nav = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+
+  // Kebab toggle exists and is mobile-only; desktop keeps every control visible.
+  assert.match(nav, /id="navMenuBtn"/, 'TopNav must expose a mobile overflow button')
+  assert.match(nav, /id="navMenuBtn"[\s\S]{0,300}md:hidden/, 'overflow button must be mobile-only')
+
+  // Rare/destructive bar buttons hide below md and reappear inside the menu.
+  for (const id of ['deleteAccountBtn', 'settingsLink', 'logoutBtn']) {
+    assert.match(nav, new RegExp(`id="${id}"[\\s\\S]{0,300}hidden md:`), `${id} must hide from the bar on mobile`)
+  }
+  for (const id of ['menuSavedBtn', 'menuSettingsLink', 'menuLogoutBtn', 'menuDeleteAccountBtn']) {
+    assert.match(nav, new RegExp(`id="${id}"`), `overflow menu must contain ${id}`)
+  }
+
+  // Core session actions stay on the bar at every width.
+  assert.doesNotMatch(nav, /id="topSavedBtn"[\s\S]{0,120}hidden/, 'Saved must stay on the bar')
+  assert.doesNotMatch(nav, /id="hangUpBtn"[\s\S]{0,120}hidden/, 'End must stay on the bar')
+
+  // Menu is a real menu: role, backdrop tap-out, Escape to close.
+  assert.match(nav, /role="menu"/, 'overflow panel must use the menu role')
+  assert.match(nav, /@keydown\.escape/, 'menu must close on Escape')
+
+  // Identity stacks (name over status) so the status label is never
+  // truncated to a fragment on narrow screens.
+  assert.match(nav, /flex-col[\s\S]{0,120}md:flex-row/, 'identity must stack on mobile, row on desktop')
+})
+
 test('Backend Gemini Live prompt keeps code-switching handling language-neutral', () => {
   const clientContent = readFileSync('backend/internal/gemini/client.go', 'utf8')
 
@@ -104,16 +132,34 @@ test('Backend Gemini Live prompt keeps code-switching handling language-neutral'
   assert.doesNotMatch(clientContent, /Indonesian/, 'Prompt must not single out one native language')
 })
 
-test('Desktop side panel and session summary components exist', () => {
+test('Desktop side panel and ChatPage responsive shells exist', () => {
   const sidePanel = readFileSync('app/components/chat/DesktopSidePanel.vue', 'utf8')
   const chatPage = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
-  const summary = readFileSync('app/components/chat/SessionSummaryModal.vue', 'utf8')
 
   // Tahap1: ChatPage owns responsive visibility (desktop hidden xl:flex wrapper + mobile bottom sheet)
   assert.match(chatPage, /hidden xl:flex/, 'ChatPage must hide desktop panel below xl')
   assert.match(chatPage, /bottom sheet|bottom-sheet|showMobileNotes/i, 'ChatPage must provide mobile bottom-sheet for Live Notes')
-  assert.match(summary, /Sentences Spoken/, 'Summary modal must display sentences spoken')
-  assert.match(summary, /Corrections Made/, 'Summary modal must display corrections count')
-  assert.match(summary, /Practice These Again/, 'Summary modal must provide "Practice These Again" action')
+})
+
+test('Session recap is a full view, not a modal overlay', () => {
+  const summary = readFileSync('app/components/chat/SessionSummaryView.vue', 'utf8')
+
+  // Content contract (unchanged from the modal era).
+  assert.match(summary, /Sentences Spoken/, 'Summary view must display sentences spoken')
+  assert.match(summary, /Corrections Made/, 'Summary view must display corrections count')
+  assert.match(summary, /Practice These Again/, 'Summary view must provide "Practice These Again" action')
+  assert.match(summary, /practiceAgainBtn/, 'Practice-again button keeps its stable hook')
+
+  // Full-view contract: no overlay positioning, own scroll, sticky actions.
+  assert.doesNotMatch(summary, /fixed inset-0/, 'Summary must not be a fixed overlay')
+  assert.doesNotMatch(summary, /aria-modal/, 'Summary must not claim modal semantics')
+  assert.match(summary, /overflow-y-auto/, 'Summary content must own its scroll')
+  assert.match(summary, /shrink-0[\s\S]{0,200}backdrop-blur|backdrop-blur[\s\S]{0,200}shrink-0/, 'Summary actions must be a pinned footer instead of being cut off')
+
+  // The shell renders it as the content slot, replacing the chat while shown.
+  const shell = readFileSync('app/pages/app.vue', 'utf8')
+  assert.match(shell, /SessionSummaryView/, 'app shell must render the summary view')
+  assert.doesNotMatch(shell, /SessionSummaryModal/, 'the modal overlay must be gone')
+  assert.match(shell, /ChatPage/, 'shell must still render the chat when no recap shows')
 })
 
