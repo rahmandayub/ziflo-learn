@@ -16,7 +16,11 @@ type User struct {
 	AvatarURL   string
 	HasPassword bool
 	HasGoogle   bool
-	CreatedAt   time.Time
+	// EmailVerified is true once the owner proved control of the mailbox.
+	// Accounts start unverified; only a consumed verification token or a
+	// verified Google ID token flips it.
+	EmailVerified bool
+	CreatedAt     time.Time
 }
 
 // Session is a sliding session row. ExpiresAt is refreshed by TouchSession

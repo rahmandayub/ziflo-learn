@@ -19,6 +19,11 @@ const (
 	sessionAbsoluteTTL = 90 * 24 * time.Hour
 )
 
+// reclaimGrace is how long an unverified account owns its address before a new
+// registration may replace it. Long enough to absorb a double submit, short
+// enough that a squatter cannot sit on a mailbox for long.
+const reclaimGrace = "60 seconds"
+
 // ErrNotFound is returned when a user, session, or credential row does not
 // exist or is no longer valid (expired sessions read as not found).
 var ErrNotFound = errors.New("auth: not found")
@@ -47,12 +52,12 @@ func (s *Store) Ping(ctx context.Context) error {
 
 // userColumns projects a users row onto the User shape: hashes stay in the
 // row, only their presence is exposed.
-const userColumns = `id, email, password_hash is not null, google_sub is not null, name, avatar_url, created_at`
+const userColumns = `id, email, password_hash is not null, google_sub is not null, name, avatar_url, email_verified_at is not null, created_at`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	var id string
-	if err := row.Scan(&id, &u.Email, &u.HasPassword, &u.HasGoogle, &u.Name, &u.AvatarURL, &u.CreatedAt); err != nil {
+	if err := row.Scan(&id, &u.Email, &u.HasPassword, &u.HasGoogle, &u.Name, &u.AvatarURL, &u.EmailVerified, &u.CreatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -99,7 +104,49 @@ func mapDuplicate(err error) error {
 // CreateUser inserts a password user. An empty passwordHash stores NULL
 // (caller decides whether that is valid); email collisions — including
 // concurrent-registration races — return ErrDuplicateEmail.
+//
+// An unverified account does not own its address: until someone clicks the
+// verification link, the row is a claim, not a fact. Registering the same email
+// again therefore replaces it (cascading away its sessions and tokens), so
+// squatting a mailbox cannot lock the real owner out permanently. A verified
+// account is never displaced, which is what makes the replacement safe.
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash, name string) (*User, error) {
+	u, err := s.insertUser(ctx, email, passwordHash, name)
+	if !errors.Is(err, ErrDuplicateEmail) {
+		return u, err
+	}
+	existing, lookupErr := s.GetUserByEmail(ctx, email)
+	if lookupErr != nil {
+		// Raced away between the failed insert and this read: report the
+		// collision and let the caller answer generically.
+		return nil, ErrDuplicateEmail
+	}
+	if existing.EmailVerified {
+		return nil, ErrDuplicateEmail
+	}
+	// Conditional delete, twice guarded:
+	//   - only an unverified row may go, so a user who verifies in this window
+	//     survives and the retry collides instead of displacing them;
+	//   - only after a grace window, so a double-submitted form cannot delete
+	//     the account it just created (which would kill the first response's
+	//     session and silently log the user out).
+	tag, delErr := s.pool.Exec(ctx,
+		`delete from users
+		  where id=$1 and email_verified_at is null
+		    and created_at < now() - $2::interval`,
+		existing.ID.String(), reclaimGrace)
+	if delErr != nil {
+		return nil, fmt.Errorf("auth: replace unverified user: %w", delErr)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrDuplicateEmail
+	}
+	return s.insertUser(ctx, email, passwordHash, name)
+}
+
+// insertUser is the single insert both the first attempt and the replacement
+// retry use, so the two paths cannot drift.
+func (s *Store) insertUser(ctx context.Context, email, passwordHash, name string) (*User, error) {
 	var hash any
 	if passwordHash != "" {
 		hash = passwordHash
