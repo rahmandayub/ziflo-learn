@@ -150,9 +150,19 @@ const cancelDelete = () => auth.closeDeleteAccount()
 
   <div v-else class="bg-canvas text-ink min-h-screen px-4 py-10">
     <div class="mx-auto w-full max-w-2xl space-y-6">
-      <header class="flex items-center justify-between">
+      <header class="flex items-center gap-3">
+        <NuxtLink
+          id="settingsBackBtn"
+          to="/app"
+          class="w-11 h-11 shrink-0 rounded-full border border-border bg-white text-ink hover:bg-slate-50 flex items-center justify-center transition shadow-2xs focus:outline-none focus:ring-2 focus:ring-coral/20"
+          :title="t('settings.back')"
+          :aria-label="t('settings.back')"
+        >
+          <svg class="w-5 h-5 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6"></path>
+          </svg>
+        </NuxtLink>
         <h1 class="text-2xl font-semibold">{{ t('settings.title') }}</h1>
-        <NuxtLink to="/app" class="text-sm text-ink-muted underline">{{ t('settings.back') }}</NuxtLink>
       </header>
 
       <!-- Account: who you are and whether the mailbox is proven. -->
@@ -294,8 +304,20 @@ const cancelDelete = () => auth.closeDeleteAccount()
         </div>
       </section>
 
-      <div class="flex justify-end">
-        <button type="button" class="text-sm text-ink-muted underline" @click="signOut">{{ t('settings.signOut') }}</button>
+      <div>
+        <button
+          id="signOutBtn"
+          type="button"
+          class="w-full rounded-full border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50 transition shadow-2xs flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-coral/20"
+          @click="signOut"
+        >
+          <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+          <span>{{ t('settings.signOut') }}</span>
+        </button>
       </div>
     </div>
 

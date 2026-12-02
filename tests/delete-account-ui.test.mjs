@@ -8,6 +8,19 @@ import { registerNuxtResolver } from './helpers/nuxt-resolver.mjs'
 
 registerNuxtResolver()
 
+test('Settings header uses a back button and sign-out is a real button', () => {
+  const page = readFileSync('app/pages/settings.vue', 'utf8')
+
+  // Back navigates with a 44px circular button, not an underline link.
+  assert.match(page, /id="settingsBackBtn"/, 'settings must expose a back button')
+  assert.match(page, /id="settingsBackBtn"[\s\S]{0,400}to="\/app"/, 'back button must return to the app')
+  assert.doesNotMatch(page, /<NuxtLink[^>]*class="[^"]*underline/, 'settings must not use underline text links for navigation')
+
+  // Sign out is a full-width button with a stable hook, not an inline link.
+  assert.match(page, /id="signOutBtn"/, 'sign out must expose a stable hook')
+  assert.doesNotMatch(page, /<button[^>]*class="text-sm text-ink-muted underline"/, 'sign out must not be an underline link')
+})
+
 test('Settings page owns the Delete account control behind a confirmation', () => {
   const page = readFileSync('app/pages/settings.vue', 'utf8')
   assert.match(page, /id="deleteAccountBtn"/, 'Settings must expose a Delete account control')
