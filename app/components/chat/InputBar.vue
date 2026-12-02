@@ -21,6 +21,10 @@ const props = withDefaults(
     tapWarning?: boolean
     // Tap mode only: transient message (cancel / recording cap / mic lost).
     notice?: string
+    // Live Notes trigger (keyboard composer only): correction count + whether
+    // any correction is still unopened. Voice mode keeps its own pill row.
+    notesCount?: number
+    hasUnseenNotes?: boolean
   }>(),
   {
     disabled: false,
@@ -33,6 +37,8 @@ const props = withDefaults(
     allowInterruption: true,
     tapWarning: false,
     notice: '',
+    notesCount: 0,
+    hasUnseenNotes: false,
   }
 )
 
@@ -42,7 +48,16 @@ const emit = defineEmits<{
   (e: 'press-talk'): void
   (e: 'release-talk'): void
   (e: 'update:micMode', mode: MicMode): void
+  (e: 'open-notes'): void
 }>()
+
+// Composer notes badge, capped like the saved badge.
+const notesBadgeText = computed(() => ((props.notesCount ?? 0) > 9 ? '9+' : String(props.notesCount ?? 0)))
+const notesButtonLabel = computed(() => {
+  const n = props.notesCount ?? 0
+  const base = n > 0 ? `Open Live Notes, ${n} items` : 'Open Live Notes'
+  return (props.hasUnseenNotes ?? false) ? `${base}, new corrections` : base
+})
 
 const { toggleSettings } = useLiveSession()
 
@@ -467,6 +482,30 @@ const isMicDisabled = computed(() =>
                 ></path>
                 <circle cx="12" cy="12" r="3"></circle>
               </svg>
+            </button>
+            <!-- Live Notes trigger (mobile, keyboard composer only): the
+                 standalone pill below the footer is voice-mode only, so the
+                 composer carries its own entry with the same count signal. -->
+            <button
+              id="composerNotesBtn"
+              type="button"
+              class="xl:hidden relative w-10 h-10 rounded-full text-ink-muted hover:text-ink hover:bg-black/5 flex items-center justify-center transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+              :class="props.hasUnseenNotes ? 'ring-2 ring-coral/50' : ''"
+              :aria-label="notesButtonLabel"
+              title="Live Notes"
+              @click="emit('open-notes')"
+            >
+              <svg class="w-5 h-5 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+                <path d="m15 5 4 4"></path>
+              </svg>
+              <span
+                v-if="(props.notesCount ?? 0) > 0"
+                class="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-coral text-white text-xs font-bold inline-flex items-center justify-center pointer-events-none"
+                aria-hidden="true"
+              >
+                {{ notesBadgeText }}
+              </span>
             </button>
           </div>
           <button

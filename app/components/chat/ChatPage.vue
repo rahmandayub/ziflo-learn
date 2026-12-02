@@ -823,12 +823,17 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
               :tap-warning="tapWarning"
               :notice="notice"
               :disabled="status === 'idle' || status === 'error' || !isOnline"
+              :notes-count="mobileNotesCount"
+              :has-unseen-notes="hasUnseenNotes"
               @press-talk="pressTalk"
               @release-talk="releaseTalk"
               @send-text="onSendText"
+              @open-notes="showMobileNotes ? closeMobileNotes() : openMobileNotes()"
             />
-            <!-- Mobile Live Notes entry (bottom sheet trigger, <xl only) -->
-            <div class="xl:hidden flex justify-center pt-2">
+            <!-- Mobile Live Notes entry (voice-mode footer only, <xl): the
+                 keyboard composer carries its own notes button, so this pill
+                 would only steal bubble height there. -->
+            <div v-if="micMode !== 'text'" class="xl:hidden flex justify-center pt-2">
               <button
                 ref="sheetTriggerBtn"
                 type="button"

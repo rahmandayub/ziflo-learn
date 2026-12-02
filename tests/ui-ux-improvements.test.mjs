@@ -172,11 +172,20 @@ test('Text mode footer is an LLM-style composer, not flanking buttons', () => {
   assert.match(bar, /@keydown\.enter\.exact/, 'plain Enter must send, Shift+Enter must break the line')
   assert.match(bar, /onDraftInput/, 'composer must autogrow with the draft')
 
-  // Toolbar lives inside the composer box: Talk + Settings left, Send right.
+  // Toolbar lives inside the composer box: Talk + Settings + Notes left, Send right.
   assert.match(bar, /aria-label="Switch back to voice"/, 'voice switch keeps its accessible name')
   assert.doesNotMatch(bar, /bg-white text-coral/, 'no coral mic button in text mode')
   assert.match(bar, /id="textSettingsBtn"/, 'settings stays reachable from the composer')
   assert.match(bar, /id="sendBtn"/, 'send stays in the composer')
+  assert.match(bar, /id="composerNotesBtn"/, 'Live Notes trigger lives inside the keyboard composer')
+  assert.match(bar, /emit\('open-notes'\)/, 'notes button emits open-notes')
+  assert.match(bar, /notesBadgeText|notesCount/, 'notes button carries the correction count')
+
+  // ChatPage routes it to the sheet toggle and drops the standalone pill in
+  // text mode, freeing bubble height; voice mode keeps its pill row.
+  const page = readFileSync('app/components/chat/ChatPage.vue', 'utf8')
+  assert.match(page, /@open-notes="showMobileNotes \? closeMobileNotes\(\) : openMobileNotes\(\)"/, 'composer notes button toggles the sheet')
+  assert.match(page, /v-if="micMode !== 'text'"/, 'standalone Live Notes pill is voice-mode only')
 })
 
 test('Desktop side panel and ChatPage responsive shells exist', () => {
