@@ -174,6 +174,7 @@ const en: Messages = {
   'verify.banner.failed': 'Could not send it just now. Try again in a moment.',
   'verify.verified': 'Email confirmed. Calls are ready.',
   'verify.invalid': 'That link is invalid or has expired. Ask for a new one below.',
+  'verify.dismiss': 'Got it',
 
   // --- Password recovery --------------------------------------------------
   'forgot.link': 'Forgot password?',

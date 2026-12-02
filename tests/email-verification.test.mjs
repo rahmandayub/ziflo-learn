@@ -114,3 +114,22 @@ test('email_unverified is handled as a refusal with its own message', () => {
     'the refusal must use its own message, not the generic error card'
   )
 })
+
+// A dead verification link redirects a signed-in user to /app?verify=invalid.
+// If the app does not explain it, the redirect is indistinguishable from a
+// button that does nothing — the exact report that came from production.
+test('the app explains a rejected verification link', () => {
+  const source = readFileSync(new URL('../app/pages/app.vue', import.meta.url), 'utf8')
+  assert.ok(
+    source.includes("params.get('verify') === 'invalid'"),
+    'app.vue must read verify=invalid from the query'
+  )
+  assert.ok(
+    source.includes("t('verify.invalid')"),
+    'the notice must reuse the existing copy instead of inventing a second message'
+  )
+  assert.ok(
+    source.includes('verifyInvalid'),
+    'the notice needs its own state so it can be shown once and then cleaned from the URL'
+  )
+})

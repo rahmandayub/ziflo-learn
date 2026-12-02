@@ -49,11 +49,21 @@ const resendVerification = async () => {
 };
 
 // Landing after the link: refresh the flag (the banner disappears), confirm it
-// once, and drop `verified` from the URL so a reload does not repeat it.
+// once, and drop `verified` from the URL so a reload does not repeat it. A dead
+// link lands on `verify=invalid` instead, and says so: without this the redirect
+// is indistinguishable from a button that did nothing.
 const justVerified = ref(false);
+const verifyInvalid = ref(false);
 onMounted(async () => {
     if (!import.meta.client) return;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('verify') === 'invalid') {
+        verifyInvalid.value = true;
+        params.delete('verify');
+        const rest = params.toString();
+        window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : ''));
+        return;
+    }
     if (params.get('verified') !== '1') return;
     await auth.refresh();
     justVerified.value = true;
@@ -277,6 +287,24 @@ onUnmounted(() => {
                 {{ resendState === 'sending' ? t('verify.banner.sending') : t('verify.banner.resend') }}
             </button>
             <span v-if="resendFeedback" class="text-ink-muted">{{ resendFeedback }}</span>
+        </div>
+
+        <!-- A rejected link: explain it, and leave the banner's resend button
+             right below as the way out. -->
+        <div
+            v-if="verifyInvalid"
+            class="border-b border-border bg-coral/15 px-4 py-2 text-sm text-ink flex items-center justify-center gap-3"
+            role="alert"
+            aria-live="assertive"
+        >
+            <span>{{ t('verify.invalid') }}</span>
+            <button
+                type="button"
+                class="rounded-md border border-border px-2 py-0.5 text-xs font-medium hover:bg-coral/20"
+                @click="verifyInvalid = false"
+            >
+                {{ t('verify.dismiss') }}
+            </button>
         </div>
 
         <!-- One-shot confirmation after the link was opened. -->
