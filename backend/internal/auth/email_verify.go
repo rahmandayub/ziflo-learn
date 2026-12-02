@@ -55,24 +55,37 @@ func hashEmailToken(raw string) []byte {
 // statement, so a resend invalidates the older link instead of widening the
 // number of valid capabilities.
 func (s *Store) IssueEmailToken(ctx context.Context, userID uuid.UUID, ttl time.Duration, now time.Time) (string, error) {
-	return s.issueToken(ctx, userID, tokenPurposeVerifyEmail, ttl, now)
+	// supersede=false: a verification link already sitting in the inbox keeps
+	// working. Two emails from the same sender share one mail thread, and a
+	// resend that silently kills the first link looks exactly like a broken
+	// button. Each token is still single-use and expires in 24h.
+	return s.issueToken(ctx, userID, tokenPurposeVerifyEmail, ttl, now, false)
 }
 
 // IssuePasswordResetToken mints a reset token, replacing any previous reset
 // token for that user. A pending verification token survives: the two purposes
 // are independent, so asking for a reset does not break an unopened signup link.
 func (s *Store) IssuePasswordResetToken(ctx context.Context, userID uuid.UUID, ttl time.Duration, now time.Time) (string, error) {
-	return s.issueToken(ctx, userID, tokenPurposePasswordReset, ttl, now)
+	// supersede=true: a reset link the user replaced must stop working. It is a
+	// stronger capability than a verification link, and the user explicitly
+	// asked for a new one.
+	return s.issueToken(ctx, userID, tokenPurposePasswordReset, ttl, now, true)
 }
 
-func (s *Store) issueToken(ctx context.Context, userID uuid.UUID, purpose string, ttl time.Duration, now time.Time) (string, error) {
+func (s *Store) issueToken(ctx context.Context, userID uuid.UUID, purpose string, ttl time.Duration, now time.Time, supersede bool) (string, error) {
 	raw, err := GenerateEmailToken()
 	if err != nil {
 		return "", err
 	}
+	if supersede {
+		if _, err := s.pool.Exec(ctx,
+			`delete from email_tokens where user_id=$1 and purpose=$2`,
+			userID.String(), purpose); err != nil {
+			return "", fmt.Errorf("auth: purge email tokens: %w", err)
+		}
+	}
 	if _, err := s.pool.Exec(ctx,
-		`with purged as (delete from email_tokens where user_id=$1 and purpose=$4)
-		 insert into email_tokens (user_id, token_hash, expires_at, purpose) values ($1, $2, $3, $4)`,
+		`insert into email_tokens (user_id, token_hash, expires_at, purpose) values ($1, $2, $3, $4)`,
 		userID.String(), hashEmailToken(raw), now.Add(ttl), purpose); err != nil {
 		return "", fmt.Errorf("auth: issue email token: %w", err)
 	}

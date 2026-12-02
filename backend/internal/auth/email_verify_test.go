@@ -75,9 +75,12 @@ func TestEmailTokenExpiredAndUnknownAreInvalid(t *testing.T) {
 	}
 }
 
-// Re-sending must not widen the window: the newest token is the only valid
-// one, so an older link cannot be replayed after a resend.
-func TestEmailTokenReissueInvalidatesPrevious(t *testing.T) {
+// Verification links are delivered to a mailbox, so an older one must keep
+// working: two emails from the same sender land in one thread, and clicking the
+// older one was a real, silent failure ("the link does nothing"). A reset token
+// is different — a password reset link that keeps working after the user asked
+// for a fresh one is a capability nobody asked for.
+func TestVerificationReissueKeepsOlderLinkButResetSupersedes(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
 	u := testUser(t, s, ctx)
@@ -94,11 +97,28 @@ func TestEmailTokenReissueInvalidatesPrevious(t *testing.T) {
 	if first == second {
 		t.Fatal("each issue must mint a new raw token")
 	}
-	if _, err := s.ConsumeEmailToken(ctx, first, now.Add(2*time.Minute)); !errors.Is(err, ErrEmailTokenInvalid) {
-		t.Fatalf("superseded token error = %v, want ErrEmailTokenInvalid", err)
+	// The older verification link still works, and so does the newer one.
+	if _, err := s.ConsumeEmailToken(ctx, first, now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("older verification link after a resend: %v", err)
 	}
-	if _, err := s.ConsumeEmailToken(ctx, second, now.Add(2*time.Minute)); err != nil {
-		t.Fatalf("newest token: %v", err)
+	if _, err := s.ConsumeEmailToken(ctx, second, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("newer verification link: %v", err)
+	}
+
+	// Reset tokens are the opposite: asking again kills the previous link.
+	resetFirst, err := s.IssuePasswordResetToken(ctx, u.ID, time.Hour, now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("IssuePasswordResetToken first: %v", err)
+	}
+	resetSecond, err := s.IssuePasswordResetToken(ctx, u.ID, time.Hour, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("IssuePasswordResetToken second: %v", err)
+	}
+	if _, err := s.ConsumePasswordResetToken(ctx, resetFirst, now.Add(6*time.Minute)); !errors.Is(err, ErrEmailTokenInvalid) {
+		t.Fatalf("superseded reset token = %v, want ErrEmailTokenInvalid", err)
+	}
+	if _, err := s.ConsumePasswordResetToken(ctx, resetSecond, now.Add(6*time.Minute)); err != nil {
+		t.Fatalf("newest reset token: %v", err)
 	}
 }
 
