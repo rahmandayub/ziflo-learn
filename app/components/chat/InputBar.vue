@@ -73,6 +73,15 @@ onUnmounted(() => {
   }
 })
 
+// Text mode has no mic button or waveform, so it needs its own state line:
+// otherwise typing goes blind while Kai speaks or thinks. Empty (but
+// height-reserved) when idle so the footer never jumps.
+const textModeStatus = computed(() => {
+  if (isAiSpeaking.value) return 'Kai is speaking…'
+  if (isThinking.value) return 'Thinking…'
+  return ''
+})
+
 const toggleKeyboardMode = () => {
   if (isKeyboardMode.value) {
     emit('update:micMode', 'push_to_talk')
@@ -386,11 +395,24 @@ const isMicDisabled = computed(() =>
       </div>
     </div>
 
-    <!-- Text Input Mode (When keyboard icon clicked) -->
-    <div v-else class="w-full max-w-xl mx-auto flex items-center space-x-2.5 px-4">
+    <!-- Text Input Mode (When keyboard icon clicked).
+         Mirrors the voice footer: destination-labeled switch button, status
+         line, send action, settings — so texting never feels like a dead end. -->
+    <div v-else class="w-full max-w-[700px] mx-auto flex flex-col items-center px-4">
+      <p
+        id="textModeStatus"
+        class="min-h-[20px] text-xs sm:text-sm font-semibold transition-colors"
+        :class="isAiSpeaking ? 'text-sky-700' : isThinking ? 'text-amber-600' : 'text-transparent'"
+        role="status"
+        aria-live="polite"
+      >
+        {{ textModeStatus }}
+      </p>
+      <div class="w-full flex items-center space-x-2.5">
+      <div class="flex flex-col items-center gap-1 shrink-0">
       <button
         type="button"
-        class="w-11 h-11 rounded-full border border-border bg-white text-coral hover:bg-slate-50 flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"
         title="Switch back to voice"
         aria-label="Switch back to voice"
         @click="toggleKeyboardMode"
@@ -401,20 +423,22 @@ const isMicDisabled = computed(() =>
           <line x1="12" x2="12" y1="19" y2="22"></line>
         </svg>
       </button>
+      <span class="text-xs text-ink-muted font-medium">Talk</span>
+      </div>
 
       <input
         id="messageInput"
         v-model="draft"
         type="text"
         placeholder="Type your response here..."
-        class="flex-1 bg-white border border-border rounded-full py-2.5 px-4 text-sm text-ink placeholder-ink-muted focus:outline-none focus:ring-2 focus:ring-coral/30 focus:border-coral transition shadow-2xs"
+        class="flex-1 min-w-0 bg-white border border-border rounded-full py-2.5 px-4 text-sm text-ink placeholder-ink-muted focus:outline-none focus:ring-2 focus:ring-coral/30 focus:border-coral transition shadow-2xs"
         @keydown.enter="send"
       />
 
       <button
         id="sendBtn"
         type="button"
-        class="w-11 h-11 rounded-full bg-coral hover:bg-[#ff5538] text-white flex items-center justify-center transition shadow-xs cursor-pointer disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-coral/40"
+        class="shrink-0 w-11 h-11 rounded-full bg-coral hover:bg-[#ff5538] text-white flex items-center justify-center transition shadow-xs cursor-pointer disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-coral/40"
         :disabled="!draft.trim() || props.disabled"
         aria-label="Send message"
         @click="send"
@@ -426,6 +450,7 @@ const isMicDisabled = computed(() =>
       </button>
 
       <!-- Settings button in text mode -->
+      <div class="flex flex-col items-center gap-1 shrink-0">
       <button
         id="textSettingsBtn"
         type="button"
@@ -448,6 +473,9 @@ const isMicDisabled = computed(() =>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
       </button>
+      <span class="text-xs text-ink-muted font-medium">Settings</span>
+      </div>
+      </div>
     </div>
   </div>
 </template>

@@ -77,7 +77,7 @@ const en: Messages = {
 
   // --- Speech mode (Settings) --------------------------------------------
   'micMode.open_mic': 'Hands-free: just speak. The turn ends on its own after a pause.',
-  'micMode.push_to_talk': 'Hold the mic (or Space) while you speak, release to send.',
+  'micMode.push_to_talk': 'Hold to talk on your terms — you decide when Kai listens.',
   'micMode.text': 'Type your replies instead of speaking.',
 
   // --- Error states (offline / server / not-found) ------------------------
@@ -225,7 +225,9 @@ const en: Messages = {
   'settings.saved': 'Saved.',
   'settings.apiKey': 'Your Gemini key',
   'settings.signOut': 'Sign out',
-  'practiceSetup.settingsNote': 'API key and level live in Settings.',
+  'settings.dangerZone': 'Danger zone',
+  'settings.dangerNote': 'Deleting your account permanently removes your profile, preferences, and saved data. This cannot be undone.',
+  'practiceSetup.settingsNote': 'API key, level, tutor & voice live in Settings.',
   'practiceSetup.openSettings': 'Open Settings',
 
   // --- Corrections sync (per-user localStorage migration + pending) -------

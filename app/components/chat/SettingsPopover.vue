@@ -12,7 +12,6 @@ import {
 } from '~/utils/authStorage'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
-import ApiKeyPanel from '~/components/settings/ApiKeyPanel.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -30,6 +29,9 @@ const emit = defineEmits<{
   (e: 'open-saved'): void
 }>()
 
+// Profile models (level, persona, voice, language) have no pickers here —
+// they are edited in /settings. The models stay wired so account-switch
+// reinit and the full-object PUT below keep working unchanged.
 const targetLanguage = defineModel<string>('targetLanguage', { default: 'English' })
 const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 const noiseThreshold = defineModel<number>('noiseThreshold', { default: 0.01 })
@@ -120,9 +122,6 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
 })
-
-const selectClass =
-  'bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-medium text-slate-700 text-xs focus:ring-2 focus:ring-blue-500 outline-none'
 
 // --- Bottom-sheet drag to close (same gesture as the Live Notes sheet) --------
 // Drag handle: grabber + header row (touch-none zones). A decisive down flick
@@ -231,13 +230,15 @@ const snapSettingsSheet = () => {
         {{ micModeHelp }}
       </p>
 
-      <!-- Mic mode (gesture): only meaningful for push-to-talk -->
-      <div v-if="!props.minimal && micMode === 'push_to_talk'" class="space-y-1.5">
-        <p class="text-xs font-semibold text-slate-700">Mic mode</p>
+      <!-- Talk gesture: a sub-option of push-to-talk only (hold vs tap).
+           Named "gesture", not "mic mode", so it cannot be mistaken for the
+           input-channel picker above. -->
+      <div v-if="!props.minimal && micMode === 'push_to_talk'" class="space-y-1.5 ml-1 border-l-2 border-slate-200 pl-3">
+        <p class="text-xs font-semibold text-slate-700">Talk gesture</p>
         <div
           class="w-full bg-slate-200/80 p-1 rounded-2xl flex items-center space-x-1 text-xs font-semibold"
           role="radiogroup"
-          aria-label="Mic mode"
+          aria-label="Talk gesture"
         >
           <button
             id="talkHoldBtn"
@@ -283,10 +284,9 @@ const snapSettingsSheet = () => {
         </p>
       </div>
 
-      <!-- BYOK key + Level live in /settings (single home for account-level
-           config). Minimal (welcome) mode links there instead of duplicating
-           the panels, so the keyless tap still has a one-tap fix. -->
-      <ApiKeyPanel v-if="!props.minimal" />
+      <!-- Profile items (key, level, persona, voice) live only in /settings.
+           Minimal (welcome) mode links there so the keyless tap still has a
+           one-tap fix. -->
       <NuxtLink
         v-if="props.minimal"
         id="practiceSetupSettingsLink"
@@ -394,100 +394,6 @@ const snapSettingsSheet = () => {
       </div>
 
       <div v-if="!props.minimal" class="border-t border-slate-100"></div>
-      <p v-if="!props.minimal" class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Next call</p>
-      <p v-if="props.disabled" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-        Call in progress — changes apply to your next call.
-      </p>
-      <!-- AI Tutor Persona (wired, next-call-only, hidden on welcome) -->
-      <div v-if="!props.minimal" class="flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div class="p-2 bg-blue-50 text-blue-600 rounded-lg">
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-          </div>
-          <div>
-            <p class="font-medium text-slate-700">AI Tutor</p>
-            <p class="text-xs text-slate-500">Choose persona · next call</p>
-          </div>
-        </div>
-        <select v-model="persona" :class="[selectClass, { 'opacity-50': props.disabled }]" :disabled="props.disabled" title="Applies on next call">
-          <option v-for="p in PERSONAS" :key="p" :value="p">{{ p }}</option>
-        </select>
-      </div>
-
-
-      <!-- Difficulty (full mode only: Level lives in /settings) -->
-      <div v-if="!props.minimal" class="flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M18 20V10"></path>
-              <path d="M12 20V4"></path>
-              <path d="M6 20v-6"></path>
-            </svg>
-          </div>
-          <div>
-            <p class="font-medium text-slate-700">Difficulty</p>
-            <p class="text-xs text-slate-500">Target proficiency · next call</p>
-          </div>
-        </div>
-        <select
-          v-model="userLevel"
-          :class="[selectClass, { 'opacity-50': props.disabled }]"
-          :disabled="props.disabled"
-          title="Applies on next call"
-        >
-          <option value="Beginner">Beginner (A1 - A2)</option>
-          <option value="Intermediate">Intermediate (B1 - B2)</option>
-          <option value="Advanced">Advanced (C1 - C2)</option>
-        </select>
-      </div>
-
-      <!-- Voice (wired, next-call-only; Gemini Live prebuilt voices, hidden on welcome) -->
-      <div v-if="!props.minimal" class="flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-          <div class="p-2 bg-teal-50 text-teal-600 rounded-lg">
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-              <line x1="12" x2="12" y1="19" y2="22"></line>
-            </svg>
-          </div>
-          <div>
-            <p class="font-medium text-slate-700">Voice</p>
-            <p class="text-xs text-slate-500">Gemini voice · next call</p>
-          </div>
-        </div>
-        <select v-model="voice" :class="[selectClass, { 'opacity-50': props.disabled }]" :disabled="props.disabled" title="Applies on next call">
-          <option v-for="v in GEMINI_VOICES" :key="v" :value="v">{{ v }}</option>
-        </select>
-      </div>
 
       <!-- Saved Corrections Action -->
       <div class="pt-3 border-t border-slate-100">

@@ -8,17 +8,23 @@ import { registerNuxtResolver } from './helpers/nuxt-resolver.mjs'
 
 registerNuxtResolver()
 
-test('TopNav has a Delete account control that calls deleteAccount behind a confirmation', () => {
-  const code = readFileSync('app/components/chat/TopNav.vue', 'utf8')
-  assert.match(code, /id="deleteAccountBtn"/, 'TopNav must expose a Delete account control')
-  assert.match(code, /Delete account/i, 'the control must be labelled for the destructive action')
-  assert.match(code, /openDeleteAccount/, 'the control must open the confirmation, not delete directly')
-  assert.match(code, /role="alertdialog"/, 'the confirmation must be an accessible dialog')
-  assert.match(code, /auth\.deleteAccount\(/, 'the confirmed action must call deleteAccount')
-  assert.match(code, /hasPassword/, 'the password field must be gated on the account type')
-  assert.match(code, /type="password"/, 'a password account must be asked for its password')
-  assert.match(code, /showDeleteAccount/, 'the dialog must be driven by the auth view state')
-  assert.match(code, /from '~\/utils\/i18n'/, 'delete copy must come from the i18n catalogue')
+test('Settings page owns the Delete account control behind a confirmation', () => {
+  const page = readFileSync('app/pages/settings.vue', 'utf8')
+  assert.match(page, /id="deleteAccountBtn"/, 'Settings must expose a Delete account control')
+  assert.match(page, /Delete account/i, 'the control must be labelled for the destructive action')
+  assert.match(page, /openDeleteAccount/, 'the control must open the confirmation, not delete directly')
+  assert.match(page, /role="alertdialog"/, 'the confirmation must be an accessible dialog')
+  assert.match(page, /auth\.deleteAccount\(/, 'the confirmed action must call deleteAccount')
+  assert.match(page, /hasPassword/, 'the password field must be gated on the account type')
+  assert.match(page, /type="password"/, 'a password account must be asked for its password')
+  assert.match(page, /showDeleteAccount/, 'the dialog must be driven by the auth view state')
+  assert.match(page, /from '~\/utils\/i18n'/, 'delete copy must come from the i18n catalogue')
+})
+
+test('the chat header never exposes account deletion', () => {
+  const nav = readFileSync('app/components/chat/TopNav.vue', 'utf8')
+  assert.doesNotMatch(nav, /deleteAccount/i, 'TopNav must not reference account deletion at all')
+  assert.doesNotMatch(nav, /showDeleteAccount/, 'the delete dialog must not live in the chat header')
 })
 
 test('view=delete-account hint opens the delete view and is stripped from the URL', async () => {

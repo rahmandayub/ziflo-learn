@@ -75,10 +75,32 @@ const changePassword = async () => {
 // downgrade a user whose preferences land after setup — and "Save" would then
 // write the wrong level.
 const levelDraft = ref('')
+const personaDraft = ref('')
+const voiceDraft = ref('')
+const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
+const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
 const level = computed({
   get: () => levelDraft.value || (auth.preferences.value.level as string) || 'Intermediate',
   set: (value: string) => {
     levelDraft.value = value
+  },
+})
+const persona = computed({
+  get: () => {
+    const p = personaDraft.value || (auth.preferences.value.persona as string) || 'Kai'
+    return (PERSONAS as readonly string[]).includes(p) ? p : 'Kai'
+  },
+  set: (value: string) => {
+    personaDraft.value = value
+  },
+})
+const voice = computed({
+  get: () => {
+    const v = voiceDraft.value || (auth.preferences.value.voice as string) || 'Aoede'
+    return (GEMINI_VOICES as readonly string[]).includes(v) ? v : 'Aoede'
+  },
+  set: (value: string) => {
+    voiceDraft.value = value
   },
 })
 const profileState = ref<'' | 'saving' | 'saved' | 'failed'>('')
@@ -89,8 +111,8 @@ const saveProfile = async () => {
   const ok = await auth.updatePreferences({
     target_language: (auth.preferences.value.target_language as string) ?? 'English',
     level: level.value,
-    voice: (auth.preferences.value.voice as string) ?? 'Aoede',
-    persona: (auth.preferences.value.persona as string) ?? 'Kai',
+    voice: voice.value,
+    persona: persona.value,
     style_suggestions: auth.preferences.value.style_suggestions === true,
   })
   profileState.value = ok ? 'saved' : 'failed'
@@ -105,6 +127,20 @@ const signOut = async () => {
   await auth.logout()
   navigateTo('/signin')
 }
+
+// Destructive account deletion lives here — and only here. It is always
+// behind a clear confirmation: the post-Google-callback `view=delete-account`
+// hint and the re-auth resume flow land on this page so the dialog resumes.
+const deleting = ref(false)
+const deletePassword = ref('')
+const confirmDelete = async () => {
+  if (deleting.value) return
+  deleting.value = true
+  await auth.deleteAccount(deletePassword.value)
+  deletePassword.value = ''
+  deleting.value = false
+}
+const cancelDelete = () => auth.closeDeleteAccount()
 </script>
 
 <template>
@@ -198,6 +234,24 @@ const signOut = async () => {
               <option value="Advanced">Advanced (C1 - C2)</option>
             </select>
           </label>
+          <label class="block">
+            <span class="text-sm font-medium">AI Tutor</span>
+            <select
+              v-model="persona"
+              class="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-coral/40"
+            >
+              <option v-for="p in PERSONAS" :key="p" :value="p">{{ p }}</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-sm font-medium">Voice</span>
+            <select
+              v-model="voice"
+              class="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-coral/40"
+            >
+              <option v-for="v in GEMINI_VOICES" :key="v" :value="v">{{ v }}</option>
+            </select>
+          </label>
           <div class="text-sm">
             <span class="font-medium">{{ t('settings.targetLanguage') }}</span>
             <p class="text-ink-muted">{{ auth.preferences.value.target_language ?? 'English' }} — {{ t('settings.languageOnly') }}</p>
@@ -223,8 +277,95 @@ const signOut = async () => {
         </div>
       </section>
 
+      <!-- Danger zone: the only place account deletion lives. -->
+      <section class="rounded-2xl border border-rose-200 bg-white p-5 shadow-2xs">
+        <h2 class="text-lg font-medium text-rose-700">{{ t('settings.dangerZone') }}</h2>
+        <p class="mt-1 text-sm text-ink-muted">{{ t('settings.dangerNote') }}</p>
+        <div class="mt-3">
+          <button
+            id="deleteAccountBtn"
+            type="button"
+            class="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-60"
+            :disabled="deleting"
+            @click="auth.openDeleteAccount()"
+          >
+            {{ t('auth.deleteAccount') }}
+          </button>
+        </div>
+      </section>
+
       <div class="flex justify-end">
         <button type="button" class="text-sm text-ink-muted underline" @click="signOut">{{ t('settings.signOut') }}</button>
+      </div>
+    </div>
+
+    <!-- Delete account: opened by the Danger Zone control or the callback
+         hint. The composable clears both the session and this view on success
+         or reauth_required; a failed delete stays here with its error. -->
+    <div
+      v-if="auth.showDeleteAccount.value"
+      class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirmDeleteTitle"
+      aria-describedby="confirmDeleteDesc"
+      @click="cancelDelete"
+    >
+      <div
+        class="bg-surface rounded-2xl border border-border p-6 max-w-sm w-full shadow-2xl space-y-4"
+        @click.stop
+      >
+        <div class="flex items-center gap-3 text-rose-700">
+          <div class="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18"></path>
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <line x1="10" y1="11" x2="10" y2="17"></line>
+              <line x1="14" y1="11" x2="14" y2="17"></line>
+            </svg>
+          </div>
+          <h3 id="confirmDeleteTitle" class="text-base font-bold text-ink">{{ t('auth.deleteConfirmTitle') }}</h3>
+        </div>
+
+        <p id="confirmDeleteDesc" class="text-sm text-ink/75 leading-relaxed">
+          {{ t('auth.deleteConfirmBody') }}
+        </p>
+
+        <!-- Password accounts re-confirm inline; Google-only accounts keep the
+             fresh-login-only path and never see this field. -->
+        <label v-if="auth.hasPassword.value" for="deletePassword" class="block space-y-1.5">
+          <span class="text-xs font-semibold text-slate-700">{{ t('auth.passwordLabel') }}</span>
+          <input
+            id="deletePassword"
+            v-model="deletePassword"
+            type="password"
+            autocomplete="current-password"
+            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-700 focus:ring-2 focus:ring-rose-400 outline-none"
+          />
+          <span class="block text-xs text-slate-500">{{ t('auth.deletePasswordHint') }}</span>
+        </label>
+
+        <p v-if="auth.error.value" role="alert" class="text-xs text-rose-600">{{ auth.error.value }}</p>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-full border border-border text-sm font-semibold text-ink hover:bg-surface-soft transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-slate-300"
+            @click="cancelDelete"
+          >
+            {{ t('auth.deleteCancel') }}
+          </button>
+          <button
+            id="confirmDeleteBtn"
+            type="button"
+            :disabled="deleting"
+            class="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:opacity-60"
+            @click="confirmDelete"
+          >
+            {{ deleting ? t('auth.deleting') : t('auth.deleteConfirm') }}
+          </button>
+        </div>
       </div>
     </div>
   </div>

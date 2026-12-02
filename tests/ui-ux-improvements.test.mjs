@@ -103,11 +103,13 @@ test('Mobile chat header collapses rare actions into a kebab menu', () => {
   assert.match(nav, /id="navMenuBtn"/, 'TopNav must expose a mobile overflow button')
   assert.match(nav, /id="navMenuBtn"[\s\S]{0,300}md:hidden/, 'overflow button must be mobile-only')
 
-  // Rare/destructive bar buttons hide below md and reappear inside the menu.
-  for (const id of ['deleteAccountBtn', 'settingsLink', 'logoutBtn']) {
+  // Rare bar buttons hide below md and reappear inside the menu. Account
+  // deletion is not among them: it lives only in /settings (Danger Zone).
+  for (const id of ['settingsLink', 'logoutBtn']) {
     assert.match(nav, new RegExp(`id="${id}"[\\s\\S]{0,300}hidden md:`), `${id} must hide from the bar on mobile`)
   }
-  for (const id of ['menuSavedBtn', 'menuSettingsLink', 'menuLogoutBtn', 'menuDeleteAccountBtn']) {
+  assert.doesNotMatch(nav, /deleteAccount/i, 'the chat header must not expose account deletion')
+  for (const id of ['menuSavedBtn', 'menuSettingsLink', 'menuLogoutBtn']) {
     assert.match(nav, new RegExp(`id="${id}"`), `overflow menu must contain ${id}`)
   }
 
@@ -130,6 +132,44 @@ test('Backend Gemini Live prompt keeps code-switching handling language-neutral'
   assert.match(clientContent, /Code-switching/, 'Prompt must contain code-switching instructions')
   assert.match(clientContent, /In English you could say/, 'Prompt must suggest English equivalent template')
   assert.doesNotMatch(clientContent, /Indonesian/, 'Prompt must not single out one native language')
+})
+
+test('Session settings hold behavior only; profile pickers live in /settings', () => {
+  const popover = readFileSync('app/components/chat/SettingsPopover.vue', 'utf8')
+
+  // Behavior controls stay: mic mode, talk trigger, interruption, mute,
+  // sensitivity, style suggestions, saved shortcut.
+  for (const id of ['talkHoldBtn', 'talkTapBtn', 'styleToggle', 'muteToggle', 'popoverSavedBtn']) {
+    assert.match(popover, new RegExp(`id="${id}"`), `session settings must keep ${id}`)
+  }
+  assert.match(popover, /InterruptToggle/, 'session settings must keep the interruption toggle')
+  assert.match(popover, /aria-label="Mic sensitivity"/, 'session settings must keep mic sensitivity')
+
+  // Profile items are gone from every mode: key, level, persona, voice.
+  assert.doesNotMatch(popover, /ApiKeyPanel/, 'no API key panel in session settings')
+  assert.doesNotMatch(popover, /v-model="userLevel"/, 'no level picker in session settings')
+  assert.doesNotMatch(popover, /v-model="persona"/, 'no persona picker in session settings')
+  assert.doesNotMatch(popover, /v-model="voice"/, 'no voice picker in session settings')
+
+  // ...and editable in the settings learning profile instead.
+  const settings = readFileSync('app/pages/settings.vue', 'utf8')
+  assert.match(settings, /v-model="level"/, '/settings must edit the level')
+  assert.match(settings, /v-model="persona"/, '/settings must edit the persona')
+  assert.match(settings, /v-model="voice"/, '/settings must edit the voice')
+})
+
+test('Text mode footer mirrors voice mode: status, neutral switch, labels', () => {
+  const bar = readFileSync('app/components/chat/InputBar.vue', 'utf8')
+
+  // State feedback: typing must not go blind while Kai speaks or thinks.
+  assert.match(bar, /id="textModeStatus"/, 'text mode must expose a status line')
+  assert.match(bar, /textModeStatus/, 'status line must be reactive')
+  assert.match(bar, /Kai is speaking/, 'text status must cover Kai speaking')
+  assert.match(bar, /role="status"/, 'text status must be announced')
+
+  // The voice switch must not impersonate a hot mic: neutral ink, not coral.
+  assert.doesNotMatch(bar, /bg-white text-coral/, 'no coral mic button in text mode')
+  assert.match(bar, /aria-label="Switch back to voice"/, 'voice switch keeps its accessible name')
 })
 
 test('Desktop side panel and ChatPage responsive shells exist', () => {

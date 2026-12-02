@@ -52,3 +52,10 @@ test('leaving the app page preserves the call, auth loss still hangs up', () => 
   const session = readFileSync('app/composables/useLiveSession.ts', 'utf8')
   assert.match(session, /useAuth\(\)\.state\.value[\s\S]{0,120}endCall\(\)/, 'the live session must hang up when auth leaves ready')
 })
+
+test('a pending delete view hands over to settings', () => {
+  // The delete dialog lives in /settings now, so a re-auth resume that lands
+  // on /app must forward instead of stranding a silent flag on the chat.
+  const code = readFileSync('app/pages/app.vue', 'utf8')
+  assert.match(code, /showDeleteAccount[\s\S]{0,160}navigateTo\(['"]\/settings['"]\)/, 'a reopened delete view must land on the settings page')
+})

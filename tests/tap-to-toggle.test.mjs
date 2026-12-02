@@ -283,12 +283,13 @@ test('InputBar: tap mode only disables the mic when interruption is off', () => 
   )
 })
 
-test('SettingsPopover: Mic mode row with both gestures and a tooltip', () => {
+test('SettingsPopover: talk-gesture row with both gestures and a tooltip', () => {
   const code = settings()
   assert.match(code, /defineModel<TalkTrigger>\('talkTrigger'/, 'gesture is a v-model')
   assert.match(code, /id="talkHoldBtn"/, 'hold option')
   assert.match(code, /id="talkTapBtn"/, 'tap option')
-  assert.match(code, /role="radiogroup"\s*\n\s*aria-label="Mic mode"|aria-label="Mic mode"/, 'grouped as a radio group')
+  assert.match(code, /aria-label="Talk gesture"/, 'grouped as a radio group distinct from the mic-mode picker')
+  assert.doesNotMatch(code, /aria-label="Mic mode"/, 'gesture group must not reuse the mic-mode name')
   assert.match(code, /Hold to talk/, 'hold label')
   assert.match(code, /Tap to talk/, 'tap label')
   assert.match(code, /title="Tap once to start, tap again to send/, 'shortcut explained in a tooltip')

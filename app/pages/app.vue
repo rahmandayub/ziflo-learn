@@ -182,6 +182,14 @@ watch(() => auth.state.value, (s, prev) => {
     if (prev === 'ready' && s !== 'ready') endCall();
 });
 
+// The delete-account view lives in /settings (Danger Zone). A re-auth flow
+// (stale session at delete time) reopens it on the next login, which lands on
+// /app — hand over immediately so the pending dialog actually resumes instead
+// of stranding a silent flag on the chat shell.
+watch(() => auth.showDeleteAccount.value, (v) => {
+    if (v) navigateTo('/settings');
+}, { immediate: true });
+
 // Reset confirm: end the live call, clear history back to the idle system
 // greeting, zero the timer, close Focus + the modal. No auto-restart.
 const confirmReset = () => {

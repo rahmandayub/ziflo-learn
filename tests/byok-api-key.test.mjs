@@ -10,26 +10,22 @@ const panel = () => readFileSync('app/components/settings/ApiKeyPanel.vue', 'utf
 const popover = () => readFileSync('app/components/chat/SettingsPopover.vue', 'utf8')
 const i18n = () => readFileSync('app/utils/i18n.ts', 'utf8')
 
-test('the key panel is mounted in the live settings popover', () => {
-  assert.match(popover(), /ApiKeyPanel/, 'settings must render the key panel')
-  assert.match(popover(), /<ApiKeyPanel/, 'the panel must be in the template')
+test('the key panel is not in the session popover at all', () => {
+  assert.doesNotMatch(popover(), /ApiKeyPanel/, 'session settings must not render the key panel')
+  assert.doesNotMatch(popover(), /<ApiKeyPanel/, 'no key panel markup in any mode')
 })
 
-test('the key panel lives in full settings mode, minimal links to /settings', () => {
+test('the key panel lives only in /settings, minimal links there', () => {
   // API key config has a single home (/settings). The welcome "Practice setup"
-  // (minimal) modal must not duplicate the panel — instead it links there, so
-  // the keyless tap still has a one-tap fix without a dead end.
-  assert.match(
-    popover(),
-    /<ApiKeyPanel[^>]*v-if="!props\.minimal"/,
-    'the key panel must be gated to full (in-call) mode'
-  )
-  assert.match(popover(), /<ApiKeyPanel/, 'the panel must stay in the template')
+  // (minimal) modal links there, so the keyless tap still has a one-tap fix
+  // without a dead end.
   assert.match(
     popover(),
     /id="practiceSetupSettingsLink"[^>]*to="\/settings"|to="\/settings"[^>]*id="practiceSetupSettingsLink"/,
     'minimal mode must link to /settings'
   )
+  const settings = readFileSync('app/pages/settings.vue', 'utf8')
+  assert.match(settings, /<ApiKeyPanel/, '/settings must host the key panel')
 })
 
 test('the panel posts to /me/api-key and clears the plaintext after save', () => {
