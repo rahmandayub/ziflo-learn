@@ -10,8 +10,9 @@ package main
 //
 // The route table is registered first and matched first: /auth/*, /me/*,
 // /ws/live, /health, /ready and /metrics always win over a static file of the
-// same name. Everything else falls through to a file, or to index.html so a
-// client-side route works on a hard refresh.
+// same name. Everything else falls through to a file, to the prerendered shell
+// for that route, or to the SPA fallback so a client-side route works on a hard
+// refresh.
 
 import (
 	"log"
@@ -30,6 +31,13 @@ func staticHandler(dir string) (http.HandlerFunc, error) {
 		return nil, err
 	}
 	index := filepath.Join(abs, "index.html")
+	// `nuxt generate` emits 200.html as the SPA fallback: it carries no route
+	// payload, so an unknown path renders the router's 404 instead of hydrating
+	// as "/" and rewriting the address bar. Older/dev builds may not have it.
+	spaFallback := filepath.Join(abs, "200.html")
+	if info, err := os.Stat(spaFallback); err != nil || info.IsDir() {
+		spaFallback = index
+	}
 	fs := http.FileServer(http.Dir(abs))
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -47,19 +55,43 @@ func staticHandler(dir string) (http.HandlerFunc, error) {
 			http.NotFound(w, r)
 			return
 		}
-		if info, err := os.Stat(full); err != nil || info.IsDir() {
-			// SPA route (or a missing asset): send the shell, but never for a
-			// path that looks like a file request — a missing .png must 404,
-			// not return HTML that the browser then fails to decode.
+		info, statErr := os.Stat(full)
+		// A prerendered route is a directory holding its own index.html
+		// (signin/index.html, app/index.html). Serving the ROOT shell for those
+		// paths hands the browser the payload for "/", and Nuxt hydration then
+		// rewrites the address bar to "/" — every hard load of a deep link
+		// landed on the landing page.
+		if statErr == nil && info.IsDir() {
+			if routeShell, ok := routeIndexFor(full); ok {
+				serveIndex(w, r, routeShell)
+				return
+			}
+		}
+		if statErr != nil || info.IsDir() {
+			// SPA route (or a missing asset): send the fallback shell, but never
+			// for a path that looks like a file request — a missing .png must
+			// 404, not return HTML that the browser then fails to decode.
 			if strings.Contains(path.Base(clean), ".") {
 				http.NotFound(w, r)
 				return
 			}
-			serveIndex(w, r, index)
+			serveIndex(w, r, spaFallback)
 			return
 		}
 		fs.ServeHTTP(w, r)
 	}, nil
+}
+
+// routeIndexFor reports the prerendered shell inside a route directory, if the
+// build emitted one. A missing or unreadable index.html means the route has no
+// shell of its own, and the caller falls back to the shared SPA shell.
+func routeIndexFor(dir string) (string, bool) {
+	shell := filepath.Join(dir, "index.html")
+	info, err := os.Stat(shell)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return shell, true
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request, index string) {

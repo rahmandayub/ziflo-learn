@@ -131,3 +131,65 @@ func TestAPIWinsOverStatic(t *testing.T) {
 		t.Fatalf("/app = %q, want the SPA shell", rr.Body.String())
 	}
 }
+
+// A `nuxt generate` build emits one shell per route (signin/index.html,
+// app/index.html). Serving the ROOT shell for those paths handed the browser
+// the payload for "/", so Nuxt hydration rewrote the address bar to "/" and
+// every hard load of a deep link landed on the marketing page.
+func staticRouteFixture(t *testing.T) string {
+	t.Helper()
+	dir := staticFixture(t)
+	write := func(rel, body string) {
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	write("signin/index.html", "<!doctype html><title>ziflo-signin</title>")
+	write("app/index.html", "<!doctype html><title>ziflo-app</title>")
+	write("200.html", "<!doctype html><title>ziflo-spa-fallback</title>")
+	return dir
+}
+
+func TestStaticPrerenderedRouteServesItsOwnShell(t *testing.T) {
+	dir := staticRouteFixture(t)
+	cases := map[string]string{
+		"/signin":  "ziflo-signin",
+		"/signin/": "ziflo-signin",
+		"/app":     "ziflo-app",
+	}
+	for target, want := range cases {
+		rr := serveStatic(t, dir, target)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s = %d, want 200", target, rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), want) {
+			t.Fatalf("%s served the wrong document: %q", target, rr.Body.String())
+		}
+		if strings.Contains(rr.Body.String(), "ziflo-shell") {
+			t.Fatalf("%s fell back to the root shell", target)
+		}
+		if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("%s Cache-Control = %q, want no-cache", target, cc)
+		}
+	}
+}
+
+func TestStaticUnknownRouteUsesSPAFallback(t *testing.T) {
+	dir := staticRouteFixture(t)
+	rr := serveStatic(t, dir, "/no-such-page")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "ziflo-spa-fallback") {
+		t.Fatalf("/no-such-page = %d %q, want the 200.html fallback", rr.Code, rr.Body.String())
+	}
+}
+
+func TestStaticUnknownRouteWithoutFallbackUsesRootShell(t *testing.T) {
+	dir := staticFixture(t) // no 200.html
+	rr := serveStatic(t, dir, "/no-such-page")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "ziflo-shell") {
+		t.Fatalf("/no-such-page = %d %q, want the root shell", rr.Code, rr.Body.String())
+	}
+}
