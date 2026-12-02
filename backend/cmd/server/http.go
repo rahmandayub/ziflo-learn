@@ -12,6 +12,7 @@ import (
 	"ziflo/backend/internal/auth"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/gemini"
+	"ziflo/backend/internal/mail"
 	"ziflo/backend/internal/obs"
 )
 
@@ -56,6 +57,10 @@ type appDeps struct {
 	// configured (dev without BYOK): the key routes then answer 503 and the WS
 	// gate falls back to the platform key, if one exists.
 	secretBox *auth.SecretBox
+	// mailer sends the email-verification link; nil means verification is off
+	// (no SMTP configured) and accounts simply stay unverified. Handlers must
+	// treat nil as "feature unavailable", never as an error to log per request.
+	mailer mail.Sender
 	// dialServe runs the provider leg for one admitted call and blocks until
 	// the call ends; a returned error means the call never connected (refund
 	// path). Nil selects defaultDialServe (sess.Start, whose non-nil return
@@ -78,6 +83,11 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("POST /auth/register", csrfGuard(http.HandlerFunc(d.handleRegister)))
 	mux.Handle("POST /auth/login", csrfGuard(http.HandlerFunc(d.handleLogin)))
 	mux.Handle("POST /auth/logout", csrfGuard(d.requireSession(d.handleLogout)))
+	// The verification link is opened from a mail client, so it is a plain GET
+	// with no CSRF guard: the token is the capability, and there is no session
+	// to ride on. Resending needs a session because it spends a mail budget.
+	mux.Handle("GET /auth/verify-email", http.HandlerFunc(d.handleVerifyEmail))
+	mux.Handle("POST /auth/verify-email/resend", csrfGuard(d.requireSession(d.handleResendVerification)))
 	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
 	mux.Handle("GET /me/preferences", d.requireSession(d.handleGetPreferences))
 	mux.Handle("PUT /me/preferences", csrfGuard(d.requireSession(d.handlePutPreferences)))

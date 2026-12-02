@@ -18,6 +18,7 @@ import (
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/db"
 	"ziflo/backend/internal/gemini"
+	"ziflo/backend/internal/mail"
 	"ziflo/backend/internal/obs"
 	"ziflo/backend/migrations"
 )
@@ -61,6 +62,25 @@ func newAppDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 			V2MaxConcurrent:  v2MaxConcurrent,
 		}),
 	}
+	// Email verification: a mailer exists only when SMTP is fully configured.
+	// Construction is side-effect free (no dial), so building deps never blocks
+	// startup on the mail host.
+	if cfg.MailerConfigured() {
+		sender, err := mail.NewSMTP(mail.SMTPConfig{
+			Addr:        cfg.SMTPAddr,
+			Username:    cfg.SMTPUsername,
+			Password:    cfg.SMTPPassword,
+			From:        cfg.SMTPFrom,
+			ImplicitTLS: cfg.SMTPImplicitTLS,
+		})
+		if err != nil {
+			log.Printf("[MAIL] verification disabled, unusable SMTP config: %v", err)
+		} else {
+			deps.mailer = sender
+			log.Printf("[MAIL] verification email enabled via %s", obs.SanitizeField(cfg.SMTPAddr, 80))
+		}
+	}
+
 	// A malformed KEK already failed config.Validate; a nil box here (dev with
 	// no KEK) leaves the BYOK routes answering 503.
 	if box, err := auth.NewSecretBox(cfg.KeyEncryptionKey); err == nil {

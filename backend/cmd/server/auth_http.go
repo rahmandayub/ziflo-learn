@@ -122,11 +122,14 @@ type mePreferencesJSON struct {
 }
 
 type meResponse struct {
-	User                meUserJSON        `json:"user"`
-	Preferences         mePreferencesJSON `json:"preferences"`
-	HasGoogle           bool              `json:"hasGoogle"`
-	HasPassword         bool              `json:"hasPassword"`
-	CorrectionsMigrated bool              `json:"correctionsMigrated"`
+	User        meUserJSON        `json:"user"`
+	Preferences mePreferencesJSON `json:"preferences"`
+	HasGoogle   bool              `json:"hasGoogle"`
+	HasPassword bool              `json:"hasPassword"`
+	// EmailVerified drives the "confirm your email" banner and, with a mailer
+	// configured, the call gate.
+	EmailVerified       bool `json:"email_verified"`
+	CorrectionsMigrated bool `json:"correctionsMigrated"`
 	// HasAPIKey gates the call button in the browser: pure BYOK means a call
 	// cannot start without a stored key, so the client must know before it
 	// dials. The key itself is never part of this payload.
@@ -152,6 +155,7 @@ func (d *appDeps) mePayload(ctx context.Context, user *auth.User) (*meResponse, 
 	out := &meResponse{
 		HasGoogle:           user.HasGoogle,
 		HasPassword:         user.HasPassword,
+		EmailVerified:       user.EmailVerified,
 		CorrectionsMigrated: migrated,
 		HasAPIKey:           keyMeta.HasKey,
 	}
@@ -238,6 +242,9 @@ func (d *appDeps) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.finishAuth(w, r, user, http.StatusCreated)
+	// After the response: the user must not wait on the mail server, and a
+	// failed send is recoverable through the resend endpoint.
+	d.sendVerificationEmailAsync(user)
 }
 
 func (d *appDeps) handleLogin(w http.ResponseWriter, r *http.Request) {

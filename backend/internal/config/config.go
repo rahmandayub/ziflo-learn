@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -142,6 +143,16 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+	// --- Email verification -----------------------------------------------
+	// SMTPAddr and SMTPFrom together switch signup verification on. Both empty
+	// means off (dev, tests): accounts stay unverified and nothing is sent.
+	// Setting one without the other refuses startup, because a half-configured
+	// mailer silently stops verification for every new user.
+	SMTPAddr        string
+	SMTPUsername    string
+	SMTPPassword    string
+	SMTPFrom        string
+	SMTPImplicitTLS bool
 	// DailyCallsPerUser caps started calls per user per UTC day (default 50).
 	DailyCallsPerUser int
 	// MaxCallSeconds caps one call duration, enforced server-side by closing
@@ -274,6 +285,11 @@ func LoadConfig() *Config {
 		GoogleClientID:       strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:   strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_CLIENT_SECRET")),
 		GoogleRedirectURL:    strings.TrimSpace(os.Getenv("ZIFLO_GOOGLE_REDIRECT_URL")),
+		SMTPAddr:             strings.TrimSpace(os.Getenv("ZIFLO_SMTP_ADDR")),
+		SMTPUsername:         strings.TrimSpace(os.Getenv("ZIFLO_SMTP_USERNAME")),
+		SMTPPassword:         os.Getenv("ZIFLO_SMTP_PASSWORD"),
+		SMTPFrom:             strings.TrimSpace(os.Getenv("ZIFLO_SMTP_FROM")),
+		SMTPImplicitTLS:      smtpImplicitTLS(strings.TrimSpace(os.Getenv("ZIFLO_SMTP_ADDR"))),
 		DailyCallsPerUser:    intEnv("ZIFLO_DAILY_CALLS_PER_USER", 50, 1, 0),
 		MaxCallSeconds:       intEnv("ZIFLO_MAX_CALL_SECONDS", 900, 1, 0),
 		DailyCallMinutes:     intEnv("ZIFLO_DAILY_CALL_MINUTES", 240, 1, 0),
@@ -325,9 +341,55 @@ func (c *Config) TrustedProxies() ([]*net.IPNet, error) {
 // any other value is production and gets every gate below. The unparsable-CIDR
 // check applies in every environment because trusting the wrong network (or
 // silently trusting none) corrupts client-IP based controls either way.
+// smtpImplicitTLS reads ZIFLO_SMTP_TLS and falls back to the port: 465 speaks
+// TLS from the first byte, everything else starts plaintext and upgrades.
+func smtpImplicitTLS(addr string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZIFLO_SMTP_TLS"))) {
+	case "implicit", "tls", "ssl":
+		return true
+	case "starttls", "plain":
+		return false
+	}
+	return strings.HasSuffix(addr, ":465")
+}
+
+// MailerConfigured reports whether signup verification can send mail. Both the
+// endpoint and the sender are required: one without the other is a typo, not a
+// configuration.
+func (c *Config) MailerConfigured() bool {
+	return strings.TrimSpace(c.SMTPAddr) != "" && strings.TrimSpace(c.SMTPFrom) != ""
+}
+
+// PrimaryOrigin is the origin absolute links in email must use. A public https
+// origin wins over the localhost defaults, so a dev config still produces a
+// clickable loopback link instead of an empty one.
+func (c *Config) PrimaryOrigin() string {
+	for _, o := range c.AllowedOrigins {
+		if strings.HasPrefix(o, "https://") && !strings.Contains(o, "localhost") && !strings.Contains(o, "127.0.0.1") {
+			return strings.TrimSuffix(o, "/")
+		}
+	}
+	if len(c.AllowedOrigins) > 0 {
+		return strings.TrimSuffix(c.AllowedOrigins[0], "/")
+	}
+	return ""
+}
+
 func (c *Config) Validate() error {
 	if _, err := c.TrustedProxies(); err != nil {
 		return fmt.Errorf("config: invalid ZIFLO_TRUSTED_PROXY_CIDR: %w", err)
+	}
+	// Email verification is optional, but half of it is always a mistake.
+	if (strings.TrimSpace(c.SMTPAddr) == "") != (strings.TrimSpace(c.SMTPFrom) == "") {
+		return fmt.Errorf("config: ZIFLO_SMTP_ADDR and ZIFLO_SMTP_FROM must be set together")
+	}
+	if c.MailerConfigured() {
+		if _, _, err := net.SplitHostPort(c.SMTPAddr); err != nil {
+			return fmt.Errorf("config: ZIFLO_SMTP_ADDR must be host:port: %w", err)
+		}
+		if _, err := mail.ParseAddress(c.SMTPFrom); err != nil {
+			return fmt.Errorf("config: ZIFLO_SMTP_FROM must be an address: %w", err)
+		}
 	}
 	// The KEK is validated at startup by cmd/server (auth.ValidateKeyEncryptionKey).
 	// config cannot import auth: auth -> session -> config would cycle.

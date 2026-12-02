@@ -30,6 +30,14 @@ var authTestDBSeq atomic.Int64
 // it is unset on CI.
 func authTestSetup(t *testing.T) (*auth.Store, http.Handler) {
 	t.Helper()
+	store := authTestStore(t)
+	return store, newHandler(testCfg(), nil, store)
+}
+
+// authTestStore is authTestSetup without the handler: tests that build their
+// own handler (to inject a mail sender) need the migrated store only.
+func authTestStore(t *testing.T) *auth.Store {
+	t.Helper()
 	dsn := os.Getenv("ZIFLO_TEST_DATABASE_URL")
 	if dsn == "" {
 		if os.Getenv("CI") == "true" {
@@ -77,8 +85,7 @@ func authTestSetup(t *testing.T) (*auth.Store, http.Handler) {
 	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		t.Fatalf("db.Migrate: %v", err)
 	}
-	store := auth.NewStore(pool)
-	return store, newHandler(testCfg(), nil, store)
+	return auth.NewStore(pool)
 }
 
 func doAuthRequest(t *testing.T, h http.Handler, method, path, body string, cookie *http.Cookie, csrf bool) *httptest.ResponseRecorder {

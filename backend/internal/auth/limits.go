@@ -34,13 +34,16 @@ import (
 // ZIFLO_REGISTER_PER_IP_PER_HOUR default so a zero Config (unit tests)
 // behaves like production.
 const (
-	ipLimitPerMin          = 10
-	ipWindow               = time.Minute
-	loginFailLimit         = 5
-	loginFailWindow        = 15 * time.Minute
-	userLimitPerMin        = 10
-	userWindow             = time.Minute
-	registerWindow         = time.Hour
+	ipLimitPerMin   = 10
+	ipWindow        = time.Minute
+	loginFailLimit  = 5
+	loginFailWindow = 15 * time.Minute
+	userLimitPerMin = 10
+	userWindow      = time.Minute
+	registerWindow  = time.Hour
+	// Verification resends are their own budget: one per mail-send, cheap for
+	// the user to hit by accident, expensive for us to repeat.
+	resendLimit            = 3
 	bucketIdleTTL          = time.Hour
 	RegisterPerHourDefault = 3
 )
@@ -67,6 +70,7 @@ type Limiter struct {
 	loginFail     map[string]*bucket
 	register      map[string]*bucket
 	user          map[string]*bucket
+	resend        map[string]*bucket
 	registerLimit int
 	now           func() time.Time
 }
@@ -88,6 +92,7 @@ func NewLimiterWithClock(registerPerHour int, now func() time.Time) *Limiter {
 		loginFail:     make(map[string]*bucket),
 		register:      make(map[string]*bucket),
 		user:          make(map[string]*bucket),
+		resend:        make(map[string]*bucket),
 		registerLimit: registerPerHour,
 		now:           now,
 	}
@@ -97,7 +102,7 @@ func NewLimiterWithClock(registerPerHour int, now func() time.Time) *Limiter {
 // per recently-active source), so a full sweep per operation is cheaper than
 // tracking generations. Call with mu held.
 func (l *Limiter) sweepLocked(now time.Time) {
-	for _, m := range []map[string]*bucket{l.ip, l.loginFail, l.register, l.user} {
+	for _, m := range []map[string]*bucket{l.ip, l.loginFail, l.register, l.user, l.resend} {
 		for k, b := range m {
 			if now.Sub(b.last) > bucketIdleTTL {
 				delete(m, k)
@@ -179,6 +184,17 @@ func (l *Limiter) AllowRegister(ip string) bool {
 	now := l.now()
 	l.sweepLocked(now)
 	return l.takeLocked(l.register, ip, l.registerLimit, registerWindow, now)
+}
+
+// AllowEmailResend reports whether userID may be sent another verification
+// email now (3/hour). Keyed by user, not IP: one mailbox is one budget, and a
+// shared NAT must not lock a household out.
+func (l *Limiter) AllowEmailResend(userID uuid.UUID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.sweepLocked(now)
+	return l.takeLocked(l.resend, userID.String(), resendLimit, registerWindow, now)
 }
 
 // AllowUser reports whether one gated action by userID fits the per-user

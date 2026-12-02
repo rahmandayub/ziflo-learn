@@ -196,6 +196,26 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 
 	call := &wsCall{conn: conn, sess: d.newBrowserSession(conn, r), req: r}
 
+	// Email verification gate, before any slot or quota is touched. It is only
+	// enforced when a mailer is configured: with no SMTP nobody could ever
+	// verify, so blocking would lock every user out instead of protecting
+	// anything. An unverified account can sign in and browse; it just cannot
+	// spend a call.
+	if d.mailer != nil {
+		user, err := d.store.GetUserByID(r.Context(), userID)
+		switch {
+		case err != nil:
+			log.Printf("[WS] verification check failed: %v", obs.RedactSecrets(err.Error()))
+			call.sendRefusal("unavailable")
+			_ = conn.Close()
+			return
+		case !user.EmailVerified:
+			call.sendRefusal("email_unverified")
+			_ = conn.Close()
+			return
+		}
+	}
+
 	// One active call per user (registry slot first): a second concurrent
 	// upgrade is refused in-socket and never spends quota. No session writer
 	// runs yet, so the raw-socket refusal cannot race.
