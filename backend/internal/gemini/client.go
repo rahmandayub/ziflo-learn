@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -58,14 +59,15 @@ type ClientCallbacks struct {
 }
 
 type Client struct {
-	apiKey    string
-	model     string
-	voiceName string
-	conn      *websocket.Conn
-	writeMu   sync.Mutex
-	callbacks ClientCallbacks
-	isClosed  bool
-	closeMu   sync.Mutex
+	apiKey           string
+	model            string
+	voiceName        string
+	endpointOverride string // test seam: bypasses LiveWSEndpoint validation for local httptest/TCP listeners
+	conn             *websocket.Conn
+	writeMu          sync.Mutex
+	callbacks        ClientCallbacks
+	isClosed         bool
+	closeMu          sync.Mutex
 
 	suppressOnClose atomic.Bool
 
@@ -230,10 +232,17 @@ func (c *Client) logError(event string, args ...any) {
 	log.Printf("[GEMINI] %s", event)
 }
 
-func (c *Client) Connect() error {
-	endpoint := fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(c.apiKey))
-	if err := ValidateEndpoint(endpoint); err != nil {
-		return fmt.Errorf("gemini connect: %w", err)
+// dialTimeout bounds the WebSocket upgrade handshake so a stalled provider
+// endpoint cannot hang Connect indefinitely. Overridden in tests.
+var dialTimeout = 10 * time.Second
+
+func (c *Client) Connect(ctx context.Context) error {
+	endpoint := c.endpointOverride
+	if endpoint == "" {
+		endpoint = fmt.Sprintf(LiveWSEndpoint, url.QueryEscape(c.apiKey))
+		if err := ValidateEndpoint(endpoint); err != nil {
+			return fmt.Errorf("gemini connect: %w", err)
+		}
 	}
 	canonicalModel, err := ValidateModel(c.model)
 	if err != nil {
@@ -241,7 +250,8 @@ func (c *Client) Connect() error {
 	}
 	c.model = canonicalModel
 
-	conn, resp, err := websocket.DefaultDialer.Dial(endpoint, nil)
+	dialer := websocket.Dialer{HandshakeTimeout: dialTimeout}
+	conn, resp, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		// The handshake status is the only place an invalid key or an
 		// inaccessible model shows up before setup. Carry it into the error so
