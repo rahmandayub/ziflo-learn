@@ -200,7 +200,11 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 	// upgrade is refused in-socket and never spends quota. No session writer
 	// runs yet, so the raw-socket refusal cannot race.
 	if !d.live.Reserve(userID) {
-		call.sendRefusal("call_already_active")
+		if d.live.IsDraining() {
+			call.sendRefusal("server_draining")
+		} else {
+			call.sendRefusal("call_already_active")
+		}
 		_ = conn.Close()
 		return
 	}
@@ -261,9 +265,19 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 	// it for the whole provider leg. track reports false only when the
 	// reservation just made is gone: that is a caller bug, never a signal to
 	// manufacture a byUser slot — refund the charge and close.
-	if !d.live.track(authSess.ID, userID, func() { _ = conn.Close() }) {
-		log.Printf("[WS] track without reservation (caller bug): closing without a slot")
-		refundOnce("track-without-reservation", nil)
+	drainCall := func() {
+		call.sess.SendControlFrame(gemini.ServerMessage{Type: "error", Code: "server_draining"})
+		call.sess.CloseGoingAway("server draining")
+	}
+	if !d.live.trackWithDrain(authSess.ID, userID, func() { _ = conn.Close() }, drainCall) {
+		if d.live.IsDraining() {
+			log.Printf("[WS] drain raced admission: refunding and closing")
+			refundOnce("drain-raced-admission", nil)
+			call.sendRefusal("server_draining")
+		} else {
+			log.Printf("[WS] track without reservation (caller bug): closing without a slot")
+			refundOnce("track-without-reservation", nil)
+		}
 		_ = conn.Close()
 		return
 	}

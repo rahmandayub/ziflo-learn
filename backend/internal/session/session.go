@@ -886,7 +886,10 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 		client.SetCorrectionMode(s.cfg.CorrectionMode)
 		client.SetFeedbackProfile(s.feedbackProfile)
 	}
-	if err := client.Connect(); err != nil {
+	// Bounds dial + initial setup so a stalled provider cannot pin Start().
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := client.Connect(ctx); err != nil {
 		return nil, err
 	}
 	setupLang, setupLevel := s.targetLang, s.userLevel
@@ -1380,6 +1383,19 @@ func (s *Session) sendClientMessage(msg gemini.ServerMessage) {
 // connection while a session owns it.
 func (s *Session) SendControlFrame(msg gemini.ServerMessage) {
 	s.sendClientMessage(msg)
+}
+
+// CloseGoingAway writes a WebSocket 1001 ("going away") close frame through
+// the serialised writer and then closes the session. Used during graceful
+// shutdown so clients know not to reconnect into a restarting server.
+func (s *Session) CloseGoingAway(reason string) {
+	s.clientMu.Lock()
+	if !s.isSessionClosed() && s.clientConn != nil {
+		msg := websocket.FormatCloseMessage(websocket.CloseGoingAway, reason)
+		_ = s.clientConn.WriteControl(websocket.CloseMessage, msg, time.Now().Add(clientWriteTimeout))
+	}
+	s.clientMu.Unlock()
+	s.Close()
 }
 
 // sessionPingInterval keeps NAT/proxy state alive and detects a dead peer.

@@ -110,11 +110,19 @@ func readinessPing(cfg *config.Config, store *auth.Store) func(context.Context) 
 // instance without one is healthy as long as users can bring their own, and
 // config.Validate refuses to start with one outside dev anyway.
 func readinessHandler(cfg *config.Config, dbPing func(context.Context) error) http.HandlerFunc {
+	return readinessHandlerWithDrain(cfg, dbPing, nil)
+}
+
+func readinessHandlerWithDrain(cfg *config.Config, dbPing func(context.Context) error, isDraining func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		notReady := func(reason string) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "not-ready", "reason": reason})
+		}
+		if isDraining != nil && isDraining() {
+			notReady("draining")
+			return
 		}
 		if cfg.GeminiModel == "" {
 			notReady("not_ready")
@@ -145,6 +153,11 @@ func readinessHandler(cfg *config.Config, dbPing func(context.Context) error) ht
 }
 
 func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) http.Handler {
+	h, _ := newHandlerWithDeps(cfg, metrics, store)
+	return h
+}
+
+func newHandlerWithDeps(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store) (http.Handler, *appDeps) {
 	deps := newAppDeps(cfg, metrics, store)
 	mux := http.NewServeMux()
 
@@ -166,9 +179,9 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 			"app":    "ziflo-backend",
 		})
 	})
-	// Readiness fails without key/model or a reachable DB so orchestrators
-	// stop routing to broken instances. /health above stays DB-free.
-	mux.HandleFunc("/ready", readinessHandler(cfg, readinessPing(cfg, store)))
+	// Readiness fails without key/model, a reachable DB, or while draining so
+	// orchestrators stop routing to broken or shutting-down instances.
+	mux.HandleFunc("/ready", readinessHandlerWithDrain(cfg, readinessPing(cfg, store), deps.live.IsDraining))
 
 	// /ws/live owns the mandatory-session gate and the per-user cost
 	// controls (design §7/§8); see handleWSLive in ws_gate.go. The gate runs
@@ -189,7 +202,7 @@ func newHandler(cfg *config.Config, metrics *obs.ZifloMetrics, store *auth.Store
 		mux.Handle("/", static)
 	}
 
-	return withSecurityHeaders(mux)
+	return withSecurityHeaders(mux), deps
 }
 
 func main() {
@@ -253,9 +266,10 @@ func main() {
 		log.Println("[SERVER] WARNING: ZIFLO_DATABASE_URL is missing — auth routes are unavailable until it is set")
 	}
 
+	handler, deps := newHandlerWithDeps(cfg, metrics, store)
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),
-		Handler:           newHandler(cfg, metrics, store),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -282,6 +296,12 @@ func main() {
 		exitCode = 1
 	case <-ctx.Done():
 	}
+
+	// Drain live WebSocket calls before srv.Shutdown because http.Server.Shutdown
+	// does not wait for hijacked connections.
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	deps.live.Drain(drainCtx)
+	drainCancel()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

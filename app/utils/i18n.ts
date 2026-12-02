@@ -159,6 +159,7 @@ const en: Messages = {
   'call.quotaExceeded': "You've used up today's calls or minutes. Your quota resets tomorrow.",
   'call.timeLimit': 'Your call will end soon — {seconds} seconds left. Just so you know.',
   'call.ended': 'Call ended',
+  'call.serverDraining': 'Server is restarting. Please start a new call.',
 
   // --- Corrections sync (per-user localStorage migration + pending) -------
   'corrections.importTitle': 'Import corrections from this browser?',

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 
 import {
   MAX_RECONNECT_ATTEMPTS,
+  WS_CLOSE_GOING_AWAY,
   reconnectDelayMs,
   shouldAttemptReconnect,
 } from '../app/utils/wsReconnect.ts'
@@ -33,4 +34,20 @@ test('reconnect only when the drop was unexpected and attempts remain', () => {
   assert.equal(shouldAttemptReconnect({ userEnded: false, wasActive: true, attempt: MAX_RECONNECT_ATTEMPTS }), false)
   assert.equal(shouldAttemptReconnect({ userEnded: true, wasActive: true, attempt: 0 }), false)
   assert.equal(shouldAttemptReconnect({ userEnded: false, wasActive: false, attempt: 0 }), false)
+})
+
+test('does not reconnect on 1001 going away or server_draining, but retries 1006', () => {
+  assert.equal(WS_CLOSE_GOING_AWAY, 1001)
+  assert.equal(
+    shouldAttemptReconnect({ userEnded: false, wasActive: true, attempt: 0, closeCode: 1001 }),
+    false,
+  )
+  assert.equal(
+    shouldAttemptReconnect({ userEnded: false, wasActive: true, attempt: 0, serverDraining: true }),
+    false,
+  )
+  assert.equal(
+    shouldAttemptReconnect({ userEnded: false, wasActive: true, attempt: 0, closeCode: 1006 }),
+    true,
+  )
 })
