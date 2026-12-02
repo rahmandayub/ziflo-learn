@@ -70,7 +70,17 @@ const changePassword = async () => {
 // Learning profile: level is the one value that actually changes between
 // sessions. The server allowlists the target language to English, so it is
 // shown as a fact rather than a dropdown that would only ever have one option.
-const level = ref((auth.preferences.value.level as string) ?? 'Intermediate')
+// The draft is empty until the user touches the select, so the value always
+// follows the server. Initializing a ref from preferences once would silently
+// downgrade a user whose preferences land after setup — and "Save" would then
+// write the wrong level.
+const levelDraft = ref('')
+const level = computed({
+  get: () => levelDraft.value || (auth.preferences.value.level as string) || 'Intermediate',
+  set: (value: string) => {
+    levelDraft.value = value
+  },
+})
 const profileState = ref<'' | 'saving' | 'saved' | 'failed'>('')
 const saveProfile = async () => {
   profileState.value = 'saving'
