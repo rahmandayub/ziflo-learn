@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"mime/quotedprintable"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -276,5 +280,117 @@ func TestVerifiedAccountCanStartCall(t *testing.T) {
 	case <-started:
 	case <-time.After(3 * time.Second):
 		t.Fatal("verified account never reached the provider leg")
+	}
+}
+
+// smtpSink is a one-connection-at-a-time SMTP server used to prove the real
+// sender path (config -> newAppDeps -> mail.SMTPSender -> handler) rather than a
+// stubbed Sender. It speaks just enough: greeting, EHLO, MAIL, RCPT, DATA.
+func smtpSink(t *testing.T) (addr string, received <-chan string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	msgs := make(chan string, 4)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				rw := bufio.NewReadWriter(bufio.NewReader(c), bufio.NewWriter(c))
+				write := func(s string) {
+					_, _ = rw.WriteString(s + "\r\n")
+					_ = rw.Flush()
+				}
+				write("220 sink ready")
+				for {
+					line, err := rw.ReadString('\n')
+					if err != nil {
+						return
+					}
+					verb := strings.ToUpper(strings.TrimRight(line, "\r\n"))
+					switch {
+					case strings.HasPrefix(verb, "EHLO"), strings.HasPrefix(verb, "HELO"):
+						_, _ = rw.WriteString("250-sink\r\n250 8BITMIME\r\n")
+						_ = rw.Flush()
+					case verb == "DATA":
+						write("354 go")
+						var body strings.Builder
+						for {
+							dl, dErr := rw.ReadString('\n')
+							if dErr != nil {
+								return
+							}
+							if dl == ".\r\n" || dl == ".\n" {
+								break
+							}
+							body.WriteString(dl)
+						}
+						msgs <- body.String()
+						write("250 queued")
+					case strings.HasPrefix(verb, "QUIT"):
+						write("221 bye")
+						return
+					default:
+						write("250 ok")
+					}
+				}
+			}(conn)
+		}
+	}()
+	return ln.Addr().String(), msgs
+}
+
+// The whole chain, with nothing stubbed on the mail side: a real SMTP
+// conversation has to produce the link that then verifies the account.
+func TestRegisterSendsThroughRealSMTP(t *testing.T) {
+	addr, received := smtpSink(t)
+	store := authTestStore(t)
+	cfg := testCfg()
+	cfg.AllowedOrigins = []string{"https://ziflo.id"}
+	cfg.SMTPAddr = addr
+	cfg.SMTPFrom = "no-reply@ziflo.id"
+	h, deps := newHandlerWithDeps(cfg, nil, store)
+	if deps.mailer == nil {
+		t.Fatal("a complete SMTP config must build a mailer (verification would stay off)")
+	}
+
+	email := "real-smtp@example.com"
+	rr := doAuthRequest(t, h, http.MethodPost, "/auth/register", registerBody(email), nil, true)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("register status = %d (body %s)", rr.Code, rr.Body.String())
+	}
+
+	var wire string
+	select {
+	case wire = <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SMTP sink never received the message")
+	}
+	parts := strings.SplitN(wire, "\r\n\r\n", 2)
+	if len(parts) != 2 {
+		t.Fatalf("message has no body separator:\n%s", wire)
+	}
+	decoded, err := io.ReadAll(quotedprintable.NewReader(strings.NewReader(parts[1])))
+	if err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	token := tokenFromLink(t, string(decoded))
+
+	verify := doAuthRequest(t, h, http.MethodGet, "/auth/verify-email?token="+token, "", nil, false)
+	if verify.Code != http.StatusSeeOther || verify.Header().Get("Location") != "/app?verified=1" {
+		t.Fatalf("verify = %d %q, want 303 /app?verified=1", verify.Code, verify.Header().Get("Location"))
+	}
+	user, err := store.GetUserByEmail(context.Background(), email)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	if !user.EmailVerified {
+		t.Fatal("the account stayed unverified after clicking the mailed link")
 	}
 }
