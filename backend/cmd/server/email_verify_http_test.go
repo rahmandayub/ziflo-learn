@@ -394,3 +394,42 @@ func TestRegisterSendsThroughRealSMTP(t *testing.T) {
 		t.Fatal("the account stayed unverified after clicking the mailed link")
 	}
 }
+
+// A dead link must land where the user can see the explanation. /signin bounces
+// a signed-in user straight to /app, so an expired link looked like a button
+// that did nothing: the app reloaded with the banner still there and no word
+// about why.
+func TestVerifyEmailInvalidLinkLandsWhereTheUserCanSeeIt(t *testing.T) {
+	store, h, mailer := authTestSetupWithMailer(t)
+	email := "invalid-landing@example.com"
+	reg := doAuthRequest(t, h, http.MethodPost, "/auth/register", registerBody(email), nil, true)
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("register status = %d", reg.Code)
+	}
+	cookie := sessionCookieFrom(t, reg)
+	mailer.next(t)
+
+	signedIn := doAuthRequest(t, h, http.MethodGet, "/auth/verify-email?token=expired", "", cookie, false)
+	if loc := signedIn.Header().Get("Location"); loc != "/app?verify=invalid" {
+		t.Fatalf("signed-in invalid link = %q, want /app?verify=invalid", loc)
+	}
+	anonymous := doAuthRequest(t, h, http.MethodGet, "/auth/verify-email?token=expired", "", nil, false)
+	if loc := anonymous.Header().Get("Location"); loc != "/signin?verify=invalid" {
+		t.Fatalf("anonymous invalid link = %q, want /signin?verify=invalid", loc)
+	}
+
+	// A stale cookie is not a session: it must not unlock the app landing.
+	stale := &http.Cookie{Name: cookie.Name, Value: "not-a-real-session"}
+	if rr := doAuthRequest(t, h, http.MethodGet, "/auth/verify-email?token=expired", "", stale, false); rr.Header().Get("Location") != "/signin?verify=invalid" {
+		t.Fatalf("stale cookie landing = %q, want /signin?verify=invalid", rr.Header().Get("Location"))
+	}
+
+	// Nothing about the failure may verify the account.
+	user, err := store.GetUserByEmail(context.Background(), email)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	if user.EmailVerified {
+		t.Fatal("a failed link must not verify the account")
+	}
+}

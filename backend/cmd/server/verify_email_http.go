@@ -90,6 +90,32 @@ func (d *appDeps) sendVerificationEmailAsync(user *auth.User) {
 	}()
 }
 
+// hasSession reports whether the request carries a live session. Only the
+// failure path asks: it decides where to send the user so the explanation is
+// visible instead of being swallowed by the sign-in page's redirect.
+func (d *appDeps) hasSession(r *http.Request) bool {
+	if d.store == nil {
+		return false
+	}
+	c, err := r.Cookie(sessionCookieName(d.cfg))
+	if err != nil || c.Value == "" {
+		return false
+	}
+	_, err = d.store.LookupSession(r.Context(), c.Value, time.Now().UTC())
+	return err == nil
+}
+
+// invalidLanding picks the page that can actually explain a dead link. /signin
+// is right for a visitor; a signed-in user would be bounced straight back to
+// /app with no message, which is what made an expired link look like a button
+// that did nothing.
+func (d *appDeps) invalidLanding(r *http.Request) string {
+	if d.hasSession(r) {
+		return "/app?verify=invalid"
+	}
+	return "/signin?verify=invalid"
+}
+
 // handleVerifyEmail is the link target. It is a GET because a mail client opens
 // it, and it needs no CSRF token because the token in the URL is the whole
 // capability: nothing is read from the session, and nothing is written except
@@ -107,10 +133,11 @@ func (d *appDeps) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if !errors.Is(err, auth.ErrEmailTokenInvalid) {
 			log.Printf("[AUTH] verify email failed: %v", obs.RedactSecrets(err.Error()))
-			http.Redirect(w, r, "/signin?verify=error", http.StatusSeeOther)
+			http.Redirect(w, r, d.invalidLanding(r), http.StatusSeeOther)
 			return
 		}
-		http.Redirect(w, r, "/signin?verify=invalid", http.StatusSeeOther)
+		log.Printf("[AUTH] verification link rejected (unknown, expired, or already used)")
+		http.Redirect(w, r, d.invalidLanding(r), http.StatusSeeOther)
 		return
 	}
 	log.Printf("[AUTH] email verified for user %s", userID)
