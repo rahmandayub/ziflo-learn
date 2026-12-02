@@ -44,3 +44,25 @@ func TestPrimaryOriginPrefersPublicHTTPS(t *testing.T) {
 		t.Fatalf("dev PrimaryOrigin = %q, want the localhost origin", got)
 	}
 }
+
+// ZIFLO_SMTP_TLS is optional by design: the port already says how to start TLS,
+// and an empty value must fall back to it rather than guessing "no TLS".
+func TestSMTPImplicitTLSFollowsPortUnlessOverridden(t *testing.T) {
+	t.Setenv("ZIFLO_SMTP_TLS", "")
+	if !smtpImplicitTLS("mail.ziflo.id:465") {
+		t.Fatal("port 465 must imply implicit TLS")
+	}
+	if smtpImplicitTLS("mail.ziflo.id:587") {
+		t.Fatal("port 587 must imply STARTTLS, not implicit TLS")
+	}
+
+	t.Setenv("ZIFLO_SMTP_TLS", "implicit")
+	if !smtpImplicitTLS("mail.ziflo.id:587") {
+		t.Fatal("explicit implicit TLS must win over the port")
+	}
+
+	t.Setenv("ZIFLO_SMTP_TLS", "starttls")
+	if smtpImplicitTLS("mail.ziflo.id:465") {
+		t.Fatal("explicit starttls must win over the port")
+	}
+}
