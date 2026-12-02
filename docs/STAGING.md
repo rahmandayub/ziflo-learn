@@ -225,3 +225,47 @@ it), so someone who registered a mailbox they do not control cannot lock the
 owner out. The 60-second window is what makes a double-submitted form a
 duplicate instead of an account replacement. A verified account is never
 displaced.
+
+## Password recovery
+
+Two paths, both ending in a revoked session set:
+
+| Path | Endpoint | Who | Proves |
+|---|---|---|---|
+| Forgot link (1 h, single use) | `POST /auth/password/forgot` → mail → `POST /auth/password/reset` | signed out | mailbox |
+| Change password | `POST /auth/password/change` | signed in | current password |
+
+`forgot` answers **202 with an empty body for every address**, valid or not,
+and resolves the account in a background goroutine. Both choices close the same
+hole: a 404 for unknown addresses, a different message, or a measurably slower
+response would let anyone test which addresses have accounts. The mail itself is
+only sent when the account exists.
+
+`reset` validates the new password *before* spending the token, so a rejected
+password does not burn the only link the user has. A successful reset marks the
+email verified (the same click proves the same thing), revokes every session,
+and signs the browser in with a fresh one.
+
+`change` requires the current password even though the session is valid: an
+unlocked browser must not be enough to take the account from its owner. It also
+closes that user's live call, because the session rows it belonged to are gone.
+Google-only accounts get `400 password_not_set` and are pointed at the reset
+flow.
+
+Tokens live in `email_tokens` with a `purpose`, and consuming filters on it: a
+signup verification link can never be replayed as a password reset. Budgets:
+3 reset emails per address per hour, on top of the shared 10/min per IP.
+
+## Settings page
+
+`/settings` holds what is set once and rarely revisited:
+
+- mailbox status (and the resend button while unverified)
+- password change
+- learning profile — level, with the target language shown as a fact because
+  the server allowlist is English only
+- the BYOK Gemini key (`ApiKeyPanel`)
+
+Anything used *during* a call — mic mode, mute, sensitivity, persona, voice,
+interruptions, style suggestions — stays in the call's settings popover, because
+that is where it is needed mid-conversation.
