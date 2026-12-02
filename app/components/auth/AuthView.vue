@@ -146,6 +146,12 @@ const submit = async () => {
             />
           </div>
 
+          <div v-if="activeTab === 'login'" class="text-right">
+            <NuxtLink to="/forgot-password" class="text-xs font-medium text-ink-muted underline">
+              {{ t('forgot.link') }}
+            </NuxtLink>
+          </div>
+
           <p
             v-if="localError || auth.error.value"
             role="alert"

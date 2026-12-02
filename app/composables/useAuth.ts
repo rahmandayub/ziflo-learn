@@ -203,6 +203,59 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     return 'failed'
   }
 
+  // Account recovery. Each call returns a small outcome enum instead of a
+  // boolean so a page can say "check your inbox" versus "too many tries"
+  // without re-deriving it from HTTP statuses.
+  const forgotPassword = async (
+    email: string
+  ): Promise<'sent' | 'limited' | 'unavailable' | 'failed'> => {
+    const { res } = await request('/auth/password/forgot', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+    if (res.ok) return 'sent'
+    if (res.status === 429) return 'limited'
+    if (res.status === 503) return 'unavailable'
+    return 'failed'
+  }
+
+  // The server signs the user in on success (they proved the mailbox and chose
+  // the password), so the session is refreshed rather than left stale.
+  const resetPassword = async (
+    token: string,
+    password: string
+  ): Promise<'changed' | 'invalid_link' | 'failed'> => {
+    const { res, payload } = await request('/auth/password/reset', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
+    })
+    if (res.ok) {
+      await refresh()
+      return 'changed'
+    }
+    const code = (payload as { code?: string } | null)?.code
+    if (code === 'invalid_token') return 'invalid_link'
+    return 'failed'
+  }
+
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<'changed' | 'wrong_current' | 'no_password' | 'failed'> => {
+    const { res, payload } = await request('/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    })
+    if (res.ok) {
+      await refresh()
+      return 'changed'
+    }
+    const code = (payload as { code?: string } | null)?.code
+    if (code === 'invalid_credentials') return 'wrong_current'
+    if (code === 'password_not_set') return 'no_password'
+    return 'failed'
+  }
+
   // Drop the in-memory session and send the user to the login screen. Used by
   // the live-session pre-flight (expired session) and by delete-account's
   // reauth_required response, with a fixed return enum for the latter.
@@ -353,6 +406,9 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     apiKeyLast4,
     emailVerified,
     resendVerification,
+    forgotPassword,
+    resetPassword,
+    changePassword,
     returnView,
     showDeleteAccount,
     register,
