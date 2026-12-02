@@ -251,10 +251,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <!-- Same full-height frame as the shell, so resolving auth does not jump. -->
+    <!-- Same full-height frame as the shell, so resolving auth does not jump.
+         Uses dynamic viewport height so mobile browser chrome (address bar)
+         does not make the frame taller than the visible area (which would
+         enable page scroll). Fallback to 100vh where dvh is unsupported. -->
     <div
         v-if="pending"
-        class="bg-canvas text-ink h-screen flex flex-col items-center justify-center gap-3"
+        class="bg-canvas text-ink app-viewport flex flex-col items-center justify-center gap-3"
         role="status"
         aria-live="polite"
     >
@@ -267,7 +270,7 @@ onUnmounted(() => {
 
     <div
         v-else
-        class="bg-canvas text-ink h-screen flex flex-col justify-between selection:bg-coral/20 overflow-hidden"
+        class="bg-canvas text-ink app-viewport flex flex-col justify-between selection:bg-coral/20 overflow-hidden overscroll-none"
     >
         <!-- Email verification: why calls are off until the link is opened. -->
         <div
@@ -404,3 +407,20 @@ onUnmounted(() => {
         />
     </div>
 </template>
+
+<style scoped>
+/* Full-viewport shell locked to the *dynamic* viewport height.
+   100vh includes the area hidden behind the mobile browser chrome
+   (address bar), so on phones h-screen is taller than what is visible
+   and the page becomes scrollable. 100dvh tracks the visible area.
+   The 100vh declaration stays as a fallback for browsers without dvh. */
+.app-viewport {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+</style>

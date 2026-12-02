@@ -581,7 +581,7 @@ defineExpose({ displayedVolume, pressTalk, releaseTalk, openSavedSheet, openUnif
 
 <template>
   <main
-    class="w-full flex-1 flex flex-col overflow-hidden h-full"
+    class="w-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none h-full"
   >
     <div
       v-if="auth.notice.value"

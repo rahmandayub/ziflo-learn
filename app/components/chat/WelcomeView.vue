@@ -40,9 +40,9 @@ const onSelectTopic = (topic: string) => {
 </script>
 
 <template>
-  <div class="h-full flex-1 flex flex-col justify-between w-full select-none px-6 py-5 sm:px-12 sm:py-6 overflow-hidden">
+  <div class="welcome-root h-full flex-1 min-h-0 max-h-full flex flex-col justify-between w-full select-none px-6 py-5 sm:px-12 sm:py-6 overflow-hidden overscroll-none">
     <!-- Top Navigation Row: Ziflo Brand Logo -->
-    <header class="w-full flex items-center justify-start shrink-0">
+    <header class="welcome-header w-full flex items-center justify-start shrink-0">
       <div class="flex items-center space-x-2.5">
         <img
           src="/ziflo-mark.svg"
@@ -54,17 +54,17 @@ const onSelectTopic = (topic: string) => {
     </header>
 
     <!-- Center Hero Section -->
-    <main class="w-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center my-auto pt-2 pb-1">
+    <main class="welcome-hero w-full max-w-2xl mx-auto flex-1 min-h-0 flex flex-col items-center justify-center text-center my-auto pt-2 pb-1 overflow-hidden">
       <!-- Radiating Concentric Rings & Kai Hero Avatar -->
-      <div class="relative flex items-center justify-center mb-4">
+      <div class="welcome-avatar-wrap relative flex items-center justify-center mb-4 shrink-0">
         <!-- Outer Concentric Ring -->
-        <div class="w-52 h-52 sm:w-60 sm:h-60 rounded-full border border-coral/15 flex items-center justify-center absolute pointer-events-none">
+        <div class="welcome-ring-outer w-52 h-52 sm:w-60 sm:h-60 rounded-full border border-coral/15 flex items-center justify-center absolute pointer-events-none">
           <!-- Subtle decorative radial aura -->
           <div class="w-full h-full rounded-full bg-radial from-coral/[0.12] via-coral/[0.04] to-transparent"></div>
         </div>
 
         <!-- Inner Concentric Ring -->
-        <div class="w-40 h-40 sm:w-48 sm:h-48 rounded-full border border-coral/20 flex items-center justify-center absolute pointer-events-none"></div>
+        <div class="welcome-ring-inner w-40 h-40 sm:w-48 sm:h-48 rounded-full border border-coral/20 flex items-center justify-center absolute pointer-events-none"></div>
 
         <!-- Upper-Right Cheerful Accent Marks (\\\ in coral) -->
         <div class="absolute -top-1 right-2 sm:right-3 flex space-x-1 pointer-events-none select-none">
@@ -76,7 +76,7 @@ const onSelectTopic = (topic: string) => {
         <!-- Kai Avatar Hero Button -->
         <button
           type="button"
-          class="relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden transition transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer focus:outline-none focus:ring-4 focus:ring-coral/25"
+          class="welcome-avatar-btn relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden transition transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer focus:outline-none focus:ring-4 focus:ring-coral/25"
           aria-label="Start talking with Kai"
           @click="emit('start')"
         >
@@ -115,13 +115,13 @@ const onSelectTopic = (topic: string) => {
       </div>
 
       <!-- Headline in Editorial Serif Typography -->
-      <h1 class="font-display text-2xl sm:text-3xl md:text-[38px] font-bold text-ink tracking-tight leading-[1.10] mt-4 mb-5">
+      <h1 class="welcome-headline font-display text-2xl sm:text-3xl md:text-[38px] font-bold text-ink tracking-tight leading-[1.10] mt-4 mb-5 shrink-0">
         Hey, I'm {{ persona }}.
         <span class="block font-bold mt-0.5">What do you want to talk about?</span>
       </h1>
 
       <!-- 6 Conversation Starter Chips (3 columns x 2 rows on desktop, 2 columns on mobile) -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 w-full max-w-xl px-2 mb-4">
+      <div class="welcome-starters grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 w-full max-w-xl px-2 mb-4 shrink-0">
         <button
           v-for="starter in starters"
           :key="starter.label"
@@ -141,7 +141,7 @@ const onSelectTopic = (topic: string) => {
       <button
         id="languageLevelBtn"
         type="button"
-        class="inline-flex items-center space-x-1.5 text-ink-muted hover:text-ink text-xs font-medium transition cursor-pointer py-1 px-3 rounded-full hover:bg-black/5"
+        class="welcome-lang inline-flex items-center space-x-1.5 text-ink-muted hover:text-ink text-xs font-medium transition cursor-pointer py-1 px-3 rounded-full hover:bg-black/5 shrink-0"
         @click="toggleSettings"
       >
         <svg
@@ -160,6 +160,70 @@ const onSelectTopic = (topic: string) => {
     </main>
 
     <!-- Quiet subtle spacer at bottom for visual symmetry -->
-    <div class="h-3 shrink-0 pointer-events-none"></div>
+    <div class="welcome-spacer h-3 shrink-0 pointer-events-none"></div>
   </div>
 </template>
+
+<style scoped>
+/* Short viewports (phones with browser chrome, landscape): compress the hero
+   so the whole welcome screen still fits exactly one viewport with no scroll.
+   Width breakpoints (sm:) stay untouched; only vertical rhythm shrinks here. */
+@media (max-height: 740px) {
+  .welcome-root {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+  .welcome-avatar-wrap {
+    margin-bottom: 0.5rem;
+  }
+  .welcome-ring-outer {
+    width: 9rem;
+    height: 9rem;
+  }
+  .welcome-ring-inner {
+    width: 7rem;
+    height: 7rem;
+  }
+  .welcome-avatar-btn {
+    width: 6rem;
+    height: 6rem;
+  }
+  .welcome-headline {
+    font-size: 1.3rem;
+    line-height: 1.15;
+    margin-top: 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+  .welcome-starters {
+    gap: 0.45rem;
+    margin-bottom: 0.5rem;
+  }
+  .welcome-spacer {
+    height: 0.25rem;
+  }
+}
+
+@media (max-height: 600px) {
+  .welcome-ring-outer {
+    width: 7.5rem;
+    height: 7.5rem;
+  }
+  .welcome-ring-inner {
+    width: 5.75rem;
+    height: 5.75rem;
+  }
+  .welcome-avatar-btn {
+    width: 5rem;
+    height: 5rem;
+  }
+  .welcome-headline {
+    font-size: 1.15rem;
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .welcome-hero {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+</style>
