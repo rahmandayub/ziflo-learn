@@ -17,7 +17,7 @@ import {
   CORRECTION_WINDOW_MS,
   TRANSCRIPT_SETTLE_MS,
 } from '~/utils/correctionLimits'
-import { reconnectDelayMs, shouldAttemptReconnect } from '~/utils/wsReconnect'
+import { WS_CLOSE_GOING_AWAY, reconnectDelayMs, shouldAttemptReconnect } from '~/utils/wsReconnect'
 import { defaultMicMode } from '~/utils/micModePreference'
 import {
   nextPhase,
@@ -288,6 +288,8 @@ function createLiveSession() {
   // A non-fatal call_time_limit was seen: the coming close is a normal end,
   // not a dropped connection to reconnect or surface as an error card.
   let timeLimitReached = false
+  // Server announced an intentional shutdown (server_draining frame / 1001).
+  let serverDraining = false
   const transcript = ref('')
   const targetLanguage = ref('English')
   const userLevel = ref('Intermediate')
@@ -1582,6 +1584,7 @@ function createLiveSession() {
     callBlocked.value = ''
     loginRequired.value = false
     timeLimitReached = false
+    serverDraining = false
     const usage = await fetchUsage()
     if (loginRequired.value) return
     // BYOK: a call cannot start without a stored key. Blocking here avoids a
@@ -2235,6 +2238,12 @@ function createLiveSession() {
                 showNotice(errorMessageFor(msg.code, msg.message))
                 break
               }
+              if (msg.code === 'server_draining') {
+                serverDraining = true
+                info('ws.server_draining')
+                handleFatalError(t('call.serverDraining'))
+                break
+              }
               error('server.error', {
                 code: msg.code ?? 'unknown',
                 message_chars: typeof msg.message === 'string' ? msg.message.length : 0,
@@ -2253,8 +2262,9 @@ function createLiveSession() {
         error('ws.error', { err: String(err) })
       }
 
-      ws.onclose = () => {
-        info('ws.closed')
+      ws.onclose = (event) => {
+        const closeCode = event?.code
+        info('ws.closed', { code: closeCode })
         // Always release media and clear socket, even when status is already
         // 'error' (e.g. backend-initiated close after Gemini error). Branch only
         // the user-visible status transition.
@@ -2286,7 +2296,13 @@ function createLiveSession() {
             if (m.feedbackStatus === 'pending') delete (m as Partial<ChatMsg>).feedbackStatus
           }
           syncTranscript()
-          if (shouldAttemptReconnect({ userEnded: userEndedCall, wasActive, attempt: reconnectAttempts })) {
+          if (shouldAttemptReconnect({
+            userEnded: userEndedCall,
+            wasActive,
+            attempt: reconnectAttempts,
+            closeCode,
+            serverDraining,
+          })) {
             reconnectAttempts++
             const delay = reconnectDelayMs(reconnectAttempts)
             status.value = 'reconnecting'
@@ -2299,9 +2315,13 @@ function createLiveSession() {
             }, delay)
             return
           }
+          const isDraining = closeCode === WS_CLOSE_GOING_AWAY || serverDraining
+          serverDraining = false
           status.value = 'error'
           statusMessage.value = ''
-          if (!errorMessage.value) {
+          if (isDraining) {
+            errorMessage.value = t('call.serverDraining')
+          } else if (!errorMessage.value) {
             errorMessage.value = 'Lost connection to the server. Please restart the call.'
           }
         } else {
@@ -2357,6 +2377,7 @@ function createLiveSession() {
     callBlocked.value = ''
     loginRequired.value = false
     timeLimitReached = false
+    serverDraining = false
     aiTurnActive.value = false
     expectingMoreChunks = false
     if (aiGapTimer) {
