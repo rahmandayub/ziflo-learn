@@ -30,6 +30,7 @@ import (
 type liveEntry struct {
 	sessionID uuid.UUID
 	close     func()
+	drain     func()
 }
 
 // LiveRegistry is the single-instance authoritative call-slot table. The zero
@@ -39,6 +40,8 @@ type LiveRegistry struct {
 	mu        sync.Mutex
 	byUser    map[uuid.UUID]*liveEntry
 	bySession map[uuid.UUID]uuid.UUID
+	draining  bool
+	emptyCh   chan struct{}
 }
 
 // NewLiveRegistry returns an empty registry.
@@ -56,6 +59,9 @@ func NewLiveRegistry() *LiveRegistry {
 func (r *LiveRegistry) Reserve(userID uuid.UUID) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.draining {
+		return false
+	}
 	if _, ok := r.byUser[userID]; ok {
 		return false
 	}
@@ -89,8 +95,15 @@ func (r *LiveRegistry) IsActive(userID uuid.UUID) bool {
 // slot, or CloseByUser could close a call that was never admitted. The
 // normal flow always Reserves first, so false means a caller bug.
 func (r *LiveRegistry) track(sessionID, userID uuid.UUID, close func()) bool {
+	return r.trackWithDrain(sessionID, userID, close, nil)
+}
+
+func (r *LiveRegistry) trackWithDrain(sessionID, userID uuid.UUID, closeFn, drainFn func()) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.draining {
+		return false
+	}
 	e, ok := r.byUser[userID]
 	if !ok {
 		return false
@@ -99,7 +112,8 @@ func (r *LiveRegistry) track(sessionID, userID uuid.UUID, close func()) bool {
 		delete(r.bySession, e.sessionID)
 	}
 	e.sessionID = sessionID
-	e.close = close
+	e.close = closeFn
+	e.drain = drainFn
 	r.bySession[sessionID] = userID
 	return true
 }
@@ -115,6 +129,56 @@ func (r *LiveRegistry) removeLocked(userID uuid.UUID) {
 		delete(r.bySession, e.sessionID)
 	}
 	delete(r.byUser, userID)
+	if r.emptyCh != nil && len(r.byUser) == 0 {
+		close(r.emptyCh)
+		r.emptyCh = nil
+	}
+}
+
+// IsDraining reports whether Drain has been initiated.
+func (r *LiveRegistry) IsDraining() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.draining
+}
+
+// Drain refuses new reservations, notifies every live session to close with
+// 1001 ("going away"), and waits until all handlers Release or ctx expires.
+// Idempotent: a second call waits for remaining handlers without re-sending
+// drain frames.
+func (r *LiveRegistry) Drain(ctx context.Context) {
+	r.mu.Lock()
+	alreadyDraining := r.draining
+	r.draining = true
+	if len(r.byUser) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	if r.emptyCh == nil {
+		r.emptyCh = make(chan struct{})
+	}
+	ch := r.emptyCh
+	var hooks []func()
+	if !alreadyDraining {
+		hooks = make([]func(), 0, len(r.byUser))
+		for _, e := range r.byUser {
+			if e.drain != nil {
+				hooks = append(hooks, e.drain)
+			} else if e.close != nil {
+				hooks = append(hooks, e.close)
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	for _, fn := range hooks {
+		fn()
+	}
+
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 // takeLocked removes the user's entry and returns its close hook (possibly

@@ -261,7 +261,11 @@ func (d *appDeps) handleWSLive(w http.ResponseWriter, r *http.Request) {
 	// it for the whole provider leg. track reports false only when the
 	// reservation just made is gone: that is a caller bug, never a signal to
 	// manufacture a byUser slot — refund the charge and close.
-	if !d.live.track(authSess.ID, userID, func() { _ = conn.Close() }) {
+	drainCall := func() {
+		call.sess.SendControlFrame(gemini.ServerMessage{Type: "error", Code: "server_draining"})
+		call.sess.CloseGoingAway("server draining")
+	}
+	if !d.live.trackWithDrain(authSess.ID, userID, func() { _ = conn.Close() }, drainCall) {
 		log.Printf("[WS] track without reservation (caller bug): closing without a slot")
 		refundOnce("track-without-reservation", nil)
 		_ = conn.Close()
