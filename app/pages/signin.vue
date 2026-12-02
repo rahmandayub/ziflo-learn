@@ -11,6 +11,11 @@ const { pending } = useAuthRouteGuard('loggedOut')
 const route = useRoute()
 const initialTab = computed(() => (route.query.tab === 'register' ? 'register' : 'login'))
 
+// A verification link that could not be used lands here. The server never says
+// which of unknown/expired/already-used it was, so neither do we: the fix is
+// the same either way, ask for a new link from the app.
+const verifyFailed = computed(() => route.query.verify === 'invalid')
+
 // The hint is spent once AuthView has been seeded with it, so drop `tab` from
 // the URL in place: Back then returns to the landing page instead of replaying
 // a `?tab=register` that no longer describes the visible tab. Only `tab` goes;
@@ -30,6 +35,14 @@ onMounted(() => {
   </div>
   <!-- AuthView centres itself; the page only supplies the full-height canvas. -->
   <div v-else class="bg-canvas text-ink h-screen flex flex-col">
+    <p
+      v-if="verifyFailed"
+      class="border-b border-border bg-coral/10 px-4 py-2 text-center text-sm text-ink"
+      role="status"
+      aria-live="polite"
+    >
+      {{ t('verify.invalid') }}
+    </p>
     <AuthView :initial-tab="initialTab" />
   </div>
 </template>

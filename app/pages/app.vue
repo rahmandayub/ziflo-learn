@@ -17,6 +17,54 @@ import { t } from '~/utils/i18n';
 const { pending } = useAuthRouteGuard('ready');
 const auth = useAuth();
 
+// Email verification. The server sends a link on signup; until it is opened the
+// account can browse but not start a call, so this strip is the one place that
+// explains why and offers the resend. It never appears when verification is
+// disabled server-side, because the flag only ever becomes true from a click.
+const resendState = ref<'' | 'sending' | 'sent' | 'limited' | 'failed' | 'unavailable'>('');
+const showVerifyBanner = computed(
+    () =>
+        auth.state.value === 'ready' &&
+        auth.emailVerified.value === false,
+);
+const userEmail = computed(() => auth.user.value?.email ?? '');
+const resendFeedback = computed(() => {
+    switch (resendState.value) {
+        case 'sent':
+            return t('verify.banner.sent');
+        case 'limited':
+            return t('verify.banner.limited');
+        case 'failed':
+            return t('verify.banner.failed');
+        case 'unavailable':
+            return t('verify.banner.failed');
+        default:
+            return '';
+    }
+});
+const resendVerification = async () => {
+    if (resendState.value === 'sending') return;
+    resendState.value = 'sending';
+    resendState.value = await auth.resendVerification();
+};
+
+// Landing after the link: refresh the flag (the banner disappears), confirm it
+// once, and drop `verified` from the URL so a reload does not repeat it.
+const justVerified = ref(false);
+onMounted(async () => {
+    if (!import.meta.client) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('verified') !== '1') return;
+    await auth.refresh();
+    justVerified.value = true;
+    params.delete('verified');
+    const query = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : ''));
+    setTimeout(() => {
+        justVerified.value = false;
+    }, 8000);
+});
+
 const {
     status,
     phase,
@@ -211,6 +259,36 @@ onUnmounted(() => {
         v-else
         class="bg-canvas text-ink h-screen flex flex-col justify-between selection:bg-coral/20 overflow-hidden"
     >
+        <!-- Email verification: why calls are off until the link is opened. -->
+        <div
+            v-if="showVerifyBanner"
+            class="border-b border-border bg-coral/10 px-4 py-2 text-sm text-ink flex flex-wrap items-center justify-center gap-x-3 gap-y-2"
+            role="status"
+            aria-live="polite"
+        >
+            <span class="font-medium">{{ t('verify.banner.title') }}</span>
+            <span class="text-ink-muted">{{ t('verify.banner.body', { email: userEmail }) }}</span>
+            <button
+                type="button"
+                class="rounded-md border border-border px-2 py-0.5 font-medium hover:bg-coral/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                :disabled="resendState === 'sending' || resendState === 'sent' || resendState === 'limited'"
+                @click="resendVerification"
+            >
+                {{ resendState === 'sending' ? t('verify.banner.sending') : t('verify.banner.resend') }}
+            </button>
+            <span v-if="resendFeedback" class="text-ink-muted">{{ resendFeedback }}</span>
+        </div>
+
+        <!-- One-shot confirmation after the link was opened. -->
+        <div
+            v-if="justVerified"
+            class="border-b border-border bg-coral/10 px-4 py-2 text-sm text-ink text-center"
+            role="status"
+            aria-live="polite"
+        >
+            {{ t('verify.verified') }}
+        </div>
+
         <!-- Top Nav: Rendered only during active sessions -->
         <TopNav
             v-if="!isInitialWelcome"

@@ -160,6 +160,20 @@ const en: Messages = {
   'call.timeLimit': 'Your call will end soon — {seconds} seconds left. Just so you know.',
   'call.ended': 'Call ended',
   'call.serverDraining': 'Server is restarting. Please start a new call.',
+  // Refused before any provider work: the account still needs its mailbox
+  // confirmed, and the banner in the app is where that happens.
+  'call.emailUnverified': 'Confirm your email address before starting a call.',
+
+  // --- Email verification banner (+ the two query-string landings) --------
+  'verify.banner.title': 'Confirm your email',
+  'verify.banner.body': 'Open the link we sent to {email} to turn on calls.',
+  'verify.banner.resend': 'Send the link again',
+  'verify.banner.sending': 'Sending…',
+  'verify.banner.sent': 'Sent. Check your inbox.',
+  'verify.banner.limited': 'Sent recently. Give it a minute before asking again.',
+  'verify.banner.failed': 'Could not send it just now. Try again in a moment.',
+  'verify.verified': 'Email confirmed. Calls are ready.',
+  'verify.invalid': 'That link is invalid or has expired. Ask for a new one below.',
 
   // --- Corrections sync (per-user localStorage migration + pending) -------
   'corrections.importTitle': 'Import corrections from this browser?',

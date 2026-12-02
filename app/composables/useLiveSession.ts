@@ -2238,6 +2238,13 @@ function createLiveSession() {
                 showNotice(errorMessageFor(msg.code, msg.message))
                 break
               }
+              if (msg.code === 'email_unverified') {
+                // Refused before any provider work, so nothing was charged.
+                // The banner in the app owns the fix; this is the call-side
+                // explanation.
+                handleCallRefusal('email_unverified', t('call.emailUnverified'))
+                break
+              }
               if (msg.code === 'server_draining') {
                 serverDraining = true
                 info('ws.server_draining')

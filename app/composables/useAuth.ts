@@ -93,6 +93,10 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
   // BYOK: whether the account has a stored Gemini key. The call button is
   // gated on this; the key itself never reaches the browser.
   const hasApiKey = ref(false)
+  // emailVerified drives the "confirm your email" banner and mirrors the
+  // server's gate: with a mailer configured, an unverified account can sign in
+  // and browse but cannot start a call.
+  const emailVerified = ref(false)
   // Last four characters of the stored key, for the settings label only.
   const apiKeyLast4 = ref('')
   // Fixed enum consumed by loginWithGoogle after a reauth-required action.
@@ -133,6 +137,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     correctionsMigrated.value = false
     hasApiKey.value = false
     apiKeyLast4.value = ''
+    emailVerified.value = false
     returnView.value = ''
     showDeleteAccount.value = false
   }
@@ -146,6 +151,7 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
       hasPassword.value = payload?.hasPassword === true
       correctionsMigrated.value = payload?.correctionsMigrated === true
       hasApiKey.value = payload?.has_api_key === true
+      emailVerified.value = payload?.email_verified === true
       state.value = 'ready'
       error.value = ''
       // A reauth_required deletion parks the fixed return enum. Both a password
@@ -184,6 +190,17 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
       return false
     }
     return refresh()
+  }
+
+  // Ask for another verification link. The outcome is a small enum rather than
+  // a boolean so the banner can say "already sent" versus "that failed"; the
+  // server owns the real budget (3/hour per user).
+  const resendVerification = async (): Promise<'sent' | 'limited' | 'unavailable' | 'failed'> => {
+    const { res } = await request('/auth/verify-email/resend', { method: 'POST' })
+    if (res.ok) return 'sent'
+    if (res.status === 429) return 'limited'
+    if (res.status === 503) return 'unavailable'
+    return 'failed'
   }
 
   // Drop the in-memory session and send the user to the login screen. Used by
@@ -334,6 +351,8 @@ export function createAuthController(deps: AuthControllerDeps = {}) {
     correctionsMigrated,
     hasApiKey,
     apiKeyLast4,
+    emailVerified,
+    resendVerification,
     returnView,
     showDeleteAccount,
     register,
