@@ -174,3 +174,39 @@ func TestReadyReturns503DuringDrain(t *testing.T) {
 		t.Fatalf("during drain: /ready reason = %q, want %q", body["reason"], "draining")
 	}
 }
+
+func TestReserveRefusalBranchesDrainingVsAlreadyActive(t *testing.T) {
+	h := newWSHarness(t, testCfg())
+	cookie := h.register(t, "reserve-branch@example.com")
+	h.storeTestKey(t, "reserve-branch@example.com")
+	uid := userIDOf(t, h, "reserve-branch@example.com")
+
+	// Branch 1: active reservation (not draining) -> call_already_active.
+	if !h.deps.live.Reserve(uid) {
+		t.Fatal("initial Reserve failed")
+	}
+	origin := h.deps.cfg.AllowedOrigins[0]
+	conn1, _, err := h.dialWS(cookie, origin)
+	if err != nil {
+		t.Fatalf("dialWS (already active): %v", err)
+	}
+	defer conn1.Close()
+	if got := readWSErrorCode(t, conn1); got != "call_already_active" {
+		t.Fatalf("non-draining Reserve refusal = %q, want call_already_active", got)
+	}
+	h.deps.live.Release(uid)
+
+	// Branch 2: draining -> server_draining.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	h.deps.live.Drain(ctx)
+
+	conn2, _, err := h.dialWS(cookie, origin)
+	if err != nil {
+		t.Fatalf("dialWS (draining): %v", err)
+	}
+	defer conn2.Close()
+	if got := readWSErrorCode(t, conn2); got != "server_draining" {
+		t.Fatalf("draining Reserve refusal = %q, want server_draining", got)
+	}
+}
