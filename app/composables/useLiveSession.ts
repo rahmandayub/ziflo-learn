@@ -1160,6 +1160,9 @@ function createLiveSession() {
         }
         const sep = last.text && !last.text.endsWith(' ') ? ' ' : ''
         let combined = last.text + sep + text
+        if (role === 'tutor') {
+          combined = dedupeRepeatedTutorSentences(combined)
+        }
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
         last.text = combined
       }

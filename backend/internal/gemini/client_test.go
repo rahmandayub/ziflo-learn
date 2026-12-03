@@ -145,3 +145,31 @@ func TestBuildSetupMessagePlacesThinkingAndAffectiveInGenerationConfig(t *testin
 		t.Fatalf("expected generationConfig.enableAffectiveDialog=true, got %v", genCfg["enableAffectiveDialog"])
 	}
 }
+
+func TestRepeatLoopSuppressorTripsOnRepeatedFullSentenceAndResetsOnTurnEnd(t *testing.T) {
+	c := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
+
+	if sup, tripped := c.recordOutputTranscriptFragment("That sounds like a wonderful morning routine! "); sup || tripped {
+		t.Fatalf("first sentence must not trip loop suppressor (sup=%v tripped=%v)", sup, tripped)
+	}
+	if sup, tripped := c.recordOutputTranscriptFragment("What did you eat for breakfast?"); sup || tripped {
+		t.Fatalf("second distinct sentence must not trip loop suppressor (sup=%v tripped=%v)", sup, tripped)
+	}
+	if sup, tripped := c.recordOutputTranscriptFragment(" That sounds like a wonderful morning routine!"); !sup || !tripped {
+		t.Fatalf("repeated full sentence must trip loop suppressor (sup=%v tripped=%v)", sup, tripped)
+	}
+	if !c.isTutorLoopSuppressed() {
+		t.Fatalf("isTutorLoopSuppressed must be true after repeat loop")
+	}
+	if c.shouldForwardTutorText("What did you eat for breakfast?") {
+		t.Fatalf("shouldForwardTutorText must return false while loopSuppressed")
+	}
+
+	c.resetTutorTurnState()
+	if c.isTutorLoopSuppressed() {
+		t.Fatalf("resetTutorTurnState must clear loopSuppressed")
+	}
+	if sup, _ := c.recordOutputTranscriptFragment("That sounds like a wonderful morning routine! "); sup {
+		t.Fatalf("new turn must allow the sentence again")
+	}
+}

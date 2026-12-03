@@ -99,9 +99,11 @@ type Client struct {
 	// via both modelTurn.parts[].text and outputTranscription.text. The
 	// read loop runs on one goroutine, but guard with a mutex so tests
 	// driving callbacks concurrently stay safe.
-	tutorMu       sync.Mutex
-	lastTutorText string
-	lastTutorAt   time.Time
+	tutorMu        sync.Mutex
+	lastTutorText  string
+	lastTutorAt    time.Time
+	turnTranscript strings.Builder
+	loopSuppressed bool
 
 	// gemini-4-live v1beta session capabilities
 	thinkingLevel            string
@@ -191,6 +193,9 @@ func (c *Client) shouldForwardTutorText(text string) bool {
 	}
 	c.tutorMu.Lock()
 	defer c.tutorMu.Unlock()
+	if c.loopSuppressed {
+		return false
+	}
 	now := time.Now()
 	if trimmed == c.lastTutorText && now.Sub(c.lastTutorAt) < 10*time.Second {
 		return false
@@ -198,6 +203,85 @@ func (c *Client) shouldForwardTutorText(text string) bool {
 	c.lastTutorText = trimmed
 	c.lastTutorAt = now
 	return true
+}
+
+// normalizeSentence strips punctuation/case and collapses whitespace so
+// repeated sentences emitted in an audio decode loop can be detected reliably.
+func normalizeTutorSentence(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := true
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			lastSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// hasRepeatedSentenceInTurn checks whether the accumulated tutor turn text
+// contains the same complete sentence (>= 25 normalized chars, >= 4 words) more
+// than once.
+func hasRepeatedSentenceInTurn(fullText string) bool {
+	seen := make(map[string]struct{})
+	start := 0
+	for i := 0; i < len(fullText); i++ {
+		ch := fullText[i]
+		if ch != '.' && ch != '!' && ch != '?' {
+			continue
+		}
+		seg := strings.TrimSpace(fullText[start : i+1])
+		start = i + 1
+		norm := normalizeTutorSentence(seg)
+		if len(norm) < 25 || len(strings.Fields(norm)) < 4 {
+			continue
+		}
+		if _, exists := seen[norm]; exists {
+			return true
+		}
+		seen[norm] = struct{}{}
+	}
+	return false
+}
+
+// recordOutputTranscriptFragment tracks the current turn's spoken transcript
+// and trips loopSuppressed if the model begins repeating a complete sentence
+// verbatim within the same turn. Returns true when a repeat loop is active.
+func (c *Client) recordOutputTranscriptFragment(text string) (suppressed bool, newlyTripped bool) {
+	if strings.TrimSpace(text) == "" {
+		c.tutorMu.Lock()
+		sup := c.loopSuppressed
+		c.tutorMu.Unlock()
+		return sup, false
+	}
+	c.tutorMu.Lock()
+	defer c.tutorMu.Unlock()
+	if c.loopSuppressed {
+		return true, false
+	}
+	c.turnTranscript.WriteString(text)
+	if hasRepeatedSentenceInTurn(c.turnTranscript.String()) {
+		c.loopSuppressed = true
+		return true, true
+	}
+	return false, false
+}
+
+func (c *Client) isTutorLoopSuppressed() bool {
+	c.tutorMu.Lock()
+	defer c.tutorMu.Unlock()
+	return c.loopSuppressed
+}
+
+func (c *Client) resetTutorTurnState() {
+	c.tutorMu.Lock()
+	defer c.tutorMu.Unlock()
+	c.turnTranscript.Reset()
+	c.loopSuppressed = false
 }
 
 // SetToolResponseDelay makes the tool acknowledgement wait before it is sent,
@@ -413,14 +497,14 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		systemPrompt = c.personalityHint + "\n" + systemPrompt
 	}
 	if c.accentLabel != "" || c.accentHint != "" {
-		accentLine := "\nAccent & Pronunciation: "
+		accentLine := "Accent & Pronunciation: "
 		if c.accentLabel != "" {
 			accentLine += c.accentLabel + ". "
 		}
 		if c.accentHint != "" {
 			accentLine += c.accentHint
 		}
-		systemPrompt += strings.TrimSpace(accentLine)
+		systemPrompt += "\n" + strings.TrimSpace(accentLine)
 	}
 	if c.profileFor() == FeedbackProfileV2 {
 		// Replace the v1 correction-only rules with the two-layer contract.
@@ -440,7 +524,7 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		// the tool result never triggers generation, so a turn that opens
 		// with the tool call ends mute. Ordering speech first keeps every
 		// measured turn talking (63/63 engaged turns spoke before the call).
-		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool. Speak your reply only once; never repeat or rephrase it after calling the tool."
+		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool."
 	}
 
 	var thinkingCfg *ThinkingConfig
@@ -603,6 +687,7 @@ func (c *Client) SendAudioChunk(base64Data string) error {
 // tap-start, or the first voiced open-mic chunk). Valid because setup disables
 // automatic activity detection.
 func (c *Client) SendActivityStart() error {
+	c.resetTutorTurnState()
 	return c.sendRealtimeInput("activityStart", BidiRealtimeInputMessage{
 		RealtimeInput: RealtimeInput{
 			ActivityStart: &struct{}{},
@@ -963,6 +1048,7 @@ func (c *Client) readLoop() {
 
 		if resp.ServerContent != nil {
 			if resp.ServerContent.Interrupted {
+				c.resetTutorTurnState()
 				c.logInfo("gemini.interrupted")
 				if c.callbacks.OnInterrupted != nil {
 					c.callbacks.OnInterrupted()
@@ -972,7 +1058,7 @@ func (c *Client) readLoop() {
 			if resp.ServerContent.ModelTurn != nil {
 				for _, part := range resp.ServerContent.ModelTurn.Parts {
 					if part.InlineData != nil && part.InlineData.Data != "" {
-						if c.callbacks.OnAudioChunk != nil {
+						if !c.isTutorLoopSuppressed() && c.callbacks.OnAudioChunk != nil {
 							c.callbacks.OnAudioChunk(part.InlineData.Data)
 						}
 					}
@@ -980,7 +1066,7 @@ func (c *Client) readLoop() {
 						c.logDebug("gemini.text_part", "chars", len(part.Text))
 						// Forward model text parts as transcript fallback when
 						// outputAudioTranscription is unsupported by the model.
-						// 3.8-live emits the same sentence via both channels,
+						// Live models may emit the same sentence via both channels,
 						// so dedup identical repeats to avoid doubled bubbles.
 						if c.shouldForwardTutorText(part.Text) {
 							if c.callbacks.OnTranscription != nil {
@@ -995,7 +1081,11 @@ func (c *Client) readLoop() {
 
 			if resp.ServerContent.OutputTranscription != nil && resp.ServerContent.OutputTranscription.Text != "" {
 				c.logDebug("gemini.output_transcript", "chars", len(resp.ServerContent.OutputTranscription.Text))
-				if c.shouldForwardTutorText(resp.ServerContent.OutputTranscription.Text) {
+				suppressed, newlyTripped := c.recordOutputTranscriptFragment(resp.ServerContent.OutputTranscription.Text)
+				if newlyTripped {
+					c.logInfo("gemini.repeat_loop_suppressed")
+				}
+				if !suppressed && c.shouldForwardTutorText(resp.ServerContent.OutputTranscription.Text) {
 					if c.callbacks.OnTranscription != nil {
 						c.callbacks.OnTranscription("tutor", resp.ServerContent.OutputTranscription.Text)
 					}
@@ -1012,11 +1102,13 @@ func (c *Client) readLoop() {
 			}
 
 			if resp.ServerContent.TurnComplete && resp.ServerContent.InteractionStatus != "IN_PROGRESS" {
+				c.resetTutorTurnState()
 				c.logDebug("gemini.turn_complete", "interaction_status", resp.ServerContent.InteractionStatus)
 				if c.callbacks.OnTurnComplete != nil {
 					c.callbacks.OnTurnComplete()
 				}
 			} else if resp.ServerContent.InteractionStatus == "IDLE" {
+				c.resetTutorTurnState()
 				c.logDebug("gemini.interaction_idle")
 				if c.callbacks.OnTurnComplete != nil {
 					c.callbacks.OnTurnComplete()
