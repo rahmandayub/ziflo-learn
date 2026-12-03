@@ -55,9 +55,9 @@ type turnTimeline struct {
 	usageFrames     int
 }
 
-// beginTurnTimeline arms the timeline at activityEnd. A parked (un-emitted)
-// previous timeline is emitted first, so a mute turn can never be silently
-// absorbed into the next one.
+// beginTurnTimeline arms the timeline at activityEnd (or text send). A parked
+// (un-emitted) previous timeline is emitted first, so a mute turn can never be
+// silently absorbed into the next one.
 func (s *Session) beginTurnTimeline(turn int) {
 	s.tlMu.Lock()
 	old := s.timeline
@@ -65,7 +65,12 @@ func (s *Session) beginTurnTimeline(turn int) {
 	s.tlMu.Unlock()
 
 	s.userTranscriptMu.Lock()
-	s.turnUserTranscript = ""
+	// Preserve user transcription chunks that streamed in while the mic was open
+	// (between activityStart and activityEnd) for this exact turn.
+	if s.turnTranscriptID != turn {
+		s.turnTranscriptID = turn
+		s.turnUserTranscript = ""
+	}
 	s.turnRetried = false
 	s.userTranscriptMu.Unlock()
 

@@ -173,3 +173,32 @@ func TestRepeatLoopSuppressorTripsOnRepeatedFullSentenceAndResetsOnTurnEnd(t *te
 		t.Fatalf("new turn must allow the sentence again")
 	}
 }
+
+func TestBuildSessionSystemPromptPreservesProfileAndRules(t *testing.T) {
+	c := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
+	c.SetCorrectionMode("nonblocking")
+	c.SetAccentContext("en-US", "American English", "Natural US pronunciation.", "Warm and encouraging.")
+	v1Prompt := c.BuildSessionSystemPrompt("English", "Intermediate", "", "Maya", "Travel")
+	for _, want := range []string{
+		"Warm and encouraging.",
+		"Accent & Pronunciation: American English.",
+		"Speak-first rule:",
+		"Pedagogical Tool Rules (English Learning MVP):",
+	} {
+		if !strings.Contains(v1Prompt, want) {
+			t.Fatalf("expected v1 prompt to contain %q", want)
+		}
+	}
+
+	c.SetFeedbackProfile(FeedbackProfileV2)
+	v2Prompt := c.BuildSessionSystemPrompt("English", "Intermediate", "", "Maya", "Travel")
+	if strings.Contains(v2Prompt, "Pedagogical Tool Rules (English Learning MVP):") {
+		t.Fatalf("v2 prompt should replace v1 rules")
+	}
+	if !strings.Contains(v2Prompt, "Feedback Tool Rules v2") {
+		t.Fatalf("expected v2 prompt to contain v2 rules")
+	}
+	if !strings.Contains(v2Prompt, "Speak-first rule:") {
+		t.Fatalf("expected v2 prompt to preserve Speak-first rule")
+	}
+}

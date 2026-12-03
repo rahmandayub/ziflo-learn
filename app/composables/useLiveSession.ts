@@ -678,6 +678,10 @@ function createLiveSession() {
   // speaking. We must keep "Checking..." until either the tool frame arrives,
   // the tutor finishes the turn, or CORRECTION_WINDOW_MS expires.
   const tutorTurnDone = new Set<number>()
+  // Turns for which the server kicked off an async recovery retry after
+  // turn_complete omitted report_learning_feedback. Keeps "Checking…" open
+  // (bounded by CORRECTION_WINDOW_MS) until recovery delivers a verdict.
+  const awaitingRetryFeedback = new Set<number>()
 
   const clearTurnTimer = (map: Map<number, ReturnType<typeof setTimeout>>, turnId: number) => {
     const timer = map.get(turnId)
@@ -780,7 +784,24 @@ function createLiveSession() {
   }
 
   const resolveFeedback = (turnId: number, payload: any) => {
+    awaitingRetryFeedback.delete(turnId)
     const target = findTurnMessage(turnId)
+    if (payload && payload.status === 'unavailable') {
+      if (target) {
+        if (isMetaUtterance(target.text)) {
+          target.feedbackStatus = 'not_applicable'
+          target.transcriptFinal = true
+          delete target.correction
+          delete target.turnCorrection
+          delete target.feedback
+          delete target.analysis
+        } else {
+          applyUnavailableToTurn(turnId, 'retry_failed')
+        }
+      }
+      clearTurnTimer(correctionWindows, turnId)
+      return
+    }
     // Enhancement (v2) is parsed before the correction verdict: it must attach
     // even when the sentence is correct, which is precisely the case the v1
     // "good" path would otherwise erase.
@@ -941,9 +962,10 @@ function createLiveSession() {
       return
     }
     // Only mark unavailable at settle time if the tutor has already finished
-    // replying for this turn; otherwise keep the checking window armed so late
-    // nonblocking tool calls never flash "Feedback not available" first.
-    if (tutorTurnDone.has(turnId)) {
+    // replying for this turn and no server retry is in flight; otherwise keep
+    // the checking window armed so late / retried verdicts never flash
+    // "Feedback unavailable" first.
+    if (tutorTurnDone.has(turnId) && !awaitingRetryFeedback.has(turnId)) {
       clearTurnTimer(correctionWindows, turnId)
       resolveMissingVerdict(turnId)
     }
@@ -981,6 +1003,7 @@ function createLiveSession() {
     correctionWindows.clear()
     pendingFeedback.clear()
     tutorTurnDone.clear()
+    awaitingRetryFeedback.clear()
   }
 
   const finalizeUserVoiceTurn = () => {
@@ -1051,7 +1074,7 @@ function createLiveSession() {
             delete m.feedback
             delete m.analysis
           } else if (m.turnId !== undefined) {
-            if (tutorTurnDone.has(m.turnId) && !correctionWindows.has(m.turnId)) {
+            if (tutorTurnDone.has(m.turnId) && !awaitingRetryFeedback.has(m.turnId) && !correctionWindows.has(m.turnId)) {
               applyUnavailableToTurn(m.turnId, 'kai_replied_without_feedback')
             } else if (!correctionWindows.has(m.turnId)) {
               armTranscriptSettle(m.turnId)
@@ -2133,7 +2156,8 @@ function createLiveSession() {
                 errors: Array.isArray(msg.errors) ? msg.errors.length : 0,
                 has_suggestions: Boolean(msg.suggestions),
               })
-              if (msg.suggestions) {
+              const latestUserTurn = [...messages.value].reverse().find((m) => m.role === 'user' && m.turnId !== undefined)?.turnId
+              if (msg.suggestions && (typeof msg.turn_id !== 'number' || latestUserTurn === undefined || msg.turn_id >= latestUserTurn)) {
                 currentTurnSuggestions.value = msg.suggestions
               }
               // Turn-addressed delivery: the frame names the turn it describes,
@@ -2256,7 +2280,10 @@ function createLiveSession() {
                 const id = lastUser.turnId ?? turnSeq
                 if (lastUser.turnId === undefined) lastUser.turnId = id
                 tutorTurnDone.add(id)
-                if (lastUser.transcriptFinal && lastUser.feedbackStatus === 'pending') {
+                if (msg.feedback_pending === true && lastUser.feedbackStatus === 'pending') {
+                  awaitingRetryFeedback.add(id)
+                  armTranscriptSettle(id)
+                } else if (lastUser.transcriptFinal && lastUser.feedbackStatus === 'pending' && !awaitingRetryFeedback.has(id)) {
                   clearTurnTimer(correctionWindows, id)
                   resolveMissingVerdict(id)
                 } else {

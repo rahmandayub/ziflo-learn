@@ -217,3 +217,54 @@ test('voice turn stays pending past transcript settle while tutor has not finish
   store.endCall()
   await sleep(5)
 })
+
+test('turn_complete with feedback_pending keeps Checking past settle until recovery lands or fails', async () => {
+  await store.startCall()
+  await sleep(10)
+  currentSocket().onopen?.()
+  emit({ type: 'status', status: 'listening', session_id: 'test-session' })
+
+  store.isTalking.value = true
+  await sleep(5)
+  store.isTalking.value = false
+  const turn1Id = lastTurnStartId()
+  emit({ type: 'transcript', speaker: 'user', message: 'Yesterday I go to the store.', turn_id: turn1Id })
+  emit({ type: 'turn_complete', turn_id: turn1Id, feedback_pending: true })
+  const turn1 = store.messages.value.filter((m) => m.role === 'user').at(-1)
+  assert.ok(turn1, 'first user turn created')
+
+  await sleep(TRANSCRIPT_SETTLE_MS + 200)
+  assert.equal(
+    turn1.feedbackStatus,
+    'pending',
+    'must remain pending (not flash unavailable) while server recovery is in flight'
+  )
+
+  emit({
+    type: 'learning_feedback',
+    turn_id: turn1Id,
+    status: 'corrected',
+    original: 'Yesterday I go to the store.',
+    corrected_full: 'Yesterday I went to the store.',
+    errors: [{ span_original: 'go', span_corrected: 'went', category: 'verb_form', rule: 'Past action.' }],
+  })
+  await sleep(20)
+  assert.equal(turn1.feedbackStatus, 'corrected', 'recovered verdict resolves pending turn to corrected')
+
+  store.isTalking.value = true
+  await sleep(5)
+  store.isTalking.value = false
+  const turn2Id = lastTurnStartId()
+  emit({ type: 'transcript', speaker: 'user', message: 'She like coffee.', turn_id: turn2Id })
+  emit({ type: 'turn_complete', turn_id: turn2Id, feedback_pending: true })
+  const turn2 = store.messages.value.filter((m) => m.role === 'user').at(-1)
+  await sleep(TRANSCRIPT_SETTLE_MS + 100)
+  assert.equal(turn2.feedbackStatus, 'pending', 'second pending turn stays Checking while retrying')
+
+  emit({ type: 'learning_feedback', turn_id: turn2Id, status: 'unavailable' })
+  await sleep(20)
+  assert.equal(turn2.feedbackStatus, 'unavailable', 'explicit unavailable resolves failed recovery cleanly')
+
+  store.endCall()
+  await sleep(5)
+})

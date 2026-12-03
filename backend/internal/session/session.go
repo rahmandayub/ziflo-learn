@@ -153,8 +153,9 @@ type Session struct {
 	onTerminalClose   func()
 	terminalCloseOnce sync.Once
 
-	// User transcript and retry tracking for v2 spoke_no_tool retry.
+	// User transcript and retry tracking for missing-tool fallback recovery.
 	userTranscriptMu    sync.Mutex
+	turnTranscriptID    int
 	turnUserTranscript  string
 	turnRetried         bool
 	feedbackRetryRunner func(ctx context.Context, turnID int, text string) gemini.TurnResult
@@ -597,6 +598,7 @@ func (s *Session) beginUserActivity(clientTurnID int) bool {
 		return false
 	}
 	turn := s.adoptTurnID(clientTurnID)
+	s.beginUserTranscriptTurn(turn)
 	s.metrics.TurnStarted()
 	s.markActivityStart(turn)
 	if s.activitySender != nil {
@@ -1092,8 +1094,16 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 		// A typed turn has no activityStart/activityEnd to carry its id, so
 		// adopt and close it here; otherwise grammar feedback for this turn is
 		// stamped with the previous (voice) turn and lands on the wrong bubble.
+		var typedTurn int
 		if clientMsg.TurnID > 0 {
-			s.noteTypedTurn(s.adoptTurnID(clientMsg.TurnID))
+			typedTurn = s.adoptTurnID(clientMsg.TurnID)
+			s.noteTypedTurn(typedTurn)
+		} else {
+			typedTurn = s.currentTurnID()
+			if typedTurn == 0 {
+				typedTurn = s.nextTurnID()
+				s.noteTypedTurn(typedTurn)
+			}
 		}
 		if text, ok := clientMsg.Data["text"].(string); ok && text != "" {
 			if len(text) > s.cfg.MaxTextLen {
@@ -1101,6 +1111,8 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 				break
 			}
 			log.Printf("[SESSION] Client sent text input (%d chars)", len(text))
+			s.setTypedTurnTranscript(typedTurn, text)
+			s.beginTurnTimeline(typedTurn)
 			s.forwardOrBufferText(text)
 		}
 	case "session_end":
@@ -1163,10 +1175,7 @@ func (s *Session) handleUpdateContext(data map[string]interface{}) {
 	if !ok || gc == nil {
 		return
 	}
-	prompt := gemini.BuildSystemPrompt(s.targetLang, s.userLevel, "", s.characterName, s.topic)
-	if acc, ok := catalog.ResolveAccent(s.targetLang, s.accent); ok {
-		prompt += "\nAccent & Pronunciation: " + acc.Label + ". " + acc.PromptHint
-	}
+	prompt := gc.BuildSessionSystemPrompt(s.targetLang, s.userLevel, "", s.characterName, s.topic)
 	if err := gc.SendContextUpdate(prompt); err != nil {
 		log.Printf("[SESSION] Failed to send contextUpdate: %v", obs.RedactSecrets(err.Error()))
 		return
@@ -1215,14 +1224,49 @@ func (s *Session) handleLearningFeedback(data gemini.LearningFeedbackData) {
 	s.handleLearningFeedbackForTurn(s.lastCompletedTurnID(), data)
 }
 
+func (s *Session) activeTranscriptTurnID() int {
+	if id := s.currentTurnID(); id > 0 {
+		return id
+	}
+	s.tlMu.Lock()
+	defer s.tlMu.Unlock()
+	if s.timeline != nil {
+		return s.timeline.turnID
+	}
+	return 0
+}
+
+func (s *Session) beginUserTranscriptTurn(turnID int) {
+	s.userTranscriptMu.Lock()
+	if s.turnTranscriptID != turnID {
+		s.turnTranscriptID = turnID
+		s.turnUserTranscript = ""
+	}
+	s.turnRetried = false
+	s.userTranscriptMu.Unlock()
+}
+
+func (s *Session) setTypedTurnTranscript(turnID int, text string) {
+	s.userTranscriptMu.Lock()
+	s.turnTranscriptID = turnID
+	s.turnUserTranscript = text
+	s.turnRetried = false
+	s.userTranscriptMu.Unlock()
+}
+
 // handleTranscription forwards one transcript piece, stamped with the turn it
 // belongs to so the browser can append late words to the right bubble (TRC-3).
 // Text itself is never logged: only the timing delta and the length.
 func (s *Session) handleTranscription(speaker, text string) {
 	s.logInputTranscriptionDelta(speaker, text)
 	if speaker == "user" {
+		turnID := s.activeTranscriptTurnID()
 		s.userTranscriptMu.Lock()
-		if s.turnUserTranscript != "" {
+		if s.turnTranscriptID != turnID {
+			s.turnTranscriptID = turnID
+			s.turnUserTranscript = text
+			s.turnRetried = false
+		} else if s.turnUserTranscript != "" {
 			s.turnUserTranscript += " " + text
 		} else {
 			s.turnUserTranscript = text
@@ -1590,26 +1634,24 @@ func (s *Session) handleTurnComplete() {
 	// emits now; a mute turn parks until audio lands or the next turn
 	// begins, because audio may arrive after turnComplete.
 	s.settleTurnTimeline()
-	s.maybeRetrySpokeNoTool()
+	feedbackPending := s.maybeRetrySpokeNoTool()
 	s.sendClientMessage(gemini.ServerMessage{
-		Type:   "turn_complete",
-		TurnID: s.currentTurnID(),
+		Type:            "turn_complete",
+		TurnID:          s.currentTurnID(),
+		FeedbackPending: feedbackPending,
 	})
 }
 
-// maybeRetrySpokeNoTool executes a single retry for a turn that ended with no
-// report_learning_feedback verdict, gated behind the v2 feedback profile. Both
-// the G11 class (silent turn, no tool call) and the spoke-no-tool class are
-// covered; a turn with an empty user transcript is never retried. Tokens from
-// the retry are counted in the per-key bucket.
-func (s *Session) maybeRetrySpokeNoTool() {
-	if s.feedbackProfile != gemini.FeedbackProfileV2 {
-		return
-	}
+// maybeRetrySpokeNoTool executes a single recovery attempt for a turn that
+// ended without a report_learning_feedback verdict, across both v1 and v2
+// profiles. Both silent_no_tool and spoke_no_tool are covered; a turn with an
+// empty user transcript is never retried. Returns true when an async recovery
+// pass was launched so turn_complete can keep "Checking…" open in the UI.
+func (s *Session) maybeRetrySpokeNoTool() bool {
 	s.userTranscriptMu.Lock()
 	if s.turnRetried {
 		s.userTranscriptMu.Unlock()
-		return
+		return false
 	}
 	transcript := strings.TrimSpace(s.turnUserTranscript)
 	s.userTranscriptMu.Unlock()
@@ -1618,19 +1660,27 @@ func (s *Session) maybeRetrySpokeNoTool() {
 	tl := s.timeline
 	if tl == nil || tl.hadToolCall {
 		s.tlMu.Unlock()
-		return
+		return false
 	}
 	initialClass := "silent_no_tool"
 	if tl.hadAudio {
 		initialClass = "spoke_no_tool"
 	}
+	turnID := tl.turnID
 	s.tlMu.Unlock()
 
 	if transcript == "" {
-		return
+		return false
 	}
 
-	turnID := s.currentTurnID()
+	_, hasLiveClient := s.getGeminiClient().(*gemini.Client)
+	if s.feedbackRetryRunner == nil && !hasLiveClient {
+		return false
+	}
+
+	if turnID == 0 {
+		turnID = s.currentTurnID()
+	}
 	s.userTranscriptMu.Lock()
 	// Marked before dispatch so a second turnComplete cannot start a duplicate
 	// retry while the first one is still dialing.
@@ -1643,11 +1693,22 @@ func (s *Session) maybeRetrySpokeNoTool() {
 	s.safeGo("session.feedback_retry", func() {
 		s.runSpokeNoToolRetry(turnID, transcript, initialClass)
 	}, nil)
+	return true
 }
 
 // runSpokeNoToolRetry is the blocking half of maybeRetrySpokeNoTool. It always
 // runs off the provider read loop.
 func (s *Session) runSpokeNoToolRetry(turnID int, transcript, initialClass string) {
+	// Reinforce the live session so subsequent turns resume calling
+	// report_learning_feedback natively instead of repeating the omission.
+	if s.feedbackRetryRunner == nil {
+		if gc, ok := s.getGeminiClient().(*gemini.Client); ok && gc != nil {
+			if err := gc.SendFeedbackReminder(s.targetLang, s.userLevel, s.characterName, s.topic); err != nil {
+				log.Printf("[SESSION] Failed to send feedback reminder: %v", obs.RedactSecrets(err.Error()))
+			}
+		}
+	}
+
 	initialResult := gemini.TurnResult{
 		ToolCalled:  false,
 		StopReason:  initialClass,
@@ -1668,7 +1729,8 @@ func (s *Session) runSpokeNoToolRetry(turnID int, transcript, initialClass strin
 		return s.runLiveFeedbackRetry(turnID, transcript)
 	}
 
-	res := gemini.ExecuteTurnWithV2Retry(s.feedbackProfile, runner, func(tokens int) {
+	// Execute one recovery attempt (never retries 429 or timeout).
+	res := gemini.ExecuteTurnWithV2Retry(gemini.FeedbackProfileV2, runner, func(tokens int) {
 		if tokens > 0 && s.keyHash != "" {
 			s.limiterFor().Record(s.keyHash, tokens, false)
 		}
@@ -1691,8 +1753,14 @@ func (s *Session) runSpokeNoToolRetry(turnID int, transcript, initialClass strin
 
 	if res.ToolCalled && res.Args != nil {
 		data := gemini.ParseLearningFeedbackArgs(res.Args)
-		s.dispatchLearningFeedback(data)
+		s.handleLearningFeedbackForTurn(turnID, data)
+		return
 	}
+	s.sendClientMessage(gemini.ServerMessage{
+		Type:   "learning_feedback",
+		TurnID: turnID,
+		Status: "unavailable",
+	})
 }
 
 func (s *Session) runLiveFeedbackRetry(turnID int, transcript string) gemini.TurnResult {

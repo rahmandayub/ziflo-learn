@@ -489,9 +489,10 @@ func (c *Client) SendContextUpdate(systemPrompt string) error {
 	return c.conn.WriteJSON(msg)
 }
 
-// buildSetupMessage is the single place the BidiGenerateContent setup payload
-// is assembled, split out so tests can assert the exact wire shape.
-func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
+// BuildSessionSystemPrompt assembles the active session's full system
+// instruction including character personality, accent guidance, feedback
+// profile rules, and speak-first nonblocking rules.
+func (c *Client) BuildSessionSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic string) string {
 	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
 	if c.personalityHint != "" {
 		systemPrompt = c.personalityHint + "\n" + systemPrompt
@@ -526,6 +527,22 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		// measured turn talking (63/63 engaged turns spoke before the call).
 		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool."
 	}
+	return systemPrompt
+}
+
+// SendFeedbackReminder pushes an updated systemInstruction after a turn omits
+// report_learning_feedback so subsequent turns in the live session resume
+// calling the tool instead of repeating the omission from context.
+func (c *Client) SendFeedbackReminder(targetLanguage, userLevel, personaName, topic string) error {
+	prompt := c.BuildSessionSystemPrompt(targetLanguage, userLevel, "", personaName, topic)
+	prompt += "\nTool-call reminder: You skipped calling `report_learning_feedback` on the previous learner turn. From the very next learner turn onward, you MUST call `report_learning_feedback` exactly once on every learner turn (right after your spoken reply)."
+	return c.SendContextUpdate(prompt)
+}
+
+// buildSetupMessage is the single place the BidiGenerateContent setup payload
+// is assembled, split out so tests can assert the exact wire shape.
+func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
+	systemPrompt := c.BuildSessionSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
 
 	var thinkingCfg *ThinkingConfig
 	if c.thinkingLevel != "" {
