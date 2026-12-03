@@ -34,8 +34,8 @@ export type PhaseEvent =
   | 'connected'
   | 'user_speech'
   | 'user_done'
-  | 'kai_audio'
-  | 'kai_done'
+  | 'tutor_audio'
+  | 'tutor_done'
   | 'reconnect'
   | 'fail'
   | 'reset'
@@ -66,21 +66,21 @@ const TRANSITIONS: Record<SessionPhase, Partial<Record<PhaseEvent, SessionPhase>
   },
   listening: {
     user_done: 'thinking',
-    kai_audio: 'speaking',
+    tutor_audio: 'speaking',
     reconnect: 'reconnecting',
     fail: 'error',
     reset: 'idle',
   },
   thinking: {
-    kai_audio: 'speaking',
-    kai_done: 'ready',
+    tutor_audio: 'speaking',
+    tutor_done: 'ready',
     user_speech: 'listening',
     reconnect: 'reconnecting',
     fail: 'error',
     reset: 'idle',
   },
   speaking: {
-    kai_done: 'ready',
+    tutor_done: 'ready',
     user_speech: 'listening',
     reconnect: 'reconnecting',
     fail: 'error',
@@ -101,14 +101,14 @@ export function nextPhase(current: SessionPhase, event: PhaseEvent): SessionPhas
 }
 
 /** Human label per phase, used by the header and the mic caption. */
-export function phaseLabel(phase: SessionPhase, persona = 'Kai'): string {
+export function phaseLabel(phase: SessionPhase, character = 'Tutor'): string {
   switch (phase) {
     case 'listening':
       return t('status.listening')
     case 'thinking':
       return t('status.thinking')
     case 'speaking':
-      return t('status.speaking', { persona })
+      return t('status.speaking', { persona: character })
     case 'reconnecting':
       return t('status.reconnecting')
     case 'error':
@@ -141,14 +141,14 @@ export function phaseDot(phase: SessionPhase): string {
 }
 
 /** Short helper line under the mic. */
-export function phaseCaption(phase: SessionPhase, persona = 'Kai'): string {
+export function phaseCaption(phase: SessionPhase, character = 'Tutor'): string {
   switch (phase) {
     case 'listening':
       return t('status.listening')
     case 'thinking':
       return t('status.thinking')
     case 'speaking':
-      return t('status.speaking', { persona })
+      return t('status.speaking', { persona: character })
     case 'reconnecting':
       return t('status.reconnecting')
     case 'error':

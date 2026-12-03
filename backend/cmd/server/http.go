@@ -61,6 +61,7 @@ type appDeps struct {
 	// (no SMTP configured) and accounts simply stay unverified. Handlers must
 	// treat nil as "feature unavailable", never as an error to log per request.
 	mailer mail.Sender
+	voices *gemini.VoicesClient
 	// dialServe runs the provider leg for one admitted call and blocks until
 	// the call ends; a returned error means the call never connected (refund
 	// path). Nil selects defaultDialServe (sess.Start, whose non-nil return
@@ -97,6 +98,8 @@ func (d *appDeps) routes(mux *http.ServeMux) {
 	mux.Handle("GET /auth/me", d.requireSession(d.handleMe))
 	mux.Handle("GET /me/preferences", d.requireSession(d.handleGetPreferences))
 	mux.Handle("PUT /me/preferences", csrfGuard(d.requireSession(d.handlePutPreferences)))
+	mux.Handle("GET /api/catalog", http.HandlerFunc(d.handleGetCatalog))
+	mux.Handle("GET /me/voices", d.requireSession(d.handleGetVoices))
 	mux.Handle("GET /me/usage", d.requireSession(d.handleGetUsage))
 	mux.Handle("GET /me/corrections", d.requireSession(d.handleListCorrections))
 	mux.Handle("PUT /me/corrections", csrfGuard(d.requireSession(d.handlePutCorrections)))

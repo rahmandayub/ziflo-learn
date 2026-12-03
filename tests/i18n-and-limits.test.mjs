@@ -88,9 +88,9 @@ test('the landing copy lives in the catalogue, not in the components', () => {
   assert.equal(t('landing.hero.cta'), 'Start speaking')
 
   const landing = readFileSync('app/components/marketing/LandingView.vue', 'utf8')
-  const mockup = readFileSync('app/components/marketing/KaiPreview.vue', 'utf8')
+  const mockup = readFileSync('app/components/marketing/TutorPreview.vue', 'utf8')
   assert.match(landing, /t\('landing\./, 'LandingView must read the catalogue')
-  assert.match(mockup, /t\('landing\.mockup\./, 'KaiPreview must read the catalogue')
+  assert.match(mockup, /t\('landing\.mockup\./, 'TutorPreview must read the catalogue')
   assert.doesNotMatch(landing, /Speak English out loud/, 'the headline must not be hardcoded')
   assert.doesNotMatch(mockup, /I go to cafe yesterday/, 'the mockup line must not be hardcoded')
 })

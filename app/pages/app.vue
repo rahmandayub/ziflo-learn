@@ -81,6 +81,8 @@ const {
     conversationState,
     targetLanguage,
     userLevel,
+    accent,
+    character,
     persona,
     voice,
     noiseThreshold,
@@ -384,7 +386,8 @@ onUnmounted(() => {
             v-model:targetLanguage="targetLanguage"
             v-model:userLevel="userLevel"
             v-model:noiseThreshold="noiseThreshold"
-            v-model:persona="persona"
+            v-model:accent="accent"
+            v-model:character="character"
             v-model:voice="voice"
             @close="closeSettings"
             @open-saved="() => { closeSettings(); openSavedEntry(); }"

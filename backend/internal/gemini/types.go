@@ -11,11 +11,15 @@ type BidiSetupMessage struct {
 }
 
 type SetupConfig struct {
-	Model               string               `json:"model"`
-	GenerationConfig    *GenerationConfig    `json:"generationConfig,omitempty"`
-	SystemInstruction   *SystemInstruction   `json:"systemInstruction,omitempty"`
-	RealtimeInputConfig *RealtimeInputConfig `json:"realtimeInputConfig,omitempty"`
-	Tools               []Tool               `json:"tools,omitempty"`
+	Model                    string                    `json:"model"`
+	GenerationConfig         *GenerationConfig         `json:"generationConfig,omitempty"`
+	ThinkingConfig           *ThinkingConfig           `json:"thinkingConfig,omitempty"`
+	EnableAffectiveDialog    *bool                     `json:"enableAffectiveDialog,omitempty"`
+	InputAudioTranscription  *AudioTranscriptionConfig `json:"inputAudioTranscription,omitempty"`
+	OutputAudioTranscription *AudioTranscriptionConfig `json:"outputAudioTranscription,omitempty"`
+	SystemInstruction        *SystemInstruction        `json:"systemInstruction,omitempty"`
+	RealtimeInputConfig      *RealtimeInputConfig      `json:"realtimeInputConfig,omitempty"`
+	Tools                    []Tool                    `json:"tools,omitempty"`
 	// Opt-in so the server sends SessionResumptionUpdate.
 	// For a new session send an empty object {}; for resume fill Handle
 	// with the last token. See:
@@ -24,6 +28,28 @@ type SetupConfig struct {
 	// ContextWindowCompression removes the 15-minute audio-only Live API
 	// session cap via sliding window compression.
 	ContextWindowCompression *ContextWindowCompressionConfig `json:"contextWindowCompression,omitempty"`
+}
+
+// ThinkingConfig configures gemini-4-live reasoning depth (MINIMAL, LOW, MEDIUM, HIGH).
+type ThinkingConfig struct {
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+	IncludeThoughts bool   `json:"includeThoughts,omitempty"`
+}
+
+// AudioTranscriptionConfig enables real-time transcription of input or output audio.
+type AudioTranscriptionConfig struct {
+	LanguageCodes []string `json:"languageCodes,omitempty"`
+}
+
+// BidiContextUpdateMessage sends mid-session instruction or tool updates via send_context_update.
+type BidiContextUpdateMessage struct {
+	ContextUpdate ContextUpdatePayload `json:"contextUpdate"`
+}
+
+// ContextUpdatePayload carries updated systemInstruction and/or tools mid-session.
+type ContextUpdatePayload struct {
+	SystemInstruction *SystemInstruction `json:"systemInstruction,omitempty"`
+	Tools             []Tool             `json:"tools,omitempty"`
 }
 
 type Tool struct {
@@ -35,7 +61,7 @@ type FunctionDeclaration struct {
 	Description string            `json:"description"`
 	Parameters  *SchemaParameters `json:"parameters,omitempty"`
 	// Behavior selects blocking vs asynchronous execution. Empty means the
-	// model default. On gemini-3.8-live the default is NON_BLOCKING, which lets
+	// model default. On gemini-4-live the default is NON_BLOCKING, which lets
 	// Kai keep speaking while the tool result is still being produced.
 	// https://ai.google.dev/gemini-api/docs/live-api/tools
 	Behavior string `json:"behavior,omitempty"`
@@ -102,7 +128,8 @@ type AutomaticActivityDetection struct {
 }
 
 type SpeechConfig struct {
-	VoiceConfig *VoiceConfig `json:"voiceConfig,omitempty"`
+	VoiceConfig  *VoiceConfig `json:"voiceConfig,omitempty"`
+	LanguageCode string       `json:"languageCode,omitempty"`
 }
 
 type VoiceConfig struct {
@@ -290,6 +317,7 @@ type ServerContent struct {
 	InputTranscription  *OutputTranscription `json:"inputTranscription,omitempty"`
 	Interrupted         bool                 `json:"interrupted,omitempty"`
 	TurnComplete        bool                 `json:"turnComplete,omitempty"`
+	InteractionStatus   string               `json:"interactionStatus,omitempty"`
 }
 
 type OutputTranscription struct {
@@ -391,7 +419,7 @@ type ServerMessage struct {
 	// with the server's answer (DEBUGGING-STANDARDS TRC-3).
 	TurnID        int               `json:"turn_id,omitempty"`
 	Data          string            `json:"data,omitempty"`           // base64 audio chunk
-	Speaker       string            `json:"speaker,omitempty"`        // "kai" | "user" for transcript messages
+	Speaker       string            `json:"speaker,omitempty"`        // "tutor" | "user" for transcript messages
 	Original      string            `json:"original,omitempty"`       // for learning_feedback
 	CorrectedFull string            `json:"corrected_full,omitempty"` // for learning_feedback
 	Errors        []ErrorDetail     `json:"errors,omitempty"`         // for learning_feedback

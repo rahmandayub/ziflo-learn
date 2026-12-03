@@ -16,7 +16,7 @@ const props = withDefaults(
     // Turn id currently highlighted from the notes panel (cross-highlight).
     highlightId?: number | null
   }>(),
-  { persona: 'Kai', status: 'idle', screenState: '', hintOpen: false, highlightId: null }
+  { persona: 'Maya', status: 'idle', screenState: '', hintOpen: false, highlightId: null }
 )
 
 const emit = defineEmits<{
@@ -144,7 +144,7 @@ onMounted(() => {
   <div class="relative flex-1 flex flex-col min-h-0 w-full overflow-hidden">
     <div aria-live="polite" aria-atomic="true" class="sr-only">
       <template v-if="messages.length > 0">
-        {{ messages[messages.length - 1]?.role === 'kai' ? 'Kai: ' : 'You: ' }}{{ messages[messages.length - 1]?.text }}
+        {{ messages[messages.length - 1]?.role === 'tutor' ? `${persona}: ` : 'You: ' }}{{ messages[messages.length - 1]?.text }}
       </template>
     </div>
 

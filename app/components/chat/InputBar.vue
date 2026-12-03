@@ -92,7 +92,7 @@ onUnmounted(() => {
 // otherwise typing goes blind while Kai speaks or thinks. Empty (but
 // height-reserved) when idle so the footer never jumps.
 const textModeStatus = computed(() => {
-  if (isAiSpeaking.value) return 'Kai is speaking…'
+  if (isAiSpeaking.value) return 'Tutor is speaking…'
   if (isThinking.value) return 'Thinking…'
   return ''
 })
@@ -167,7 +167,7 @@ const isThinking = computed(() => screenStateResolved.value === 'processing')
 const isRecordingState = computed(() => screenStateResolved.value === 'recording')
 
 const micButtonLabel = computed(() => {
-  if (isAiSpeaking.value) return 'Kai is speaking…'
+  if (isAiSpeaking.value) return 'Tutor is speaking…'
   if (props.isMuted) return 'Microphone muted'
   // Tap mode: one tap starts, one tap sends. Captions never say "hold".
   if (props.micMode === 'push_to_talk' && props.talkTrigger === 'tap') {

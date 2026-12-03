@@ -27,7 +27,7 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 		case 1:
 			return []SuggestionItem{
 				{
-					Text: "Tell Kai a simple fact about yourself or your day.",
+					Text: "Tell your tutor a simple fact about yourself or your day.",
 				},
 			}
 		case 2:
@@ -80,7 +80,7 @@ func GenerateFallbackSuggestions(level string, stage int, question, topic string
 		case 1:
 			return []SuggestionItem{
 				{
-					Text: "Kai asked: " + qClean,
+					Text: "Tutor asked: " + qClean,
 				},
 			}
 		case 2:

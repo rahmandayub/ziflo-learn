@@ -209,12 +209,12 @@ func TestStoreUsersAndPreferencesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPreferences default: %v", err)
 	}
-	if prefs.TargetLanguage != "English" || prefs.Level != "Intermediate" || prefs.Voice != "Aoede" || prefs.Persona != "Kai" || prefs.StyleSuggestions {
+	if prefs.TargetLanguage != "English" || prefs.Level != "Intermediate" || prefs.Accent != "en-US" || prefs.Voice != "Aoede" || prefs.Character != "Maya" || prefs.StyleSuggestions {
 		t.Fatalf("unexpected defaults: %+v", prefs)
 	}
 	got, err := s.UpsertPreferences(ctx, u.ID, Preferences{
-		TargetLanguage: "Spanish", Level: "Beginner", Voice: "Aoede",
-		Persona: "Kai", StyleSuggestions: true,
+		TargetLanguage: "Spanish", Level: "Beginner", Accent: "en-US", Voice: "Aoede",
+		Character: "Maya", StyleSuggestions: true,
 	})
 	if err != nil {
 		t.Fatalf("UpsertPreferences: %v", err)

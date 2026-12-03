@@ -95,13 +95,22 @@ type Client struct {
 	// Set once from config; the gemini package never reads the environment.
 	feedbackProfile string
 
-	// Dedup for Kai transcripts: gemini-3.8-live emits the same sentence
+	// Dedup for tutor transcripts: Live models may emit the same sentence
 	// via both modelTurn.parts[].text and outputTranscription.text. The
 	// read loop runs on one goroutine, but guard with a mutex so tests
 	// driving callbacks concurrently stay safe.
-	kaiMu       sync.Mutex
-	lastKaiText string
-	lastKaiAt   time.Time
+	tutorMu       sync.Mutex
+	lastTutorText string
+	lastTutorAt   time.Time
+
+	// gemini-4-live v1beta session capabilities
+	thinkingLevel            string
+	enableAffectiveDialog    bool
+	enableAudioTranscription bool
+	languageCode             string
+	accentLabel              string
+	accentHint               string
+	personalityHint          string
 }
 
 func NewClient(apiKey, model, voiceName string, callbacks ClientCallbacks) *Client {
@@ -154,23 +163,40 @@ func (c *Client) nonBlockingCorrections() bool {
 	return c.correctionMode == "nonblocking"
 }
 
-// shouldForwardKaiText drops exact-duplicate Kai transcripts arriving from
+// SetThinkingLevel sets the gemini-4-live thinkingLevel (MINIMAL, LOW, MEDIUM, HIGH).
+func (c *Client) SetThinkingLevel(level string) { c.thinkingLevel = strings.TrimSpace(level) }
+
+// SetEnableAffectiveDialog toggles emotion-aware tone adaptation on gemini-4-live.
+func (c *Client) SetEnableAffectiveDialog(enabled bool) { c.enableAffectiveDialog = enabled }
+
+// SetEnableAudioTranscription toggles top-level input/output audio transcription on v1beta.
+func (c *Client) SetEnableAudioTranscription(enabled bool) { c.enableAudioTranscription = enabled }
+
+// SetAccentContext configures the language code, accent guidance, and character personality for setup.
+func (c *Client) SetAccentContext(languageCode, accentLabel, accentHint, personalityHint string) {
+	c.languageCode = strings.TrimSpace(languageCode)
+	c.accentLabel = strings.TrimSpace(accentLabel)
+	c.accentHint = strings.TrimSpace(accentHint)
+	c.personalityHint = strings.TrimSpace(personalityHint)
+}
+
+// shouldForwardTutorText drops exact-duplicate tutor transcripts arriving from
 // the two parallel channels (modelTurn.parts[].text + outputTranscription).
 // Incremental streaming sends distinct prefixes, so only an identical repeat
 // within a short window is suppressed. Counts only, never text.
-func (c *Client) shouldForwardKaiText(text string) bool {
+func (c *Client) shouldForwardTutorText(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return false
 	}
-	c.kaiMu.Lock()
-	defer c.kaiMu.Unlock()
+	c.tutorMu.Lock()
+	defer c.tutorMu.Unlock()
 	now := time.Now()
-	if trimmed == c.lastKaiText && now.Sub(c.lastKaiAt) < 10*time.Second {
+	if trimmed == c.lastTutorText && now.Sub(c.lastTutorAt) < 10*time.Second {
 		return false
 	}
-	c.lastKaiText = trimmed
-	c.lastKaiAt = now
+	c.lastTutorText = trimmed
+	c.lastTutorAt = now
 	return true
 }
 
@@ -272,18 +298,22 @@ func (c *Client) Connect(ctx context.Context) error {
 }
 
 func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic string) string {
-	tutorName := personaName
-	if tutorName == "" {
-		tutorName = "Kai"
+	tutorName := SanitizeLabel(personaName, 40)
+	if tutorName == "" || strings.EqualFold(tutorName, "Kai") {
+		tutorName = "your tutor"
 	}
-	systemPrompt := "You are " + tutorName + ", a warm, patient, and encouraging native language tutor. " +
+	langLabel := SanitizeLabel(targetLanguage, 40)
+	if langLabel == "" {
+		langLabel = "English"
+	}
+	systemPrompt := "You are " + tutorName + ", a warm, patient, and encouraging native " + langLabel + " tutor. " +
 		"Your primary goal is to help the user practice speaking through natural conversation.\n" +
 		"Rules:\n" +
 		"1. Speak naturally with clear pronunciation and realistic conversational pacing.\n" +
 		"2. Keep spoken responses concise (1 to 2 sentences) to encourage the user to speak more.\n" +
 		"3. If the user makes a mistake, gently acknowledge the intended thought without presupposing facts they did not clearly state. If the utterance was ambiguous, briefly confirm ('So you're usually a night owl but trying mornings, right?') before continuing.\n" +
 		"4. When the learner says they are stuck, hesitant, or asks for help ('I'm stuck', 'I don't know'), provide concrete scaffolding: a simpler restatement of the question plus a sentence starter (e.g. \"You can say: 'I usually...'\") rather than only comforting phrases.\n" +
-		"5. Code-switching: When the learner speaks or types words in another language, warmly acknowledge it and immediately offer the English equivalent in a supportive style (e.g., \"Nice! In English you could say: 'Me too.' Try saying it!\") and keep the conversation going smoothly."
+		"5. Code-switching: When the learner speaks or types words in another language, warmly acknowledge it and immediately offer the " + langLabel + " equivalent in a supportive style and keep the conversation going smoothly."
 
 	if targetLanguage != "" {
 		systemPrompt = fmt.Sprintf("%s\nTarget Language: %s.", systemPrompt, SanitizeLabel(targetLanguage, 40))
@@ -326,7 +356,7 @@ func BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, top
 		"   - A short or one-word answer that fits the question is acceptable. Do not flag it as a grammar error. Optionally suggest a fuller sentence as a \"Looks good\" tip.\n" +
 		"   - Never output a correction where original == corrected or where the corrected text only duplicates a word (\"cats, but cats\"). Return an empty list when there are no real errors.\n" +
 		"   - Category guidance: 'Hike the large' -> 'I'd like the large' is polite_phrase (missing polite-request phrase), not word_choice. \"I'm\" problems are contraction, not spelling. Keep why_wrong and rule beginner-friendly.\n" +
-		"   - suggestions: Provide scaffolded response options for how the learner can answer Kai's next question:\n" +
+		"   - suggestions: Provide scaffolded response options for how the learner can answer the tutor's next question:\n" +
 		"     * stage_1: 1-2 guiding hints or ideas (e.g. 'Think about activities to beat the heat indoors'). Never format stage 1 as a first-person quoted sentence.\n" +
 		"     * stage_2: 2-3 sentence starter phrases (e.g. 'I usually prefer...').\n" +
 		"     * stage_3: 2 complete example response sentences that answer YOUR new question. Never restate the learner's previous sentence in any stage, corrected or not: a recited correction teaches nothing and breaks the notes-panel contract.\n" +
@@ -355,10 +385,43 @@ func (c *Client) SendSetupWithResume(targetLanguage, userLevel, customPrompt, pe
 	return c.conn.WriteJSON(setupMsg)
 }
 
+// SendContextUpdate pushes updated system instructions mid-session without reconnecting.
+func (c *Client) SendContextUpdate(systemPrompt string) error {
+	msg := BidiContextUpdateMessage{
+		ContextUpdate: ContextUpdatePayload{
+			SystemInstruction: &SystemInstruction{
+				Parts: []Part{{Text: systemPrompt}},
+			},
+		},
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn == nil {
+		return fmt.Errorf("gemini connection is nil")
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(setupWriteTimeout))
+	defer c.conn.SetWriteDeadline(time.Time{})
+	c.logDebug("gemini.send_context_update", "chars", len(systemPrompt))
+	return c.conn.WriteJSON(msg)
+}
+
 // buildSetupMessage is the single place the BidiGenerateContent setup payload
 // is assembled, split out so tests can assert the exact wire shape.
 func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, personaName, resumeHandle, topic string) BidiSetupMessage {
 	systemPrompt := BuildSystemPrompt(targetLanguage, userLevel, customPrompt, personaName, topic)
+	if c.personalityHint != "" {
+		systemPrompt = c.personalityHint + "\n" + systemPrompt
+	}
+	if c.accentLabel != "" || c.accentHint != "" {
+		accentLine := "\nAccent & Pronunciation: "
+		if c.accentLabel != "" {
+			accentLine += c.accentLabel + ". "
+		}
+		if c.accentHint != "" {
+			accentLine += c.accentHint
+		}
+		systemPrompt += strings.TrimSpace(accentLine)
+	}
 	if c.profileFor() == FeedbackProfileV2 {
 		// Replace the v1 correction-only rules with the two-layer contract.
 		// BuildSystemPrompt appends its rules at the end, so trim them off.
@@ -380,10 +443,29 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool."
 	}
 
+	var thinkingCfg *ThinkingConfig
+	if c.thinkingLevel != "" {
+		thinkingCfg = &ThinkingConfig{ThinkingLevel: c.thinkingLevel}
+	}
+	var affectivePtr *bool
+	if c.enableAffectiveDialog {
+		v := true
+		affectivePtr = &v
+	}
+	var inTrans, outTrans *AudioTranscriptionConfig
+	if c.enableAudioTranscription {
+		inTrans = &AudioTranscriptionConfig{}
+		outTrans = &AudioTranscriptionConfig{}
+	}
+
 	return BidiSetupMessage{
 		Setup: SetupConfig{
-			Model: c.model,
-			Tools: c.buildToolsForProfile(),
+			Model:                    c.model,
+			Tools:                    c.buildToolsForProfile(),
+			ThinkingConfig:           thinkingCfg,
+			EnableAffectiveDialog:    affectivePtr,
+			InputAudioTranscription:  inTrans,
+			OutputAudioTranscription: outTrans,
 			// Always opt in to session resumption so the server sends
 			// SessionResumptionUpdate. Empty object = new session,
 			// filled Handle = resume the previous conversation context.
@@ -408,6 +490,7 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 			GenerationConfig: &GenerationConfig{
 				ResponseModalities: []string{"AUDIO"},
 				SpeechConfig: &SpeechConfig{
+					LanguageCode: c.languageCode,
 					VoiceConfig: &VoiceConfig{
 						PrebuiltVoiceConfig: &PrebuiltVoiceConfig{
 							VoiceName: c.voiceName,
@@ -415,11 +498,6 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 					},
 				},
 			},
-			// NOTE: input/output transcription intentionally omitted.
-			// gemini-3.8-live via v1alpha rejects
-			// generationConfig.inputAudioTranscription with
-			// "Unknown name" 1007 error. Transcripts arrive via
-			// modelTurn text parts / outputTranscription when supported.
 			SystemInstruction: &SystemInstruction{
 				Parts: []Part{
 					{
@@ -655,7 +733,7 @@ func (c *Client) buildTools() []Tool {
 							},
 							"suggestions": {
 								Type:        "OBJECT",
-								Description: "Scaffolded response suggestions for the learner to answer Kai's latest question.",
+								Description: "Scaffolded response suggestions for the learner to answer the tutor's latest question.",
 								Properties: map[string]SchemaProperty{
 									"stage_1": {
 										Type:        "ARRAY",
@@ -904,9 +982,9 @@ func (c *Client) readLoop() {
 						// outputAudioTranscription is unsupported by the model.
 						// 3.8-live emits the same sentence via both channels,
 						// so dedup identical repeats to avoid doubled bubbles.
-						if c.shouldForwardKaiText(part.Text) {
+						if c.shouldForwardTutorText(part.Text) {
 							if c.callbacks.OnTranscription != nil {
-								c.callbacks.OnTranscription("kai", part.Text)
+								c.callbacks.OnTranscription("tutor", part.Text)
 							}
 						} else {
 							c.logDebug("gemini.duplicate_transcript_suppressed", "chars", len(part.Text))
@@ -917,9 +995,9 @@ func (c *Client) readLoop() {
 
 			if resp.ServerContent.OutputTranscription != nil && resp.ServerContent.OutputTranscription.Text != "" {
 				c.logDebug("gemini.output_transcript", "chars", len(resp.ServerContent.OutputTranscription.Text))
-				if c.shouldForwardKaiText(resp.ServerContent.OutputTranscription.Text) {
+				if c.shouldForwardTutorText(resp.ServerContent.OutputTranscription.Text) {
 					if c.callbacks.OnTranscription != nil {
-						c.callbacks.OnTranscription("kai", resp.ServerContent.OutputTranscription.Text)
+						c.callbacks.OnTranscription("tutor", resp.ServerContent.OutputTranscription.Text)
 					}
 				} else {
 					c.logDebug("gemini.duplicate_transcript_suppressed", "chars", len(resp.ServerContent.OutputTranscription.Text))
@@ -933,8 +1011,13 @@ func (c *Client) readLoop() {
 				}
 			}
 
-			if resp.ServerContent.TurnComplete {
-				c.logDebug("gemini.turn_complete")
+			if resp.ServerContent.TurnComplete && resp.ServerContent.InteractionStatus != "IN_PROGRESS" {
+				c.logDebug("gemini.turn_complete", "interaction_status", resp.ServerContent.InteractionStatus)
+				if c.callbacks.OnTurnComplete != nil {
+					c.callbacks.OnTurnComplete()
+				}
+			} else if resp.ServerContent.InteractionStatus == "IDLE" {
+				c.logDebug("gemini.interaction_idle")
 				if c.callbacks.OnTurnComplete != nil {
 					c.callbacks.OnTurnComplete()
 				}

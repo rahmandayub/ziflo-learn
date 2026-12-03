@@ -26,11 +26,17 @@ const (
 )
 
 type Config struct {
-	Port           string
-	GeminiAPIKey   string
-	GeminiModel    string
-	VoiceName      string
-	AllowedOrigins []string
+	Port          string
+	GeminiAPIKey  string
+	GeminiModel   string
+	VoiceName     string
+	DefaultAccent string
+	// gemini-4-live v1beta capabilities
+	ThinkingLevel            string
+	AnalysisThinkingLevel    string
+	EnableAffectiveDialog    bool
+	EnableAudioTranscription bool
+	AllowedOrigins           []string
 	// cookieSecureRaw is the literal ZIFLO_COOKIE_SECURE value. Production
 	// requires exactly "1"; the truthy CookieSecure above drives cookie flags.
 	cookieSecureRaw string
@@ -249,14 +255,19 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
-		Port:            port,
-		GeminiAPIKey:    os.Getenv("GEMINI_API_KEY"),
-		GeminiModel:     geminiModel,
-		VoiceName:       voiceName,
-		AllowedOrigins:  allowedOrigins,
-		cookieSecureRaw: os.Getenv("ZIFLO_COOKIE_SECURE"),
-		originsSrc:      originsSrc,
-		originsKey:      originsKey,
+		Port:                     port,
+		GeminiAPIKey:             os.Getenv("GEMINI_API_KEY"),
+		GeminiModel:              geminiModel,
+		VoiceName:                voiceName,
+		DefaultAccent:            defaultAccentEnv(),
+		ThinkingLevel:            thinkingLevelEnv("ZIFLO_THINKING_LEVEL", "MINIMAL"),
+		AnalysisThinkingLevel:    thinkingLevelEnv("ZIFLO_ANALYSIS_THINKING_LEVEL", "LOW"),
+		EnableAffectiveDialog:    boolEnvDefault("ZIFLO_AFFECTIVE_DIALOG", true),
+		EnableAudioTranscription: boolEnvDefault("ZIFLO_AUDIO_TRANSCRIPTION", true),
+		AllowedOrigins:           allowedOrigins,
+		cookieSecureRaw:          os.Getenv("ZIFLO_COOKIE_SECURE"),
+		originsSrc:               originsSrc,
+		originsKey:               originsKey,
 		// Guardrails for unauthenticated LAN/dev proxy: prevent quota burn.
 		MaxTextLen:           500,
 		MaxAudioBytes:        65536,
@@ -736,6 +747,39 @@ func enhancementPoolEnv() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// boolEnvDefault reads a truthy/falsy ZIFLO_* flag with a default when unset.
+func boolEnvDefault(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return def
+	}
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
+}
+
+func defaultAccentEnv() string {
+	v := strings.TrimSpace(os.Getenv("ZIFLO_DEFAULT_ACCENT"))
+	if v == "" {
+		return "en-US"
+	}
+	return v
+}
+
+func thinkingLevelEnv(key, def string) string {
+	switch strings.ToUpper(strings.TrimSpace(os.Getenv(key))) {
+	case "MINIMAL", "LOW", "MEDIUM", "HIGH":
+		return strings.ToUpper(strings.TrimSpace(os.Getenv(key)))
+	default:
+		return def
 	}
 }
 

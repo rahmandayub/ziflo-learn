@@ -44,7 +44,7 @@ export function getScreenState(
 
 export function getStatusMeta(
   screenState: ScreenState,
-  persona = 'Kai',
+  character = 'Tutor',
   rawState?: string
 ): { label: string; dot: string } {
   switch (screenState) {
@@ -53,7 +53,7 @@ export function getStatusMeta(
     case 'processing':
       return { label: 'Thinking…', dot: 'bg-amber-500 animate-pulse' }
     case 'speaking':
-      return { label: `${persona} is speaking…`, dot: 'bg-sky-500 animate-pulse' }
+      return { label: `${character} is speaking…`, dot: 'bg-sky-500 animate-pulse' }
     case 'feedback':
       // Legacy alias of idle: waiting-for-user also reads Ready, never Listening….
       // Only `recording` may label Listening….
@@ -76,7 +76,7 @@ export function useScreenState(options: {
 }) {
   const { status, conversationState, isTalking } = options
   const personaRef = computed(() =>
-    typeof options.persona === 'string' ? options.persona : (options.persona?.value ?? 'Kai')
+    typeof options.persona === 'string' ? options.persona : (options.persona?.value ?? 'Tutor')
   )
   const screenState = computed<ScreenState>(() =>
     getScreenState(conversationState.value, status.value, isTalking.value ?? false)

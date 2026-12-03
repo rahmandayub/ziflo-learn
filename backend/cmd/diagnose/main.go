@@ -61,7 +61,7 @@ func main() {
 			},
 			"systemInstruction": map[string]interface{}{
 				"parts": []map[string]interface{}{
-					{"text": "You are Kai, an English tutor. Say hello!"},
+					{"text": "You are Maya, an American English tutor. Say hello!"},
 				},
 			},
 		},
@@ -101,7 +101,7 @@ func main() {
 	log.Println("Sending realtime text greeting prompt...")
 	promptMsg := map[string]interface{}{
 		"realtimeInput": map[string]interface{}{
-			"text": "Hello Kai, can you hear me?",
+			"text": "Hello Maya, can you hear me?",
 		},
 	}
 	promptBytes, _ := json.Marshal(promptMsg)
@@ -123,7 +123,7 @@ func main() {
 				{
 					"role": "user",
 					"parts": []map[string]interface{}{
-						{"text": "Hello Kai! Please speak to me."},
+						{"text": "Hello! Please speak to me."},
 					},
 				},
 			},

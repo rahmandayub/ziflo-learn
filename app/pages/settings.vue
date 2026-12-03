@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import ApiKeyPanel from '~/components/settings/ApiKeyPanel.vue'
+import CharacterAccentPicker from '~/components/tutor/CharacterAccentPicker.vue'
 import { useAuth } from '~/composables/useAuth'
 import { useAuthRouteGuard } from '~/composables/useAuthRouteGuard'
+import { DEFAULT_ACCENT, DEFAULT_CHARACTER, DEFAULT_VOICE, normalizeLegacyCharacter } from '~/utils/tutorCatalog'
 import { t } from '~/utils/i18n'
 
 // The account page: things that are set once and rarely touched — mailbox
@@ -75,32 +77,38 @@ const changePassword = async () => {
 // downgrade a user whose preferences land after setup — and "Save" would then
 // write the wrong level.
 const levelDraft = ref('')
-const personaDraft = ref('')
+const accentDraft = ref('')
+const characterDraft = ref('')
 const voiceDraft = ref('')
-const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
-const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
+const targetLanguage = computed({
+  get: () => (auth.preferences.value.target_language as string) || 'English',
+  set: () => {},
+})
 const level = computed({
   get: () => levelDraft.value || (auth.preferences.value.level as string) || 'Intermediate',
   set: (value: string) => {
     levelDraft.value = value
   },
 })
-const persona = computed({
-  get: () => {
-    const p = personaDraft.value || (auth.preferences.value.persona as string) || 'Kai'
-    return (PERSONAS as readonly string[]).includes(p) ? p : 'Kai'
-  },
+const accent = computed({
+  get: () => accentDraft.value || (auth.preferences.value.accent as string) || DEFAULT_ACCENT,
   set: (value: string) => {
-    personaDraft.value = value
+    accentDraft.value = value
   },
 })
 const voice = computed({
-  get: () => {
-    const v = voiceDraft.value || (auth.preferences.value.voice as string) || 'Aoede'
-    return (GEMINI_VOICES as readonly string[]).includes(v) ? v : 'Aoede'
-  },
+  get: () => voiceDraft.value || (auth.preferences.value.voice as string) || DEFAULT_VOICE,
   set: (value: string) => {
     voiceDraft.value = value
+  },
+})
+const character = computed({
+  get: () => {
+    const raw = characterDraft.value || (auth.preferences.value.character as string) || ''
+    return normalizeLegacyCharacter(raw, voice.value).character || DEFAULT_CHARACTER
+  },
+  set: (value: string) => {
+    characterDraft.value = value
   },
 })
 const profileState = ref<'' | 'saving' | 'saved' | 'failed'>('')
@@ -111,8 +119,9 @@ const saveProfile = async () => {
   const ok = await auth.updatePreferences({
     target_language: (auth.preferences.value.target_language as string) ?? 'English',
     level: level.value,
+    accent: accent.value,
     voice: voice.value,
-    persona: persona.value,
+    character: character.value,
     style_suggestions: auth.preferences.value.style_suggestions === true,
   })
   profileState.value = ok ? 'saved' : 'failed'
@@ -244,24 +253,12 @@ const cancelDelete = () => auth.closeDeleteAccount()
               <option value="Advanced">Advanced (C1 - C2)</option>
             </select>
           </label>
-          <label class="block">
-            <span class="text-sm font-medium">AI Tutor</span>
-            <select
-              v-model="persona"
-              class="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-coral/40"
-            >
-              <option v-for="p in PERSONAS" :key="p" :value="p">{{ p }}</option>
-            </select>
-          </label>
-          <label class="block">
-            <span class="text-sm font-medium">Voice</span>
-            <select
-              v-model="voice"
-              class="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-coral/40"
-            >
-              <option v-for="v in GEMINI_VOICES" :key="v" :value="v">{{ v }}</option>
-            </select>
-          </label>
+          <CharacterAccentPicker
+            v-model:target-language="targetLanguage"
+            v-model:accent="accent"
+            v-model:voice="voice"
+            v-model:character="character"
+          />
           <div class="text-sm">
             <span class="font-medium">{{ t('settings.targetLanguage') }}</span>
             <p class="text-ink-muted">{{ auth.preferences.value.target_language ?? 'English' }} — {{ t('settings.languageOnly') }}</p>

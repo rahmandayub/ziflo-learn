@@ -135,7 +135,7 @@ export interface TurnSuggestions {
 
 export type ChatMsg = {
   id: number
-  role: 'kai' | 'user' | 'system'
+  role: 'tutor' | 'user' | 'system'
   text: string
   streaming: boolean
   // The turn this bubble belongs to (client-minted, echoed by the server).
@@ -185,7 +185,7 @@ export type ChatMsg = {
 export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
   {
     id: 1,
-    role: 'kai',
+    role: 'tutor',
     text: 'Nice! So, what did you do yesterday?',
     streaming: false,
   },
@@ -203,13 +203,13 @@ export const INITIAL_CONVERSATION_MESSAGES: ChatMsg[] = [
   },
   {
     id: 3,
-    role: 'kai',
+    role: 'tutor',
     text: 'Oh, fun! What did you buy there?',
     streaming: false,
   },
 ]
 
-export const GREETING_TEXT = "Hi! I'm Kai. What would you like to talk about today?"
+export const GREETING_TEXT = "Hi! What would you like to talk about today?"
 export const VOICE_PLACEHOLDER = ''
 export const MAX_BUBBLE_CHARS = 1000
 export const MAX_BUBBLES = 100
@@ -232,14 +232,14 @@ export const SURPRISE_TOPIC_LABEL = 'Surprise me'
 // carry internals (DEBUGGING-STANDARDS ERR-3). An unknown code falls back to a
 // generic sentence rather than leaking the payload.
 export const ERROR_MESSAGES: Record<string, string> = {
-  upstream_unavailable: 'Kai could not reach the tutor service. Please retry.',
+  upstream_unavailable: 'Could not reach the tutor service. Please retry.',
   upstream_error: 'The tutor service rejected the request. Please restart the call.',
-  upstream_rate_limited: 'Kai is busy right now. Please wait a moment and keep talking.',
+  upstream_rate_limited: 'The tutor is busy right now. Please wait a moment and keep talking.',
   upstream_invalid_key: 'The tutor service key is invalid. Please check the key in settings and try again.',
   upstream_quota_or_billing: 'The tutor service quota is exhausted or billing is disabled. Please check billing and try again.',
   upstream_model_not_available: 'This tutor model is not available for the current key. Please check the model or key tier.',
-  session_lost: 'Lost connection to Kai. Please restart the call.',
-  reconnect_exhausted: 'Could not reconnect to Kai. Please restart the call.',
+  session_lost: 'Lost connection to your tutor. Please restart the call.',
+  reconnect_exhausted: 'Could not reconnect to your tutor. Please restart the call.',
   // Kept for older backends; current servers send key_required instead.
   config_missing_key: 'The tutor service is not configured. Please contact support.',
   key_required: 'Add your Gemini API key in Settings to start a call.',
@@ -271,8 +271,9 @@ export function normalizeTopic(topic?: unknown): string {
   return trimmed.length > 120 ? trimmed.slice(0, 120) : trimmed
 }
 
-export function greetingFor(persona: string) {
-  const name = (persona || 'Kai').trim() || 'Kai'
+export function greetingFor(character: string) {
+  const name = (character || 'Maya').trim() || 'Maya'
+  if (name.toLowerCase() === 'kai') return "Hi! I'm Maya. What would you like to talk about today?"
   return `Hi! I'm ${name}. What would you like to talk about today?`
 }
 
@@ -293,7 +294,8 @@ function createLiveSession() {
   const transcript = ref('')
   const targetLanguage = ref('English')
   const userLevel = ref('Intermediate')
-  const persona = ref<string>('Kai')
+  const accent = ref('en-US')
+  const character = ref<string>('Maya')
   const voice = ref<string>('Aoede')
   // Topic chosen on the welcome view. '' = surprise / no preset (Gemini picks).
   const selectedTopic = ref('')
@@ -345,7 +347,7 @@ function createLiveSession() {
   // Turn-aware chat history (Task 1). Legacy `transcript` ref is kept in sync
   // as last-bubble text for compat with the old UI during migration.
   let nextMsgId = 1
-  const greetingText = () => greetingFor(persona.value)
+  const greetingText = () => greetingFor(character.value)
   const messages = ref<ChatMsg[]>([])
   const currentTurnSuggestions = ref<TurnSuggestions | null>(null)
 
@@ -580,7 +582,7 @@ function createLiveSession() {
   const syncTranscript = () => {
     const last = messages.value[messages.value.length - 1]
     transcript.value = last ? last.text : ''
-    lastSpeaker = last ? (last.role === 'user' ? 'user' : last.role === 'kai' ? 'kai' : '') : ''
+    lastSpeaker = last ? (last.role === 'user' ? 'user' : last.role === 'tutor' ? 'tutor' : '') : ''
   }
 
   const clearMessages = () => {
@@ -692,7 +694,7 @@ function createLiveSession() {
   const findKaiMessage = (turnId: number): ChatMsg | undefined => {
     for (let i = messages.value.length - 1; i >= 0; i--) {
       const m = messages.value[i]
-      if (m && m.role === 'kai' && !m.hidden && m.turnId === turnId) return m
+      if (m && m.role === 'tutor' && !m.hidden && m.turnId === turnId) return m
     }
     return undefined
   }
@@ -980,12 +982,12 @@ function createLiveSession() {
   // with speech-to-text text when available.
   const appendChatMessage = (speaker: string, text: string, turnId?: number) => {
     if (!text) return
-    const role: 'kai' | 'user' = speaker === 'user' ? 'user' : 'kai'
+    const role: 'tutor' | 'user' = speaker === 'user' ? 'user' : 'tutor'
 
-    // When Kai responds, remove any untranscribed user voice note bubble.
+    // When tutor responds, remove any untranscribed user voice note bubble.
     // A reply is not a verdict: if no feedback arrived for the turn, resolve
     // it as unavailable rather than inferring that the sentence was correct.
-    if (role === 'kai') {
+    if (role === 'tutor') {
       dropEmptyVoicePlaceholders()
       for (const m of messages.value) {
         if (m.role === 'user' && !m.streaming && !m.correction && m.feedbackStatus === 'pending') {
@@ -1061,7 +1063,7 @@ function createLiveSession() {
     // to the existing bubble — reopening it — instead of opening a new,
     // unrelated bubble. Without a turn id (older server) the positional
     // rule below applies as before.
-    if (role === 'kai' && turnId !== undefined) {
+    if (role === 'tutor' && turnId !== undefined) {
       const owner = findKaiMessage(turnId)
       if (owner) {
         const incoming = (text || '').trim()
@@ -1099,7 +1101,7 @@ function createLiveSession() {
         // An empty user placeholder just got its transcript: no sweep needed.
         if (role === 'user') cancelEmptyVoiceSweeper()
       } else {
-        if (role === 'kai') {
+        if (role === 'tutor') {
           const incomingKai = (text || '').trim()
           const currentKai = (last.text || '').trim()
           if (incomingKai && (incomingKai === currentKai || currentKai.endsWith(incomingKai))) {
@@ -1152,7 +1154,7 @@ function createLiveSession() {
   // afterwards continues this same bubble (see the kai turnId rule above).
   const finalizeInterruptedKai = () => {
     for (const m of messages.value) {
-      if (m.role === 'kai' && m.streaming) {
+      if (m.role === 'tutor' && m.streaming) {
         m.streaming = false
         m.interrupted = true
         if (m.text && !m.text.endsWith('…') && !m.text.endsWith('...')) m.text += '…'
@@ -1166,7 +1168,7 @@ function createLiveSession() {
   const visibleMsgs = computed(() => messages.value.filter((m) => !m.hidden))
   const focusMsg = computed(() => [...visibleMsgs.value].reverse().find((m) => m.streaming) ?? null)
   const focusSpeaker = computed(() =>
-    !focusMsg.value ? '' : focusMsg.value.role === 'user' ? 'You' : focusMsg.value.role === 'kai' ? 'Kai' : 'System'
+    !focusMsg.value ? '' : focusMsg.value.role === 'user' ? 'You' : focusMsg.value.role === 'tutor' ? (character.value || 'Tutor') : 'System'
   )
   const focusText = computed(() => (focusMsg.value ? focusMsg.value.text : ''))
 
@@ -1437,7 +1439,7 @@ function createLiveSession() {
       phase.value = next
     }
   }
-  const phaseLabelText = computed(() => phaseLabel(phase.value, persona.value))
+  const phaseLabelText = computed(() => phaseLabel(phase.value, character.value))
   const phaseDotClass = computed(() => phaseDot(phase.value))
 
   // Server turn state stays true across inter-chunk network gaps so the
@@ -1457,7 +1459,7 @@ function createLiveSession() {
           aiGapTimer = null
         }
         aiTurnActive.value = false
-        dispatchPhase('kai_done')
+        dispatchPhase('tutor_done')
       } else {
         // Playout drained but server hasn't sent turn_complete yet:
         // Hold aiTurnActive for a brief gap window (400ms) to bridge network jitter.
@@ -1723,7 +1725,7 @@ function createLiveSession() {
                 // user why instead of failing silently, then cancel the turn so
                 // the mic does not sit open while Kai talks.
                 if (talkTrigger.value === 'tap') {
-                  cancelTapTurn('Kai is speaking. Turn on Interrupt in Settings to talk over Kai')
+                  cancelTapTurn('Tutor is speaking. Turn on Interrupt in Settings to talk over them')
                   return
                 }
                 if (droppedChunkCount <= 2 || droppedChunkCount % 100 === 0) {
@@ -1870,8 +1872,9 @@ function createLiveSession() {
       const params = new URLSearchParams({
         lang: targetLanguage.value,
         level: userLevel.value,
+        accent: accent.value,
         voice: voice.value,
-        persona: persona.value,
+        character: character.value,
       })
       if (effectiveTopic) {
         params.set('topic', effectiveTopic)
@@ -1976,7 +1979,7 @@ function createLiveSession() {
       ws.onopen = () => {
         info('ws.connected')
         reconnectAttempts = 0
-        statusMessage.value = 'Connected to server, preparing Kai...'
+        statusMessage.value = `Connected to server, preparing ${character.value || 'your tutor'}...`
       }
 
       ws.onmessage = (event) => {
@@ -2001,7 +2004,7 @@ function createLiveSession() {
                 }
                 status.value = 'listening'
                 dispatchPhase('connected')
-                statusMessage.value = msg.message || 'Kai is listening...'
+                statusMessage.value = msg.message || `${character.value || 'Tutor'} is listening...`
               } else if (msg.status === 'connecting') {
                 status.value = 'connecting'
                 statusMessage.value = msg.message || 'Connecting to Gemini Live...'
@@ -2010,14 +2013,14 @@ function createLiveSession() {
                 // Keep mic/speaker running, do not throw an error.
                 status.value = 'reconnecting'
                 dispatchPhase('reconnect')
-                statusMessage.value = msg.message || 'Reconnecting to Kai...'
+                statusMessage.value = msg.message || `Reconnecting to ${character.value || 'your tutor'}...`
                 info('ws.reconnecting')
               }
               break
 
             case 'audio':
               if (msg.data) {
-                dispatchPhase('kai_audio')
+                dispatchPhase('tutor_audio')
                 isWaitingAi.value = false
                 clearWaitingAiTimer()
                 expectingMoreChunks = true
@@ -2171,7 +2174,7 @@ function createLiveSession() {
               }
               isWaitingAi.value = false
         clearWaitingAiTimer()
-              dispatchPhase('kai_done')
+              dispatchPhase('tutor_done')
               dropEmptyVoicePlaceholders()
               finalizeAllStreaming()
               // The turn ended, but input transcription can still trail in.
@@ -2523,6 +2526,12 @@ function createLiveSession() {
     }
   );
 
+  const updateLiveContext = (patch: { level?: string; accent?: string; topic?: string }) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'update_context', data: patch }))
+    }
+  }
+
   return {
     status: currentStatus,
     phase,
@@ -2537,9 +2546,12 @@ function createLiveSession() {
     transcript,
     targetLanguage,
     userLevel,
-    persona,
+    accent,
+    character,
+    persona: character,
     voice,
     selectedTopic,
+    updateLiveContext,
     micMode,
     talkTrigger,
     styleSuggestions,

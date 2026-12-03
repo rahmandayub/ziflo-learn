@@ -8,6 +8,7 @@
  */
 import type { SavedCorrection } from '../composables/useSavedCorrections.ts'
 import { normalizeSavedCorrections, normalizeSavedCorrection } from './savedCorrectionsStorage.ts'
+import { DEFAULT_ACCENT, DEFAULT_CHARACTER, DEFAULT_LANGUAGE, DEFAULT_VOICE, normalizeLegacyCharacter } from './tutorCatalog.ts'
 
 export interface KeyValueStore {
   getItem(key: string): string | null
@@ -23,7 +24,9 @@ export interface PendingEntry {
 export interface UserPreferences {
   target_language?: string
   level?: string
+  accent?: string
   voice?: string
+  character?: string
   persona?: string
   style_suggestions?: boolean
   [key: string]: unknown
@@ -190,7 +193,7 @@ export function writePreferences(userID: string, prefs: UserPreferences, store?:
   if (s) s.setItem(userKey(PREFERENCES_BASE, userID), JSON.stringify(prefs))
 }
 
-const STRING_KEYS = ['target_language', 'level', 'voice', 'persona'] as const
+const STRING_KEYS = ['target_language', 'level', 'accent', 'voice', 'character'] as const
 
 /**
  * Server-wins resolution: a defined /auth/me value overrides the local cache;
@@ -227,16 +230,21 @@ export function hydratedPreferenceValues(
 ): {
   targetLanguage: string
   userLevel: string
+  accent: string
   voice: string
-  persona: string
+  character: string
   styleSuggestions: boolean
 } {
   const prefs = resolvePreferences(readPreferences(userID, store), server)
+  const rawVoice = prefs.voice || DEFAULT_VOICE
+  const rawChar = prefs.character || (typeof prefs.persona === 'string' ? prefs.persona : '')
+  const migrated = normalizeLegacyCharacter(rawChar, rawVoice)
   return {
-    targetLanguage: prefs.target_language || 'English',
+    targetLanguage: prefs.target_language || DEFAULT_LANGUAGE,
     userLevel: prefs.level || 'Intermediate',
-    voice: prefs.voice || 'Aoede',
-    persona: prefs.persona || 'Kai',
+    accent: prefs.accent || migrated.accent || DEFAULT_ACCENT,
+    voice: rawVoice,
+    character: migrated.character || DEFAULT_CHARACTER,
     styleSuggestions: prefs.style_suggestions === true,
   }
 }
@@ -245,15 +253,17 @@ export function hydratedPreferenceValues(
 export function fullPreferences(values: {
   targetLanguage: string
   userLevel: string
+  accent: string
   voice: string
-  persona: string
+  character: string
   styleSuggestions: boolean
 }): UserPreferences {
   return {
     target_language: values.targetLanguage,
     level: values.userLevel,
+    accent: values.accent,
     voice: values.voice,
-    persona: values.persona,
+    character: values.character,
     style_suggestions: values.styleSuggestions,
   }
 }

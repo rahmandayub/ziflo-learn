@@ -40,7 +40,7 @@ func TestConnectBoundsStalledHandshake(t *testing.T) {
 		}
 	})
 
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	client.endpointOverride = "ws://" + ln.Addr().String() + "/ws"
 
 	start := time.Now()
@@ -61,7 +61,7 @@ func TestConnectPreservesHandshakeStatusApiError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	client.endpointOverride = "ws" + strings.TrimPrefix(srv.URL, "http")
 
 	err := client.Connect(context.Background())
@@ -94,7 +94,7 @@ func TestSendSetupWithResumeBoundsStalledWrite(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	client.endpointOverride = "ws" + strings.TrimPrefix(srv.URL, "http")
 
 	if err := client.Connect(context.Background()); err != nil {

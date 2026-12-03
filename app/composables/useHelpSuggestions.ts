@@ -123,7 +123,7 @@ export function useHelpSuggestions(options: {
   const currentQuestion = computed(() => {
     for (let i = messages.value.length - 1; i >= 0; i--) {
       const m = messages.value[i]
-      if (m && m.role === 'kai' && m.text && !m.streaming) {
+      if (m && m.role === 'tutor' && m.text && !m.streaming) {
         return m.text
       }
     }

@@ -189,7 +189,7 @@ test('store: tap over Kai with interruption off shows feedback, not silence', ()
   const code = session()
   assert.match(
     code,
-    /Kai is speaking\. Turn on Interrupt in Settings to talk over Kai/,
+    /Tutor is speaking\. Turn on Interrupt in Settings to talk over them/,
     'must explain why the tap was refused'
   )
 })

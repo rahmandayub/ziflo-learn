@@ -12,6 +12,8 @@ import {
 } from '~/utils/authStorage'
 import ModeSwitcher from './ModeSwitcher.vue'
 import InterruptToggle from './InterruptToggle.vue'
+import CharacterAccentPicker from '~/components/tutor/CharacterAccentPicker.vue'
+import { DEFAULT_ACCENT, DEFAULT_CHARACTER, DEFAULT_VOICE } from '~/utils/tutorCatalog'
 
 const props = withDefaults(
   defineProps<{
@@ -35,8 +37,9 @@ const emit = defineEmits<{
 const targetLanguage = defineModel<string>('targetLanguage', { default: 'English' })
 const userLevel = defineModel<string>('userLevel', { default: 'Intermediate' })
 const noiseThreshold = defineModel<number>('noiseThreshold', { default: 0.01 })
-const persona = defineModel<string>('persona', { default: 'Kai' })
-const voice = defineModel<string>('voice', { default: 'Aoede' })
+const accent = defineModel<string>('accent', { default: DEFAULT_ACCENT })
+const character = defineModel<string>('character', { default: DEFAULT_CHARACTER })
+const voice = defineModel<string>('voice', { default: DEFAULT_VOICE })
 const styleSuggestions = defineModel<boolean>('styleSuggestions', { default: false })
 
 // Live controls: applied instantly mid-call (store reads them live per chunk).
@@ -49,20 +52,11 @@ const isMuted = defineModel<boolean>('isMuted', { default: false })
 // push-to-talk is a visible trade-off rather than an unexplained toggle.
 const micModeHelp = computed(() => micModeDescription(micMode.value))
 
-const GEMINI_VOICES = ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'] as const
-const PERSONAS = ['Kai', 'Elena', 'Kenji'] as const
-
-// All five settings are next-call-only (sent as WS query params on startCall).
-// Normalize legacy stored values (e.g. OpenAI voice names from older builds).
-if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
-if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
-
 const auth = useAuth()
+const { updateLiveContext } = useLiveSession()
 
-// Reinitialize ALL five fields whenever the account changes — not just the
-// fields the server happens to supply. /auth/me prefs for a new user may be
-// empty; leaving the previous user's strings in these refs would PUT them to
-// the new account on the next edit (cross-user preference bleed).
+// Reinitialize ALL fields whenever the account changes — not just the
+// fields the server happens to supply.
 watch(
   () => [auth.state.value, userIDFromAuth(auth.user.value), auth.preferences.value] as const,
   ([state]) => {
@@ -72,11 +66,10 @@ watch(
     const values = hydratedPreferenceValues(uid, auth.preferences.value)
     targetLanguage.value = values.targetLanguage
     userLevel.value = values.userLevel
+    accent.value = values.accent
     voice.value = values.voice
-    persona.value = values.persona
+    character.value = values.character
     styleSuggestions.value = values.styleSuggestions
-    if (!PERSONAS.includes(persona.value as (typeof PERSONAS)[number])) persona.value = 'Kai'
-    if (!GEMINI_VOICES.includes(voice.value as (typeof GEMINI_VOICES)[number])) voice.value = 'Aoede'
   },
   { immediate: true }
 )
@@ -84,22 +77,24 @@ watch(
 const currentPreferenceValues = () => ({
   targetLanguage: targetLanguage.value,
   userLevel: userLevel.value,
+  accent: accent.value,
   voice: voice.value,
-  persona: persona.value,
+  character: character.value,
   styleSuggestions: styleSuggestions.value,
 })
 
 // PUT the FULL preferences object (never a partial patch) on user changes and
 // mirror it to the per-user cache. Skip the echo caused by server hydration.
-watch([targetLanguage, userLevel, voice, persona, styleSuggestions], () => {
+watch([targetLanguage, userLevel, accent, voice, character, styleSuggestions], () => {
   if (auth.state.value !== 'ready') return
   const full = fullPreferences(currentPreferenceValues())
   const server = auth.preferences.value
   if (
     full.target_language === server.target_language &&
     full.level === server.level &&
+    full.accent === server.accent &&
     full.voice === server.voice &&
-    full.persona === server.persona &&
+    full.character === server.character &&
     full.style_suggestions === server.style_suggestions
   ) {
     return
@@ -107,6 +102,9 @@ watch([targetLanguage, userLevel, voice, persona, styleSuggestions], () => {
   const uid = userIDFromAuth(auth.user.value)
   if (uid) writePreferences(uid, full)
   void auth.updatePreferences(full)
+  if (!props.minimal) {
+    updateLiveContext({ level: userLevel.value, accent: accent.value })
+  }
 })
 
 const onKeydown = (e: KeyboardEvent) => {
@@ -284,9 +282,29 @@ const snapSettingsSheet = () => {
         </p>
       </div>
 
-      <!-- Profile items (key, level, persona, voice) live only in /settings.
-           Minimal (welcome) mode links there so the keyless tap still has a
-           one-tap fix. -->
+      <!-- Quick practice setup in Welcome mode: Level + Accent & Character -->
+      <div v-if="props.minimal" class="space-y-3">
+        <label class="block">
+          <span class="text-xs font-semibold text-ink-muted">Level</span>
+          <select
+            v-model="userLevel"
+            class="mt-1 w-full rounded-xl border border-border bg-white px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-coral/30"
+          >
+            <option value="Beginner">Beginner (A1 - A2)</option>
+            <option value="Intermediate">Intermediate (B1 - B2)</option>
+            <option value="Advanced">Advanced (C1 - C2)</option>
+          </select>
+        </label>
+        <CharacterAccentPicker
+          v-model:target-language="targetLanguage"
+          v-model:accent="accent"
+          v-model:voice="voice"
+          v-model:character="character"
+          compact
+        />
+      </div>
+
+      <!-- Profile items (key, level, accent, character) also live in /settings. -->
       <NuxtLink
         v-if="props.minimal"
         id="practiceSetupSettingsLink"

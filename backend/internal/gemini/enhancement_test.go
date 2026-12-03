@@ -184,7 +184,7 @@ func TestEnhancementSchemaIsSeparateFromCorrectionSchema(t *testing.T) {
 
 func TestAnalyzeEnhancementIsInertOnV1(t *testing.T) {
 	// The v1 default must not open a second socket, even by accident.
-	c := &Client{model: "models/gemini-3.8-live"}
+	c := &Client{model: "models/gemini-4-live"}
 	res := c.AnalyzeEnhancement(context.Background(), EnhancementRequest{Text: "Give me the menu."})
 	if res.Err == nil {
 		t.Fatal("expected an error on the v1 profile")
@@ -198,7 +198,7 @@ func TestAnalyzeEnhancementIsInertOnV1(t *testing.T) {
 }
 
 func TestAnalyzeEnhancementRejectsEmptyText(t *testing.T) {
-	c := &Client{model: "models/gemini-3.8-live"}
+	c := &Client{model: "models/gemini-4-live"}
 	c.SetFeedbackProfile(FeedbackProfileV2)
 	res := c.AnalyzeEnhancement(context.Background(), EnhancementRequest{Text: "   "})
 	if res.Err == nil {
@@ -224,7 +224,7 @@ func TestAnalyzeEnhancementRefusesHelpRequests(t *testing.T) {
 	// back with two register alternatives. The dispatch policy already skips
 	// these turns; the analyzer refuses them too, so a direct caller cannot
 	// produce a style critique of a request for help.
-	c := &Client{model: "models/gemini-3.8-live"}
+	c := &Client{model: "models/gemini-4-live"}
 	c.SetFeedbackProfile(FeedbackProfileV2)
 	res := c.AnalyzeEnhancement(context.Background(), EnhancementRequest{
 		Text: "What?", CorrectionStatus: "not_applicable",
@@ -272,7 +272,7 @@ func TestDefaultFormalityMatchesRegisterBuckets(t *testing.T) {
 }
 
 func TestV2SetupAddsDerivedFormalityToLayer1(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	client.feedbackProfile = FeedbackProfileV2
 	setup := client.buildSetupMessage("English", "Intermediate", "", "Kai", "", "ordering at a restaurant")
 	text := setup.Setup.SystemInstruction.Parts[0].Text

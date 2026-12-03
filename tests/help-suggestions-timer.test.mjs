@@ -186,7 +186,7 @@ test('a new call drops the previous call’s hint before its timer starts', asyn
   const status = vue.ref('live')
   const conversationState = vue.ref('listening')
   const messages = vue.ref([
-    { id: 1, role: 'kai', text: 'Are you a dog person or a cat person?', streaming: false },
+    { id: 1, role: 'tutor', text: 'Are you a dog person or a cat person?', streaming: false },
   ])
   const hs = useHelpSuggestions({
     status,
@@ -219,7 +219,7 @@ test('a new call drops the previous call’s hint before its timer starts', asyn
   status.value = 'live'
   conversationState.value = 'listening'
   await vue.nextTick()
-  messages.value.push({ id: 2, role: 'kai', text: 'Hello! Let us debate dogs versus cats.', streaming: true })
+  messages.value.push({ id: 2, role: 'tutor', text: 'Hello! Let us debate dogs versus cats.', streaming: true })
   await vue.nextTick()
   assert.equal(hs.isHelpVisible.value, false, 'the new call opens with a clean, hint-free screen')
 

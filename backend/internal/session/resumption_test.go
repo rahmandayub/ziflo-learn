@@ -149,7 +149,7 @@ func newResumptionSession(t *testing.T) (*Session, *msgRecorder) {
 	t.Helper()
 	sess, _ := newSessionWithClient(t)
 	sess.cfg = &config.Config{
-		GeminiModel:   "models/gemini-3.8-live",
+		GeminiModel:   "models/gemini-4-live",
 		VoiceName:     "Aoede",
 		MaxAudioBytes: 32 * 1024,
 		MaxTextLen:    4096,

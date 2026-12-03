@@ -18,7 +18,7 @@ const props = withDefaults(
     status: string
     persona?: string
   }>(),
-  { persona: 'Kai' }
+  { persona: 'Maya' }
 )
 
 const emit = defineEmits<{
@@ -35,7 +35,7 @@ const { micMode, talkTrigger } = useLiveSession()
 const micDisabled = computed(() => micMode.value === 'text')
 const isTapMode = computed(() => talkTrigger.value === 'tap')
 
-const tutorName = computed(() => (props.persona || 'Kai').trim() || 'Kai')
+const tutorName = computed(() => (props.persona || 'Maya').trim() || 'Maya')
 
 // Idle (no live call): show an inline Start CTA over a flat waveform line.
 const showStartCta = computed(() => props.status === 'idle' || props.status === 'error')

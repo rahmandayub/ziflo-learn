@@ -8,7 +8,7 @@ import (
 )
 
 func TestReportLearningFeedbackToolDeclaration(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	tools := client.buildTools()
 
 	if len(tools) != 1 {
@@ -89,7 +89,7 @@ func TestPedagogicalRules(t *testing.T) {
 }
 
 func TestBuildSetupMessageIncludesContextWindowCompression(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	msg := client.buildSetupMessage("English", "Intermediate", "", "Kai", "handle-123", "travel")
 	raw, err := json.Marshal(msg)
 	if err != nil {

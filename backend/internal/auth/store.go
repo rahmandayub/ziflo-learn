@@ -306,9 +306,9 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID uuid.UUID) error 
 func (s *Store) GetPreferences(ctx context.Context, userID uuid.UUID) (*Preferences, error) {
 	var p Preferences
 	err := s.pool.QueryRow(ctx,
-		`select target_language, level, voice, persona, style_suggestions
+		`select target_language, level, accent, voice, character_name, style_suggestions
 		 from user_preferences where user_id=$1`, userID.String()).
-		Scan(&p.TargetLanguage, &p.Level, &p.Voice, &p.Persona, &p.StyleSuggestions)
+		Scan(&p.TargetLanguage, &p.Level, &p.Accent, &p.Voice, &p.Character, &p.StyleSuggestions)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			d := DefaultPreferences()
@@ -325,15 +325,15 @@ func (s *Store) UpsertPreferences(ctx context.Context, userID uuid.UUID, p Prefe
 	var out Preferences
 	err := s.pool.QueryRow(ctx,
 		`insert into user_preferences
-		   (user_id, target_language, level, voice, persona, style_suggestions, updated_at)
-		 values ($1, $2, $3, $4, $5, $6, now())
+		   (user_id, target_language, level, accent, voice, character_name, style_suggestions, updated_at)
+		 values ($1, $2, $3, $4, $5, $6, $7, now())
 		 on conflict (user_id) do update set
 		   target_language=excluded.target_language, level=excluded.level,
-		   voice=excluded.voice, persona=excluded.persona,
+		   accent=excluded.accent, voice=excluded.voice, character_name=excluded.character_name,
 		   style_suggestions=excluded.style_suggestions, updated_at=now()
-		 returning target_language, level, voice, persona, style_suggestions`,
-		userID.String(), p.TargetLanguage, p.Level, p.Voice, p.Persona, p.StyleSuggestions).
-		Scan(&out.TargetLanguage, &out.Level, &out.Voice, &out.Persona, &out.StyleSuggestions)
+		 returning target_language, level, accent, voice, character_name, style_suggestions`,
+		userID.String(), p.TargetLanguage, p.Level, p.Accent, p.Voice, p.Character, p.StyleSuggestions).
+		Scan(&out.TargetLanguage, &out.Level, &out.Accent, &out.Voice, &out.Character, &out.StyleSuggestions)
 	if err != nil {
 		return nil, fmt.Errorf("auth: upsert preferences: %w", err)
 	}

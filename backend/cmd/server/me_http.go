@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"ziflo/backend/internal/auth"
+	"ziflo/backend/internal/catalog"
 )
 
 // Preferences HTTP handlers: GET/PUT /me/preferences (design §7).
@@ -326,8 +327,9 @@ func (d *appDeps) handleGetPreferences(w http.ResponseWriter, r *http.Request, s
 	_ = json.NewEncoder(w).Encode(mePreferencesJSON{
 		TargetLanguage:   prefs.TargetLanguage,
 		Level:            prefs.Level,
+		Accent:           prefs.Accent,
 		Voice:            prefs.Voice,
-		Persona:          prefs.Persona,
+		Character:        prefs.Character,
 		StyleSuggestions: prefs.StyleSuggestions,
 	})
 }
@@ -353,11 +355,20 @@ func (d *appDeps) handlePutPreferences(w http.ResponseWriter, r *http.Request, s
 	if !decodeJSON(w, r, prefsBodyCapBytes, &req) {
 		return
 	}
+	charName := req.Character
+	accent := req.Accent
+	if charName == "" && req.Persona != "" {
+		charName, accent = catalog.MigrateLegacyPersona(req.Persona, req.Voice)
+	}
+	if accent == "" {
+		accent = catalog.DefaultAccent
+	}
 	prefs := auth.Preferences{
 		TargetLanguage:   req.TargetLanguage,
 		Level:            req.Level,
+		Accent:           accent,
 		Voice:            req.Voice,
-		Persona:          req.Persona,
+		Character:        charName,
 		StyleSuggestions: req.StyleSuggestions,
 	}
 	if err := auth.ValidatePreferences(prefs); err != nil {
@@ -374,8 +385,9 @@ func (d *appDeps) handlePutPreferences(w http.ResponseWriter, r *http.Request, s
 	_ = json.NewEncoder(w).Encode(mePreferencesJSON{
 		TargetLanguage:   stored.TargetLanguage,
 		Level:            stored.Level,
+		Accent:           stored.Accent,
 		Voice:            stored.Voice,
-		Persona:          stored.Persona,
+		Character:        stored.Character,
 		StyleSuggestions: stored.StyleSuggestions,
 	})
 }

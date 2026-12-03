@@ -23,7 +23,7 @@ const en: Messages = {
   'status.caption.error': 'Connection problem',
   // One-line, dismissible, shown once per device next to the Interrupt
   // toggle: echo from speakers is the main false-barge-in source.
-  'headphones.hint': 'Tip: wearing headphones stops Kai echoing back into your mic.',
+  'headphones.hint': 'Tip: wearing headphones stops tutor audio echoing back into your mic.',
   'headphones.dismiss': 'Dismiss headphones tip',
   // Shown under a Kai bubble that was cut off by an interruption and then
   // continued in the same bubble.
@@ -77,7 +77,7 @@ const en: Messages = {
 
   // --- Speech mode (Settings) --------------------------------------------
   'micMode.open_mic': 'Hands-free: just speak. The turn ends on its own after a pause.',
-  'micMode.push_to_talk': 'Hold to talk on your terms — you decide when Kai listens.',
+  'micMode.push_to_talk': 'Hold to talk on your terms — you decide when your tutor listens.',
   'micMode.text': 'Type your replies instead of speaking.',
 
   // --- Error states (offline / server / not-found) ------------------------
@@ -89,7 +89,7 @@ const en: Messages = {
   'error.server.title': 'Something went wrong on our end',
   'error.server.body': "We're working on it. Your chat is safe.",
   'error.notfound.title': "This page doesn't exist",
-  'error.notfound.body': "It may have moved, or the link is broken. Let's get you back to Kai.",
+  'error.notfound.body': "It may have moved, or the link is broken. Let's get you back to your practice.",
   'error.retry': 'Try Again',
   'error.retrying': 'Retrying…',
   'error.goHome': 'Go to Homepage',
@@ -220,14 +220,16 @@ const en: Messages = {
   'settings.profileNote': 'Used to pitch each call. Applies from the next call.',
   'settings.level': 'Level',
   'settings.targetLanguage': 'Target language',
-  'settings.languageOnly': 'English is the only target supported today.',
+  'settings.languageOnly': 'English is active today; more languages are coming soon.',
+  'settings.accent': 'Accent',
+  'settings.character': 'Character & voice',
   'settings.save': 'Save',
   'settings.saved': 'Saved.',
   'settings.apiKey': 'Your Gemini key',
   'settings.signOut': 'Sign out',
   'settings.dangerZone': 'Danger zone',
   'settings.dangerNote': 'Deleting your account permanently removes your profile, preferences, and saved data. This cannot be undone.',
-  'practiceSetup.settingsNote': 'API key, level, tutor & voice live in Settings.',
+  'practiceSetup.settingsNote': 'API key, level, accent & character live in Settings.',
   'practiceSetup.openSettings': 'Open Settings',
 
   // --- Corrections sync (per-user localStorage migration + pending) -------
@@ -246,10 +248,10 @@ const en: Messages = {
   'landing.nav.getStarted': 'Get started',
   'landing.hero.headline': 'Speak English out loud, every single day.',
   'landing.hero.subline':
-    'Kai is a voice tutor who listens to you, replies like a person, and corrects your grammar inside the conversation — no text chat, no lessons.',
+    'Choose a realistic Gemini 4 Live voice and accent — your tutor listens, replies like a native speaker, and corrects your grammar inside the conversation.',
   'landing.hero.cta': 'Start speaking',
   'landing.value.live.title': 'Live voice conversation',
-  'landing.value.live.body': 'Talk naturally. Kai answers out loud, in real time.',
+  'landing.value.live.body': 'Talk naturally. Your tutor answers out loud in real time.',
   'landing.value.corrections.title': 'Corrections while you speak',
   'landing.value.corrections.body': 'Fixes arrive mid-conversation, so you learn in the moment.',
   'landing.value.progress.title': 'Saved to your account',
@@ -259,8 +261,8 @@ const en: Messages = {
   'landing.mockup.topic1': 'Order coffee',
   'landing.mockup.topic2': 'Travel plans',
   'landing.mockup.alt':
-    'Example exchange: a learner says "I go to cafe yesterday" and Kai shows the corrected sentence "I went to the café yesterday".',
-  'landing.footer': 'Ziflo · Practice English out loud with Kai.',
+    'Example exchange: a learner says "I go to cafe yesterday" and Ziflo shows the corrected sentence "I went to the café yesterday".',
+  'landing.footer': 'Ziflo · Practice speaking out loud with lifelike accents.',
 }
 
 const catalogues: Record<string, Messages> = { en }

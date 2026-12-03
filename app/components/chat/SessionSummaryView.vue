@@ -8,7 +8,7 @@ const props = withDefaults(
     persona?: string
   }>(),
   {
-    persona: 'Kai',
+    persona: 'Maya',
   }
 )
 
@@ -108,7 +108,7 @@ const newVocabulary = computed(() => {
           <div class="w-16 h-16 mx-auto rounded-full bg-white shadow-md border border-border flex items-center justify-center mb-3">
             <img
               src="/kai-avatar.png"
-              alt="Kai"
+              alt="Ziflo mascot"
               class="w-14 h-14 rounded-full object-cover"
             />
           </div>

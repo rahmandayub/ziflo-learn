@@ -116,8 +116,10 @@ type meUserJSON struct {
 type mePreferencesJSON struct {
 	TargetLanguage   string `json:"target_language"`
 	Level            string `json:"level"`
+	Accent           string `json:"accent"`
 	Voice            string `json:"voice"`
-	Persona          string `json:"persona"`
+	Character        string `json:"character"`
+	Persona          string `json:"persona,omitempty"`
 	StyleSuggestions bool   `json:"style_suggestions"`
 }
 
@@ -165,8 +167,9 @@ func (d *appDeps) mePayload(ctx context.Context, user *auth.User) (*meResponse, 
 	out.User.AvatarURL = user.AvatarURL
 	out.Preferences.TargetLanguage = prefs.TargetLanguage
 	out.Preferences.Level = prefs.Level
+	out.Preferences.Accent = prefs.Accent
 	out.Preferences.Voice = prefs.Voice
-	out.Preferences.Persona = prefs.Persona
+	out.Preferences.Character = prefs.Character
 	out.Preferences.StyleSuggestions = prefs.StyleSuggestions
 	return out, nil
 }

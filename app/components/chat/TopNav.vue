@@ -22,7 +22,7 @@ const props = withDefaults(
     phase?: string
   }>(),
   {
-    persona: 'Kai',
+    persona: 'Maya',
     targetLanguage: 'English',
     userLevel: 'Intermediate',
     isTalking: false,
@@ -131,7 +131,7 @@ const onLogout = async () => {
         <div class="flex items-center space-x-2 sm:space-x-2.5 min-w-0 flex-1" role="status" :aria-label="`Tutor status: ${statusLabel}`">
           <img
             src="/kai-avatar.png"
-            alt="Kai Avatar"
+            alt="Ziflo mascot"
             class="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-border/80 shadow-2xs shrink-0"
           />
           <div class="min-w-0 flex-1 flex flex-col justify-center leading-tight md:flex-row md:items-center md:gap-x-2">

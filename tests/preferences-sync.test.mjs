@@ -30,13 +30,14 @@ class MemoryStore {
 
 test('preferences from /auth/me win over local values', () => {
   const local = { target_language: 'Indonesian', level: 'Beginner', voice: 'Kore', style_suggestions: true }
-  const server = { target_language: 'English', level: 'Advanced', voice: 'Aoede', persona: 'Elena', style_suggestions: false }
+  const server = { target_language: 'English', level: 'Advanced', accent: 'en-US', voice: 'Aoede', character: 'Maya', style_suggestions: false }
   const merged = resolvePreferences(local, server)
 
   assert.equal(merged.target_language, 'English', 'target_language must come from /auth/me')
   assert.equal(merged.level, 'Advanced', 'level must come from /auth/me')
+  assert.equal(merged.accent, 'en-US', 'accent must come from /auth/me')
   assert.equal(merged.voice, 'Aoede', 'voice must come from /auth/me')
-  assert.equal(merged.persona, 'Elena', 'persona must come from /auth/me')
+  assert.equal(merged.character, 'Maya', 'character must come from /auth/me')
   assert.equal(merged.style_suggestions, false, 'boolean false from server must win, not be dropped')
 })
 
@@ -44,18 +45,20 @@ test('the full preferences object is sent on PUT', () => {
   const full = fullPreferences({
     targetLanguage: 'English',
     userLevel: 'Intermediate',
+    accent: 'en-US',
     voice: 'Fenrir',
-    persona: 'Kenji',
+    character: 'Marcus',
     styleSuggestions: true,
   })
   assert.deepEqual(full, {
     target_language: 'English',
     level: 'Intermediate',
+    accent: 'en-US',
     voice: 'Fenrir',
-    persona: 'Kenji',
+    character: 'Marcus',
     style_suggestions: true,
   })
-  assert.equal(Object.keys(full).length, 5, 'all five allowlisted fields, never a partial patch')
+  assert.equal(Object.keys(full).length, 6, 'all six allowlisted fields, never a partial patch')
 })
 
 test('preferences cache is namespaced and survives as a fallback', () => {
@@ -75,16 +78,18 @@ test('switching users with empty server preferences resets all fields so no old 
   const userAPrefs = {
     target_language: 'Indonesian',
     level: 'Beginner',
+    accent: 'en-GB',
     voice: 'Kore',
-    persona: 'Elena',
+    character: 'Claire',
     style_suggestions: true,
   }
   const a = hydratedPreferenceValues('user-a', userAPrefs, store)
   assert.deepEqual(a, {
     targetLanguage: 'Indonesian',
     userLevel: 'Beginner',
+    accent: 'en-GB',
     voice: 'Kore',
-    persona: 'Elena',
+    character: 'Claire',
     styleSuggestions: true,
   })
 
@@ -93,8 +98,9 @@ test('switching users with empty server preferences resets all fields so no old 
   assert.deepEqual(b, {
     targetLanguage: 'English',
     userLevel: 'Intermediate',
+    accent: 'en-US',
     voice: 'Aoede',
-    persona: 'Kai',
+    character: 'Maya',
     styleSuggestions: false,
   }, 'every field must be reinitialized to its default, never left as user A value')
 
@@ -102,13 +108,14 @@ test('switching users with empty server preferences resets all fields so no old 
   assert.deepEqual(putForB, {
     target_language: 'English',
     level: 'Intermediate',
+    accent: 'en-US',
     voice: 'Aoede',
-    persona: 'Kai',
+    character: 'Maya',
     style_suggestions: false,
   })
   assert.equal(
     Object.values(putForB).some((v) =>
-      ['Indonesian', 'Beginner', 'Kore', 'Elena'].includes(v)
+      ['Indonesian', 'Beginner', 'Kore', 'Claire', 'en-GB'].includes(v)
     ),
     false,
     'the new account PUT must not contain any of the previous user values'

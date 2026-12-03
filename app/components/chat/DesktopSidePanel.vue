@@ -321,7 +321,7 @@ const contextualTip = computed(() => {
 
   return {
     title: 'Speaking Tip: Keep It Conversational',
-    text: 'Keep your answers to 1-2 complete sentences. Kai will naturally bounce questions back to you!',
+    text: 'Keep your answers to 1-2 complete sentences. Your tutor will naturally bounce questions back to you!',
   }
 })
 

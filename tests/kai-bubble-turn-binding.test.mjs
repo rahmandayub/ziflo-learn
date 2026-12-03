@@ -45,7 +45,7 @@ afterEach(async () => {
 const socket = () => sockets[sockets.length - 1]
 const emit = (msg) => socket().onmessage({ data: JSON.stringify(msg) })
 const settle = () => sleep(TRANSCRIPT_SETTLE_MS + 150)
-const kaiBubbles = () => store.messages.value.filter((m) => m.role === 'kai' && !m.hidden)
+const kaiBubbles = () => store.messages.value.filter((m) => m.role === 'tutor' && !m.hidden)
 
 function lastTurnStartId() {
   const sent = socket().sent

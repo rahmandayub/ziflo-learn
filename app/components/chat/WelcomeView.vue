@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useLiveSession } from '~/composables/useLiveSession'
+import { accentLabelFor } from '~/utils/tutorCatalog'
 import { t } from '~/utils/i18n'
 
 const props = withDefaults(
@@ -7,7 +8,7 @@ const props = withDefaults(
     persona?: string
   }>(),
   {
-    persona: 'Kai',
+    persona: 'Maya',
   }
 )
 
@@ -18,7 +19,7 @@ const emit = defineEmits<{
   (e: 'start', topic?: string): void
 }>()
 
-const { toggleSettings } = useLiveSession()
+const { toggleSettings, accent } = useLiveSession()
 
 const starters = [
   { label: 'Order coffee', emoji: '☕', highlight: false },
@@ -89,21 +90,21 @@ const onSelectTopic = (topic: string) => {
           <span class="w-1.5 h-4 sm:h-5 bg-coral/80 rounded-full rotate-[28deg] translate-y-1"></span>
         </div>
 
-        <!-- Kai Avatar Hero Button -->
+        <!-- Ziflo Mascot Hero Button -->
         <button
           type="button"
           class="welcome-avatar-btn relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden transition transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer focus:outline-none focus:ring-4 focus:ring-coral/25"
-          aria-label="Start talking with Kai"
+          :aria-label="`Start talking with ${persona}`"
           @click="emit('start')"
         >
           <img
             src="/kai-avatar.png"
-            alt="Kai Avatar"
+            alt="Ziflo mascot"
             class="w-full h-full object-cover select-none pointer-events-none"
           />
         </button>
 
-        <!-- Overlaid "Tap Kai to start" Pill -->
+        <!-- Overlaid "Tap to start" Pill -->
         <div class="absolute -bottom-3 z-20 whitespace-nowrap">
           <button
             id="startSessionBtn"
@@ -125,7 +126,7 @@ const onSelectTopic = (topic: string) => {
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
               <line x1="12" x2="12" y1="19" y2="22"></line>
             </svg>
-            <span class="whitespace-nowrap inline-block">Tap Kai to start</span>
+            <span class="whitespace-nowrap inline-block">Tap to start</span>
           </button>
         </div>
       </div>
@@ -171,7 +172,7 @@ const onSelectTopic = (topic: string) => {
           <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
           <path d="m15 5 4 4"></path>
         </svg>
-        <span>{{ targetLanguage }} · {{ userLevel }}</span>
+        <span>{{ targetLanguage }} · {{ accentLabelFor(targetLanguage, accent) }} · {{ persona }} · {{ userLevel }}</span>
       </button>
     </main>
 

@@ -52,7 +52,7 @@ for m in p_base.finditer(log_text):
         "candidate_tokens": cand_calc,
         "raw_candidates_token_count": raw_cand,
         "total_tokens": total,
-        "model": "models/gemini-3.8-live",
+        "model": "models/gemini-4-live",
         "transport": "WebSocket Live API (BidiGenerateContent)",
         "setup_complete_response": setup_resp,
     }
@@ -83,7 +83,7 @@ for m in p_repair.finditer(log_text):
         "candidate_tokens": cand_calc,
         "raw_candidates_token_count": raw_cand,
         "total_tokens": total,
-        "model": "models/gemini-3.8-live",
+        "model": "models/gemini-4-live",
         "transport": "WebSocket Live API (BidiGenerateContent)",
         "repair_nature": "forced_violation (RuleMismatchNeedsAlternative injected)",
     }

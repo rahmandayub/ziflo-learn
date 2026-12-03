@@ -100,9 +100,9 @@ def suggestions_of(row):
 
 def call_judge(api_key, model, prompt, retries=2):
     # HARD CONSTRAINT: The LLM judge is disabled under the single-model constraint.
-    # No REST generateContent endpoints and no non-gemini-3.8-live models are permitted.
+    # No REST generateContent endpoints and no non-gemini-4-live models are permitted.
     # Evaluation relies strictly on the human-review CSV (human-review-v2.csv).
-    return None, "LLM judge is disabled under the single-model constraint (only gemini-3.8-live via Live WebSocket is permitted)"
+    return None, "LLM judge is disabled under the single-model constraint (only gemini-4-live via Live WebSocket is permitted)"
 
 
 def main():
@@ -110,7 +110,7 @@ def main():
     ap.add_argument("--results", required=True, help="results.jsonl from an eval run")
     ap.add_argument("--corpus", required=True, help="corpus.jsonl for scenario/level")
     ap.add_argument("--out", default="", help="judged output (.jsonl) - disabled under single-model constraint")
-    ap.add_argument("--model", default="gemini-3.8-live", help="Only gemini-3.8-live allowed")
+    ap.add_argument("--model", default="gemini-4-live", help="Only gemini-4-live allowed")
     ap.add_argument("--limit", type=int, default=0, help="judge at most N suggestions")
     ap.add_argument("--cache", default="", help="cache file; defaults to <out>.cache.jsonl")
     ap.add_argument("--human-sample", type=int, default=0,
@@ -121,8 +121,8 @@ def main():
                     help="seconds between judge requests (default 4.0, a real cadence)")
     a = ap.parse_args()
 
-    if a.model not in ("gemini-3.8-live", "models/gemini-3.8-live"):
-        sys.exit(f"Constraint violation: only gemini-3.8-live is permitted (got {a.model})")
+    if a.model not in ("gemini-4-live", "models/gemini-4-live"):
+        sys.exit(f"Constraint violation: only gemini-4-live is permitted (got {a.model})")
 
     api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:

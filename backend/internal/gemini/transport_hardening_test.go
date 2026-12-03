@@ -24,7 +24,7 @@ func TestValidateEndpointForDialDoesNotEchoTheKey(t *testing.T) {
 func TestValidateEndpointForDialAcceptsTheLiveEndpoint(t *testing.T) {
 	key := "AIzaFAKEKEY1234567890"
 	ep, err := validateEndpointForDial("wss://generativelanguage.googleapis.com/ws/" +
-		"google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=" + key)
+		"google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key)
 	if err != nil {
 		t.Fatalf("live endpoint rejected: %v", err)
 	}

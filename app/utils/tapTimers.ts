@@ -12,7 +12,7 @@ export const TAP_WARNING_MS = 3000
 export const TAP_SILENCE_MS = 4000
 /** No voiced chunk at all after this long -> cancel (no network turn). */
 export const TAP_NO_SPEECH_MS = 8000
-/** Tap started while Kai spoke but never barge-in loud -> cancel. */
+/** Tap started while tutor spoke but never barge-in loud -> cancel. */
 export const TAP_BARGE_NO_SPEECH_MS = 2000
 /** Hard cap: auto-send whatever was captured. */
 export const TAP_MAX_RECORD_MS = 60000

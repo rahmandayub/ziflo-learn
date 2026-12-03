@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ziflo/backend/internal/catalog"
 )
 
 // User is the identity row. Password and Google linkage are presence flags:
@@ -37,8 +38,9 @@ type Session struct {
 type Preferences struct {
 	TargetLanguage   string
 	Level            string
+	Accent           string
 	Voice            string
-	Persona          string
+	Character        string
 	StyleSuggestions bool
 }
 
@@ -46,10 +48,11 @@ type Preferences struct {
 // matching the user_preferences column defaults.
 func DefaultPreferences() Preferences {
 	return Preferences{
-		TargetLanguage:   "English",
+		TargetLanguage:   catalog.DefaultLanguage,
 		Level:            "Intermediate",
-		Voice:            "Aoede",
-		Persona:          "Kai",
+		Accent:           catalog.DefaultAccent,
+		Voice:            catalog.DefaultVoice,
+		Character:        catalog.DefaultCharacter,
 		StyleSuggestions: false,
 	}
 }

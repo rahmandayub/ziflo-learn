@@ -8,10 +8,10 @@ import (
 func TestValidateModelAllowed(t *testing.T) {
 	cases := []string{
 		"",
-		"gemini-3.8-live",
-		"models/gemini-3.8-live",
-		"  gemini-3.8-live  ",
-		"  models/gemini-3.8-live  ",
+		"gemini-4-live",
+		"models/gemini-4-live",
+		"  gemini-4-live  ",
+		"  models/gemini-4-live  ",
 	}
 	for _, c := range cases {
 		m, err := ValidateModel(c)
@@ -34,6 +34,7 @@ func TestValidateModelRejectsDisallowed(t *testing.T) {
 		"models/gemini-1.5-pro",
 		"gpt-4o",
 		"claude-3-5-sonnet",
+		"gemini-3.8-live",
 		"gemini-3.8-thinking",
 	}
 	for _, d := range disallowed {
@@ -41,21 +42,21 @@ func TestValidateModelRejectsDisallowed(t *testing.T) {
 		if err == nil {
 			t.Errorf("ValidateModel(%q) should have failed", d)
 		}
-		if !strings.Contains(err.Error(), "ONLY gemini-3.8-live") {
-			t.Errorf("ValidateModel(%q) error message = %q, want mention of gemini-3.8-live", d, err)
+		if !strings.Contains(err.Error(), "ONLY gemini-4-live") {
+			t.Errorf("ValidateModel(%q) error message = %q, want mention of gemini-4-live", d, err)
 		}
 	}
 }
 
 func TestValidateEndpoint(t *testing.T) {
-	valid := "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=AIzaTestKey"
+	valid := "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=AIzaTestKey"
 	if err := ValidateEndpoint(valid); err != nil {
 		t.Errorf("ValidateEndpoint(%q) unexpected error: %v", valid, err)
 	}
 
 	invalid := []string{
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-live:generateContent",
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-live:streamGenerateContent",
+		"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-live:generateContent",
+		"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-live:streamGenerateContent",
 		"wss://otherapi.google.com/ws",
 		"http://localhost:8080",
 	}

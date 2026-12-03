@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { t } from '~/utils/i18n'
 
-// Decorative product mockup: Kai in her ring treatment, one learner line, and
-// the correction Kai would show. It carries no actions — the landing page's
-// only links live in LandingView.
+// Decorative product mockup: Ziflo mascot in its ring treatment, one learner line,
+// and the correction Ziflo would show. Carries no actions.
 </script>
 
 <template>
@@ -11,7 +10,7 @@ import { t } from '~/utils/i18n'
     aria-hidden="true"
     class="w-full max-w-sm mx-auto rounded-3xl bg-surface border border-border px-6 pb-6 pt-8 flex flex-col items-center select-none"
   >
-    <!-- Concentric rings + Kai, matching the WelcomeView hero treatment. -->
+    <!-- Concentric rings + Ziflo mascot, matching the WelcomeView hero treatment. -->
     <div class="relative flex items-center justify-center mb-4">
       <div class="w-52 h-52 rounded-full border border-coral/15 flex items-center justify-center absolute pointer-events-none">
         <div class="w-full h-full rounded-full bg-radial from-coral/[0.12] via-coral/[0.04] to-transparent"></div>
@@ -24,7 +23,7 @@ import { t } from '~/utils/i18n'
       />
     </div>
 
-    <!-- Illustrative exchange: the learner's line, then Kai's correction. -->
+    <!-- Illustrative exchange: the learner's line, then Ziflo's correction. -->
     <div class="w-full bg-surface border border-border rounded-2xl px-4 py-3 text-sm text-ink">
       {{ t('landing.mockup.userLine') }}
     </div>

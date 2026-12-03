@@ -16,7 +16,7 @@ import { useSavedCorrections } from '~/composables/useSavedCorrections'
 import { t } from '~/utils/i18n'
 import { info, warn } from '~/utils/logger'
 
-const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Kai' })
+const props = withDefaults(defineProps<{ persona?: string }>(), { persona: 'Maya' })
 
 const emit = defineEmits<{
   (e: 'open-saved'): void

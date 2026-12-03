@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/gorilla/websocket"
+	"ziflo/backend/internal/catalog"
 	"ziflo/backend/internal/config"
 	"ziflo/backend/internal/gemini"
 	"ziflo/backend/internal/obs"
@@ -44,14 +45,15 @@ type Session struct {
 	createdAt time.Time
 	// latencySince marks activityEnd so the first output audio can measure
 	// activityEnd -> first audio, the metric users actually feel (OBS-5).
-	latencySince time.Time
-	latencyMu    sync.Mutex
-	latencyDone  bool
-	targetLang   string
-	userLevel    string
-	voiceName    string
-	personaName  string
-	topic        string
+	latencySince  time.Time
+	latencyMu     sync.Mutex
+	latencyDone   bool
+	targetLang    string
+	userLevel     string
+	accent        string
+	voiceName     string
+	characterName string
+	topic         string
 	// styleSuggestions is the per-user "Style suggestions" toggle (Phase 4).
 	// Default OFF; persisted client-side (localStorage) and sent as ?style=.
 	// It gates only the enhancement pass, never the correction.
@@ -174,26 +176,41 @@ type Session struct {
 const maxClientTurnID = 1_000_000
 
 func NewSession(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, voiceName, personaName, topic string) *Session {
+	return NewSessionWithAccent(clientConn, cfg, targetLang, userLevel, "", voiceName, personaName, topic)
+}
+
+func NewSessionWithAccent(clientConn *websocket.Conn, cfg *config.Config, targetLang, userLevel, accent, voiceName, characterName, topic string) *Session {
 	targetLang = normalizeLang(targetLang)
 	userLevel = normalizeLevel(userLevel)
-	if !validVoice(voiceName) {
-		voiceName = cfg.VoiceName
+	if !catalog.ValidVoiceID(voiceName) {
+		if cfg != nil && catalog.ValidVoiceID(cfg.VoiceName) {
+			voiceName = cfg.VoiceName
+		} else {
+			voiceName = catalog.DefaultVoice
+		}
 	}
-	if !validPersona(personaName) {
-		personaName = "Kai"
+	if acc, ok := catalog.ResolveAccent(targetLang, accent); ok {
+		accent = acc.ID
+	} else {
+		accent = catalog.DefaultAccent
+	}
+	sanitizedChar := catalog.SanitizeCharacterName(characterName)
+	if sanitizedChar == "" {
+		sanitizedChar, _ = catalog.MigrateLegacyPersona(characterName, voiceName)
 	}
 	s := &Session{
-		clientConn:  clientConn,
-		cfg:         cfg,
-		sessionID:   newSessionID(),
-		createdAt:   time.Now(),
-		targetLang:  targetLang,
-		userLevel:   userLevel,
-		voiceName:   voiceName,
-		personaName: personaName,
-		topic:       normalizeTopic(topic),
-		limiter:     gemini.NewPerKeyLimiter(rateLimitConfigFor(cfg)),
-		closeCh:     make(chan struct{}),
+		clientConn:    clientConn,
+		cfg:           cfg,
+		sessionID:     newSessionID(),
+		createdAt:     time.Now(),
+		targetLang:    targetLang,
+		userLevel:     userLevel,
+		accent:        accent,
+		voiceName:     voiceName,
+		characterName: sanitizedChar,
+		topic:         normalizeTopic(topic),
+		limiter:       gemini.NewPerKeyLimiter(rateLimitConfigFor(cfg)),
+		closeCh:       make(chan struct{}),
 	}
 	// Resolve the feedback profile once, per session. A session must never
 	// switch contract mid-conversation: the learner would see one turn with
@@ -242,7 +259,7 @@ func SettingsFingerprint(lang, level, voice, persona, topic string) string {
 // SettingsFingerprint returns the canonical fingerprint of this session's
 // normalized settings.
 func (s *Session) SettingsFingerprint() string {
-	return SettingsFingerprint(s.targetLang, s.userLevel, s.voiceName, s.personaName, s.topic)
+	return SettingsFingerprint(s.targetLang, s.userLevel, s.voiceName, s.accent+"|"+s.characterName, s.topic)
 }
 
 // SetCredentials attaches the authenticated caller and their decrypted Gemini
@@ -885,6 +902,16 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 	if s.cfg != nil {
 		client.SetCorrectionMode(s.cfg.CorrectionMode)
 		client.SetFeedbackProfile(s.feedbackProfile)
+		client.SetThinkingLevel(s.cfg.ThinkingLevel)
+		client.SetEnableAffectiveDialog(s.cfg.EnableAffectiveDialog)
+		client.SetEnableAudioTranscription(s.cfg.EnableAudioTranscription)
+	}
+	if acc, ok := catalog.ResolveAccent(s.targetLang, s.accent); ok {
+		var personalityHint string
+		if preset, ok := catalog.FindCharacter(s.targetLang, acc.ID, s.voiceName); ok {
+			personalityHint = preset.PersonalityHint
+		}
+		client.SetAccentContext(acc.LanguageCode, acc.Label, acc.PromptHint, personalityHint)
 	}
 	// Bounds dial + initial setup so a stalled provider cannot pin Start().
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -893,7 +920,7 @@ func (s *Session) connectGemini(callbacks gemini.ClientCallbacks, resumeHandle s
 		return nil, err
 	}
 	setupLang, setupLevel := s.targetLang, s.userLevel
-	if err := client.SendSetupWithResume(setupLang, setupLevel, "", s.personaName, resumeHandle, s.topic); err != nil {
+	if err := client.SendSetupWithResume(setupLang, setupLevel, "", s.characterName, resumeHandle, s.topic); err != nil {
 		client.CloseSilently()
 		return nil, err
 	}
@@ -1112,7 +1139,39 @@ func (s *Session) handleClientMessage(clientMsg gemini.ClientMessage, connectedA
 		src := bargeInSource(clientMsg.Data)
 		s.noteClientInterrupt()
 		log.Printf("[SESSION] User barge-in%s after %d chunks — streaming mic while AI speaks, Gemini will emit interrupted", src, s.inChunkCount)
+	case "update_context":
+		s.handleUpdateContext(clientMsg.Data)
 	}
+}
+
+func (s *Session) handleUpdateContext(data map[string]interface{}) {
+	if data == nil {
+		return
+	}
+	if lvl, ok := data["level"].(string); ok && strings.TrimSpace(lvl) != "" {
+		s.userLevel = normalizeLevel(lvl)
+	}
+	if acc, ok := data["accent"].(string); ok && strings.TrimSpace(acc) != "" {
+		if resolved, ok := catalog.ResolveAccent(s.targetLang, acc); ok {
+			s.accent = resolved.ID
+		}
+	}
+	if topic, ok := data["topic"].(string); ok {
+		s.topic = normalizeTopic(topic)
+	}
+	gc, ok := s.getGeminiClient().(*gemini.Client)
+	if !ok || gc == nil {
+		return
+	}
+	prompt := gemini.BuildSystemPrompt(s.targetLang, s.userLevel, "", s.characterName, s.topic)
+	if acc, ok := catalog.ResolveAccent(s.targetLang, s.accent); ok {
+		prompt += "\nAccent & Pronunciation: " + acc.Label + ". " + acc.PromptHint
+	}
+	if err := gc.SendContextUpdate(prompt); err != nil {
+		log.Printf("[SESSION] Failed to send contextUpdate: %v", obs.RedactSecrets(err.Error()))
+		return
+	}
+	s.sendStatus("listening", "Updated practice settings.")
 }
 
 // bargeInSource renders the optional client-provided barge-in source as a
@@ -1643,7 +1702,7 @@ func (s *Session) runLiveFeedbackRetry(turnID int, transcript string) gemini.Tur
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return client.AnalyzeCorrection(ctx, transcript, s.targetLang, s.userLevel, s.topic, s.personaName)
+	return client.AnalyzeCorrection(ctx, transcript, s.targetLang, s.userLevel, s.topic, s.characterName)
 }
 
 // sendStatus emits a lifecycle frame carrying the session id. The first status
@@ -1690,7 +1749,7 @@ func (s *Session) handleTransportError(err error) {
 	// a transparent reconnect — do not send a fatal error to the FE here.
 	if s.getResumeHandle() == "" {
 		s.sendClientError("upstream_unavailable",
-			"Kai could not reach the tutor service. Please restart the call.", err)
+			"Could not reach the tutor service. Please restart the call.", err)
 		return
 	}
 	if s.log != nil {
@@ -1731,7 +1790,7 @@ func (s *Session) handleApiError(err error) {
 			s.log.Debug("feedback.degraded", "reason", "rate_limited")
 		}
 		s.sendClientError("upstream_rate_limited",
-			"Kai is busy right now. Please wait a moment and keep talking.", err)
+			"The tutor is busy right now. Please wait a moment and keep talking.", err)
 		return
 	}
 	switch class {
@@ -1776,7 +1835,7 @@ func (s *Session) sendDialError(err error) {
 			"The tutor service quota is exhausted or billing is disabled. Please check billing and try again.", err)
 	case gemini.ProviderErrorRateLimited:
 		s.sendClientError("upstream_rate_limited",
-			"Kai is busy right now. Please wait a moment and keep talking.", err)
+			"The tutor is busy right now. Please wait a moment and keep talking.", err)
 	default:
 		s.sendClientError("upstream_unavailable",
 			"Failed to connect to the tutor service. Please retry.", err)

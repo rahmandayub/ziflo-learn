@@ -21,7 +21,7 @@ it makes stored keys unreadable; users must re-enter them.
 
 ## Single model
 
-Ziflo uses exactly one model: `gemini-3.8-live` over one bidirectional Live streaming session. There is no second model, no REST text-model call, and no secondary grammar service. Grammar correction happens only through the `report_learning_feedback` tool call inside the Live session.
+Ziflo uses exactly one model: `gemini-4-live` over one bidirectional Live streaming session. There is no second model, no REST text-model call, and no secondary grammar service. Grammar correction happens only through the `report_learning_feedback` tool call inside the Live session.
 
 ## Correction path
 

@@ -7,7 +7,7 @@ import (
 )
 
 func TestBuildToolsHasTahap2Categories(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	tools := client.buildTools()
 	if len(tools) == 0 || len(tools[0].FunctionDeclarations) == 0 {
 		t.Fatal("no tool declarations")

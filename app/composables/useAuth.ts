@@ -13,8 +13,9 @@ export interface AuthUser {
 export interface AuthPreferences {
   target_language?: string
   level?: string
+  accent?: string
   voice?: string
-  persona?: string
+  character?: string
   style_suggestions?: boolean
   [key: string]: unknown
 }

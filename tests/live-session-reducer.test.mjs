@@ -214,7 +214,7 @@ test('useLiveSession ensures voice bubble on real voice and removes untranscribe
   // Kai response removes preceding untranscribed voice bubbles
   assert.match(
     composableContent,
-    /if \(role === 'kai'\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)/,
+    /if \(role === 'tutor'\) \{[\s\S]*dropEmptyVoicePlaceholders\(\)/,
     'appendChatMessage must remove untranscribed voice bubbles when Kai streams response'
   )
 
@@ -538,7 +538,7 @@ test('barge-in turn overlap resets lastTurnCompleteId so subsequent turn_complet
     // Kai replies to Turn 2, then Turn 2's real turn_complete arrives with turn_id = turn2.
     emit({ type: 'transcript', speaker: 'user', message: 'Actually wait', turn_id: turn2 })
     emit({ type: 'transcript', speaker: 'kai', message: 'Sure, go ahead!', turn_id: turn2 })
-    const kaiTurn2 = store.messages.value.find((m) => m.role === 'kai' && m.turnId === turn2)
+    const kaiTurn2 = store.messages.value.find((m) => m.role === 'tutor' && m.turnId === turn2)
     assert.ok(kaiTurn2, 'Kai bubble for turn 2 must exist')
     assert.equal(kaiTurn2.streaming, true, 'Kai bubble starts streaming')
 
@@ -561,7 +561,7 @@ test('barge-in turn overlap resets lastTurnCompleteId so subsequent turn_complet
     emit({ type: 'transcript', speaker: 'kai', message: 'Resuming after interrupt', turn_id: turn3 })
     emit({ type: 'turn_complete', turn_id: turn3 })
     await sleep(10)
-    const kaiTurn3 = store.messages.value.find((m) => m.role === 'kai' && m.turnId === turn3)
+    const kaiTurn3 = store.messages.value.find((m) => m.role === 'tutor' && m.turnId === turn3)
     assert.ok(kaiTurn3, 'Kai bubble for turn 3 must exist')
     assert.equal(kaiTurn3.streaming, false, 'turn_complete after interrupted must not be dropped')
   } finally {

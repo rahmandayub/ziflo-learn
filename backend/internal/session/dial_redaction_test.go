@@ -25,7 +25,7 @@ func fakeKey() string {
 func TestDialErrorWithFullKeyURLIsRedactedEverywhere(t *testing.T) {
 	sess, received := newSessionWithClient(t)
 	key := fakeKey()
-	dialErr := errors.New("failed to dial Gemini Live API: dial wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=" + key + "&x=1: i/o timeout")
+	dialErr := errors.New("failed to dial Gemini Live API: dial wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key + "&x=1: i/o timeout")
 
 	// Wire a metrics set so the telemetry assertion reads the real registry.
 	reg := obs.NewRegistry()

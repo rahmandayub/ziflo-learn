@@ -11,7 +11,7 @@ import (
 // turn on any pause. The fix is only correct if the setup payload actually
 // carries realtimeInputConfig.automaticActivityDetection.disabled = true.
 func TestSetupDisablesAutomaticActivityDetection(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	msg := client.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 
 	if msg.Setup.RealtimeInputConfig == nil {
@@ -39,7 +39,7 @@ func TestSetupDisablesAutomaticActivityDetection(t *testing.T) {
 // audioStreamEnd conflicts with manual VAD: the docs say it is not sent when
 // automatic activity detection is disabled, and activityEnd marks the end.
 func TestSetupPayloadHasNoAudioStreamEnd(t *testing.T) {
-	client := NewClient("dummy-key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	raw, err := json.Marshal(client.buildSetupMessage("English", "Intermediate", "", "Kai", "", ""))
 	if err != nil {
 		t.Fatalf("Failed to marshal setup message: %v", err)

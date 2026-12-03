@@ -17,7 +17,7 @@ import (
 
 func testCfg() *config.Config {
 	return &config.Config{
-		GeminiModel:      "models/gemini-3.8-live",
+		GeminiModel:      "models/gemini-4-live",
 		AllowedOrigins:   []string{"https://ok.example.com"},
 		WSReadLimitBytes: 1024,
 		WSIdleTimeout:    5 * time.Second,

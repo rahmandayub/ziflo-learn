@@ -26,7 +26,7 @@ def write_jsonl(path, rows):
 
 def write_summary(path, commit):
     with open(path, "w", encoding="utf-8") as f:
-        f.write(f"Run: 2026-11-16T00:00:00Z · model: models/gemini-3.8-live · commit: {commit}\n")
+        f.write(f"Run: 2026-11-16T00:00:00Z · model: models/gemini-4-live · commit: {commit}\n")
 
 
 class SnapshotOverlayTests(unittest.TestCase):

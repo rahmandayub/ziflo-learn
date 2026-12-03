@@ -53,7 +53,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 	limiter := newRateLimiter(rateLimitFromEnv())
 
 	// Part 1: Measure 20 baseline enhancement calls
-	t.Logf("=== PART 1: MEASURING 20 BASELINE ENHANCEMENT CALLS (models/gemini-3.8-live over Live WS) ===")
+	t.Logf("=== PART 1: MEASURING 20 BASELINE ENHANCEMENT CALLS (models/gemini-4-live over Live WS) ===")
 	type tokenSample struct {
 		id        string
 		text      string
@@ -301,7 +301,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 	meanC := float64(sumC) / float64(nB)
 	meanT := float64(sumT) / float64(nB)
 
-	t.Logf("\n=================== 20 BASELINE SAMPLES (gemini-3.8-live Live WS) ===================")
+	t.Logf("\n=================== 20 BASELINE SAMPLES (gemini-4-live Live WS) ===================")
 	t.Logf("Index | Item ID | Prompt Tok | Candidate Tok | Total Tok | Setup Response")
 	t.Logf("------|---------|------------|---------------|-----------|----------------")
 	for idx, s := range baselineSamples {
@@ -320,7 +320,7 @@ func TestLiveEnhancementAndRepairTokensMeasurement(t *testing.T) {
 	meanRC := float64(sumRC) / float64(nR)
 	meanRT := float64(sumRT) / float64(nR)
 
-	t.Logf("\n=================== 20 REPAIR SAMPLES (gemini-3.8-live Live WS) ===================")
+	t.Logf("\n=================== 20 REPAIR SAMPLES (gemini-4-live Live WS) ===================")
 	t.Logf("Index | Item ID | Turn 2 Prompt | Turn 2 Cand | Turn 2 Total | Delta Prompt vs T1")
 	t.Logf("------|---------|---------------|-------------|--------------|--------------------")
 	for idx, r := range repairSamples {

@@ -18,27 +18,27 @@ test('the landing page is marketing only: no session, no audio, no stock imagery
   assert.match(code, /from '~\/utils\/i18n'/, 'all copy must come from the i18n catalogue')
 })
 
-test('the landing page shows Kai from public/', () => {
+test('the landing page shows the Ziflo mascot from public/', () => {
   const landing = readFileSync('app/components/marketing/LandingView.vue', 'utf8')
   assert.match(
     landing,
-    /import\s+KaiPreview\s+from\s+['"]~\/components\/marketing\/KaiPreview\.vue['"]/,
-    'LandingView must import the Kai preview component',
+    /import\s+TutorPreview\s+from\s+['"]~\/components\/marketing\/TutorPreview\.vue['"]/,
+    'LandingView must import the TutorPreview component',
   )
-  assert.match(landing, /<KaiPreview\b/, 'LandingView must render <KaiPreview> in its template')
+  assert.match(landing, /<TutorPreview\b/, 'LandingView must render <TutorPreview> in its template')
   assert.match(landing, /\/signin/, 'the call to action must point at /signin')
 
-  const preview = readFileSync('app/components/marketing/KaiPreview.vue', 'utf8')
-  assert.match(preview, /<img\b/, 'KaiPreview must render an <img> element')
+  const preview = readFileSync('app/components/marketing/TutorPreview.vue', 'utf8')
+  assert.match(preview, /<img\b/, 'TutorPreview must render an <img> element')
   assert.match(
     preview,
     /<img\b[^>]*\bsrc="\/kai-avatar\.png"/s,
-    'the Kai portrait must come from /kai-avatar.png in public/',
+    'the Ziflo mascot must come from /kai-avatar.png in public/',
   )
 })
 
-test('the Kai mockup is decorative and not clickable', () => {
-  const code = readFileSync('app/components/marketing/KaiPreview.vue', 'utf8')
+test('the tutor mockup is decorative and not clickable', () => {
+  const code = readFileSync('app/components/marketing/TutorPreview.vue', 'utf8')
   assert.match(code, /aria-hidden/, 'the mockup must be hidden from assistive tech')
   assert.doesNotMatch(code, /<button|<a\s|<NuxtLink/, 'the mockup carries no actions')
   assert.match(code, /landing\.mockup\./, 'sample text must come from i18n')

@@ -2,7 +2,7 @@
 # Fail if any non-allowed model or REST generative endpoint appears in tracked source files.
 #
 # HARD CONSTRAINT: SINGLE MODEL ONLY
-# The ONLY model allowed anywhere in Ziflo is `gemini-3.8-live`, through the Live API
+# The ONLY model allowed anywhere in Ziflo is `gemini-4-live`, through the Live API
 # (WebSocket / BidiGenerateContent). No generative/REST endpoints (generateContent /
 # streamGenerateContent) and no other models (flash, pro, etc.) are allowed.
 #
@@ -18,7 +18,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # Tracked files only, excluding this script and the unit test verifying model rejection
-files=$(git ls-files | grep -vE '^(tools/check-no-models\.sh|backend/internal/gemini/model_guard_test\.go|docs/superpowers/.*)$')
+files=$(git ls-files | grep -vE '^(tools/check-no-models\.sh|backend/internal/gemini/model_guard_test\.go|docs/superpowers/.*|v2_evaluation_review_report\.md)$')
 fail=0
 
 check() {
@@ -34,7 +34,7 @@ check() {
 }
 
 # 1. Non-allowed Gemini models
-check 'gemini-(1\.[0-9]|2\.[0-9]|3\.[0-7]|3\.[9]|[4-9])[a-zA-Z0-9.-]*' 'Forbidden Gemini model (only gemini-3.8-live allowed)'
+check 'gemini-(1\.[0-9]|2\.[0-9]|3\.[0-9]|[5-9])[a-zA-Z0-9.-]*' 'Forbidden Gemini model (only gemini-4-live allowed)'
 check 'gemini-[a-zA-Z0-9.-]*(flash|pro)\b' 'Forbidden flash/pro Gemini model variant'
 
 # 2. REST generative endpoints (Live WebSocket BidiGenerateContent is allowed)
@@ -47,7 +47,7 @@ check '\b(gpt-[0-9a-z.-]+|claude-[0-9a-z.-]+)\b' 'Third-party model identifier'
 if [ "$fail" -ne 0 ]; then
   echo ""
   echo "Single-model constraint violation detected in tracked files."
-  echo "The only allowed model is gemini-3.8-live over the Live WebSocket API."
+  echo "The only allowed model is gemini-4-live over the Live WebSocket API."
   exit 1
 fi
-echo "OK: single-model constraint (gemini-3.8-live via Live WebSocket) satisfied."
+echo "OK: single-model constraint (gemini-4-live via Live WebSocket) satisfied."

@@ -74,13 +74,13 @@ const primaryHintText = computed(() => {
       v-if="activeReadText"
       class="mb-2 max-w-[680px] mx-auto w-full bg-emerald-50 border border-emerald-200 text-ink rounded-2xl px-4 py-2.5 shadow-xs flex items-center justify-between gap-3 animate-fade-in"
       role="region"
-      aria-label="Sentence to say to Kai"
+      aria-label="Sentence to say to your tutor"
       aria-live="polite"
     >
       <div class="flex items-center gap-2 min-w-0">
         <span class="text-base select-none shrink-0" aria-hidden="true">🗣️</span>
         <div class="min-w-0">
-          <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Say this to Kai:</p>
+          <p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Say this:</p>
           <p class="text-xs sm:text-sm font-semibold text-ink break-words leading-relaxed">
             "{{ activeReadText }}"
           </p>

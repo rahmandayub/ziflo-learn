@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import KaiPreview from '~/components/marketing/KaiPreview.vue'
+import TutorPreview from '~/components/marketing/TutorPreview.vue'
 import { t } from '~/utils/i18n'
 
 // The public front door for a signed-out visitor. Copy lives in the catalogue;
@@ -49,7 +49,7 @@ const valuePoints = [
         </div>
         <!-- Decorative on mobile too, but hidden below sm to keep the fold tight. -->
         <div class="hidden sm:block">
-          <KaiPreview />
+          <TutorPreview />
         </div>
       </div>
     </main>

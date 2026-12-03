@@ -1174,7 +1174,7 @@ func TestContextPairConsistency(t *testing.T) {
 }
 
 func TestEnhancementWithEmptyKeyReturnsError(t *testing.T) {
-	c := &Client{apiKey: "", model: "models/gemini-3.8-live"}
+	c := &Client{apiKey: "", model: "models/gemini-4-live"}
 	c.SetFeedbackProfile(FeedbackProfileV2)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

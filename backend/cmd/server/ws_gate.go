@@ -102,19 +102,23 @@ func (c *wsCall) sendTimeLimit(remainingSeconds int) {
 func (d *appDeps) newBrowserSession(conn *websocket.Conn, r *http.Request) *session.Session {
 	lang := r.URL.Query().Get("lang")
 	level := r.URL.Query().Get("level")
+	accent := r.URL.Query().Get("accent")
 	voice := r.URL.Query().Get("voice")
-	persona := r.URL.Query().Get("persona")
+	character := r.URL.Query().Get("character")
+	if character == "" {
+		character = r.URL.Query().Get("persona")
+	}
 	topic := r.URL.Query().Get("topic")
 	// Per-user "Style suggestions" toggle (Phase 4, default OFF).
 	// ?style=1|true|on enables the v2 enhancement pass for this session.
 	style := r.URL.Query().Get("style")
 	// Query values are attacker-controlled: sanitize before they reach a
 	// plain-text log line (a newline would forge a second record).
-	log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, voice: %s, persona: %s, topic_set: %v)",
+	log.Printf("[SERVER] New client connected: %s (lang: %s, level: %s, accent: %s, voice: %s, character: %s, topic_set: %v)",
 		conn.RemoteAddr().String(),
 		obs.SanitizeField(lang, 40), obs.SanitizeField(level, 32),
-		obs.SanitizeField(voice, 32), obs.SanitizeField(persona, 32), topic != "")
-	sess := session.NewSession(conn, d.cfg, lang, level, voice, persona, topic)
+		obs.SanitizeField(accent, 16), obs.SanitizeField(voice, 64), obs.SanitizeField(character, 40), topic != "")
+	sess := session.NewSessionWithAccent(conn, d.cfg, lang, level, accent, voice, character, topic)
 	switch style {
 	case "1", "true", "yes", "on":
 		sess.SetStyleSuggestions(true)

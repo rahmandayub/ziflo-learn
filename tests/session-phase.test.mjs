@@ -24,9 +24,9 @@ test('a call walks idle -> ready -> listening -> thinking -> speaking -> ready',
   assert.equal(p, 'listening')
   p = nextPhase(p, 'user_done')
   assert.equal(p, 'thinking')
-  p = nextPhase(p, 'kai_audio')
+  p = nextPhase(p, 'tutor_audio')
   assert.equal(p, 'speaking')
-  p = nextPhase(p, 'kai_done')
+  p = nextPhase(p, 'tutor_done')
   assert.equal(p, 'ready')
 })
 
@@ -42,8 +42,8 @@ test('reconnecting is its own phase and resumes to ready', () => {
 })
 
 test('reconnect never silently becomes listening without user speech', () => {
-  assert.equal(nextPhase('reconnecting', 'kai_done'), 'reconnecting')
-  assert.equal(nextPhase('reconnecting', 'kai_audio'), 'reconnecting')
+  assert.equal(nextPhase('reconnecting', 'tutor_done'), 'reconnecting')
+  assert.equal(nextPhase('reconnecting', 'tutor_audio'), 'reconnecting')
 })
 
 test('thinking cannot appear before a turn exists', () => {
@@ -53,7 +53,7 @@ test('thinking cannot appear before a turn exists', () => {
 
 test('errors are terminal until reset or a new connect', () => {
   assert.equal(nextPhase('speaking', 'fail'), 'error')
-  assert.equal(nextPhase('error', 'kai_audio'), 'error')
+  assert.equal(nextPhase('error', 'tutor_audio'), 'error')
   assert.equal(nextPhase('error', 'reset'), 'idle')
   assert.equal(nextPhase('error', 'connect'), 'ready')
 })

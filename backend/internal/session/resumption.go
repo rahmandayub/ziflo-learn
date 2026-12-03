@@ -715,7 +715,7 @@ func (s *Session) completeSetup(client providerClient, gen int, opts connOpts) {
 	if isResume || opts.skipGreeting {
 		log.Println("[SESSION] Gemini re-setup complete (context resumed, greeting skipped)")
 		if !opts.silentSwap {
-			s.sendStatus("listening", "Kai reconnected — let's continue...")
+			s.sendStatus("listening", "Tutor reconnected — let's continue...")
 		}
 		return
 	}
@@ -723,7 +723,7 @@ func (s *Session) completeSetup(client providerClient, gen int, opts connOpts) {
 	// Topic is free-form user text; log whether one was set, not its content.
 	log.Printf("[SESSION] Gemini ready. Target: %s (%s), topic_set=%v (chars=%d). Kicking off conversation...", s.targetLang, s.userLevel, s.topic != "", len(s.topic))
 	if !opts.silentSwap {
-		s.sendStatus("listening", "Ready! Kai is listening...")
+		s.sendStatus("listening", "Ready! Your tutor is listening...")
 		if s.tierDowngradeReason != "" {
 			s.sendStatus("listening", "Style suggestions are off for this key tier ("+s.tierDowngradeReason+"), using correction-only mode.")
 		}
@@ -913,7 +913,7 @@ func (s *Session) reconnectLoopFrom(gen int, startAttempt int, emittedReconnecti
 		}
 		if attempt >= 1 && !emittedReconnecting {
 			emittedReconnecting = true
-			s.sendStatus("reconnecting", "Reconnecting to Kai without starting over...")
+			s.sendStatus("reconnecting", "Reconnecting to your tutor without starting over...")
 		}
 		_, _, _, err := s.dialWithResumeFallback(gen, connOpts{
 			silentSwap:   !emittedReconnecting,
@@ -940,7 +940,7 @@ func (s *Session) reconnectLoopFrom(gen int, startAttempt int, emittedReconnecti
 		return
 	}
 	log.Println("[SESSION] Gemini reconnect exhausted, ending call")
-	s.sendClientError("reconnect_exhausted", "Could not reconnect to Kai. Please restart the call.", nil)
+	s.sendClientError("reconnect_exhausted", "Could not reconnect to the tutor. Please restart the call.", nil)
 	s.triggerTerminalClose()
 	s.Close()
 }

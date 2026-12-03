@@ -11,7 +11,7 @@ import (
 // report_learning_feedback declaration as it would appear on the wire.
 func declarationFor(t *testing.T, mode string) map[string]any {
 	t.Helper()
-	c := NewClient("key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	c := NewClient("key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 	c.SetCorrectionMode(mode)
 	raw, err := json.Marshal(c.buildSetupMessage("English", "Intermediate", "", "Kai", "", ""))
 	if err != nil {
@@ -111,7 +111,7 @@ func TestResolvedSchedulingBlockingIsEmpty(t *testing.T) {
 // operator forgets to set.
 func TestSpeakFirstIsBakedIntoNonblocking(t *testing.T) {
 	const sentence = "Always speak your reply first, then call the grammar tool."
-	c := NewClient("key", "models/gemini-3.8-live", "Aoede", ClientCallbacks{})
+	c := NewClient("key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
 
 	msg := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
 	assertPromptNotContains(t, msg, sentence)

@@ -75,7 +75,7 @@ func TestClassifyProviderErrorMapping(t *testing.T) {
 // and forces an explicit decision.
 func TestSetupMessageCarriesNoToolConfig(t *testing.T) {
 	for _, profile := range []string{"", FeedbackProfileV2} {
-		c := &Client{model: "models/gemini-3.8-live"}
+		c := &Client{model: "models/gemini-4-live"}
 		c.SetFeedbackProfile(profile)
 		msg := c.buildSetupMessage("English", "Intermediate", "", "Kai", "", "ordering coffee")
 		raw, err := json.Marshal(msg)

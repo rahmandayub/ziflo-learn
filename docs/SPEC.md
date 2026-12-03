@@ -49,7 +49,7 @@ The system uses a **Hub-and-Spoke WebSocket Proxy** architecture, where the Go b
 | Styling | Tailwind CSS / Nuxt UI |
 | Backend | Go 1.27+ |
 | WebSocket | `coder/websocket` (alternative: `gorilla/websocket`) |
-| AI Model | `gemini-3.8-live` (Multimodal Live API Endpoint) |
+| AI Model | `gemini-4-live` (Multimodal Live API Endpoint) |
 
 ### 2.2. Directory Structure
 
@@ -212,7 +212,7 @@ marked with `activityEnd` instead.
 The Go backend connects to the URL:
 
 ```text
-wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key={API_KEY}
+wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={API_KEY}
 ```
 
 ### 5.1. Initial Handshake (`setup`)
@@ -220,7 +220,7 @@ wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.
 ```json
 {
   "setup": {
-    "model": "models/gemini-3.8-live",
+    "model": "models/gemini-4-live",
     "generationConfig": {
       "responseModalities": ["AUDIO"],
       "speechConfig": {

@@ -80,7 +80,7 @@ test('TopNav and InputBar implement conversation states with synchronized visual
   assert.match(screenState, /bg-amber-500/, 'ScreenState must map processing to amber')
 
   // InputBar mic states
-  assert.match(inputContent, /Kai is speaking…/, 'InputBar displays "Kai is speaking…"')
+  assert.match(inputContent, /Tutor is speaking…/, 'InputBar displays "Tutor is speaking…"')
   assert.match(inputContent, /Thinking…/, 'InputBar displays "Thinking…"')
 })
 
@@ -130,11 +130,11 @@ test('Backend Gemini Live prompt keeps code-switching handling language-neutral'
   const clientContent = readFileSync('backend/internal/gemini/client.go', 'utf8')
 
   assert.match(clientContent, /Code-switching/, 'Prompt must contain code-switching instructions')
-  assert.match(clientContent, /In English you could say/, 'Prompt must suggest English equivalent template')
+  assert.match(clientContent, /offer the " \+ langLabel \+ " equivalent/, 'Prompt must parameterize target language equivalent')
   assert.doesNotMatch(clientContent, /Indonesian/, 'Prompt must not single out one native language')
 })
 
-test('Session settings hold behavior only; profile pickers live in /settings', () => {
+test('Session settings keep API key in /settings while allowing quick setup in minimal mode', () => {
   const popover = readFileSync('app/components/chat/SettingsPopover.vue', 'utf8')
 
   // Behavior controls stay: mic mode, talk trigger, interruption, mute,
@@ -145,17 +145,17 @@ test('Session settings hold behavior only; profile pickers live in /settings', (
   assert.match(popover, /InterruptToggle/, 'session settings must keep the interruption toggle')
   assert.match(popover, /aria-label="Mic sensitivity"/, 'session settings must keep mic sensitivity')
 
-  // Profile items are gone from every mode: key, level, persona, voice.
+  // API key stays in /settings, never in session settings.
   assert.doesNotMatch(popover, /ApiKeyPanel/, 'no API key panel in session settings')
-  assert.doesNotMatch(popover, /v-model="userLevel"/, 'no level picker in session settings')
-  assert.doesNotMatch(popover, /v-model="persona"/, 'no persona picker in session settings')
+  assert.match(popover, /CharacterAccentPicker/, 'quick CharacterAccentPicker lives in minimal setup')
+  assert.doesNotMatch(popover, /v-model="persona"/, 'no legacy persona picker in session settings')
   assert.doesNotMatch(popover, /v-model="voice"/, 'no voice picker in session settings')
 
   // ...and editable in the settings learning profile instead.
   const settings = readFileSync('app/pages/settings.vue', 'utf8')
   assert.match(settings, /v-model="level"/, '/settings must edit the level')
-  assert.match(settings, /v-model="persona"/, '/settings must edit the persona')
-  assert.match(settings, /v-model="voice"/, '/settings must edit the voice')
+  assert.match(settings, /v-model:character="character"/, '/settings must edit character & accent')
+  assert.match(settings, /v-model:voice="voice"/, '/settings must edit the voice')
 })
 
 test('Text mode footer is an LLM-style composer, not flanking buttons', () => {

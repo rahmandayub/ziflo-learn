@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ziflo/backend/internal/session"
+	"ziflo/backend/internal/catalog"
 )
 
 // ErrInvalidPreferences reports a preference value outside the server
@@ -40,7 +40,7 @@ func ValidatePreferences(p Preferences) error {
 		!validLanguageChars(p.TargetLanguage) {
 		return ErrInvalidPreferences
 	}
-	if !session.SupportedLanguages[p.TargetLanguage] {
+	if !catalog.IsLanguageSupported(p.TargetLanguage) {
 		return ErrInvalidPreferences
 	}
 	switch p.Level {
@@ -48,14 +48,13 @@ func ValidatePreferences(p Preferences) error {
 	default:
 		return ErrInvalidPreferences
 	}
-	switch p.Voice {
-	case "Aoede", "Charon", "Fenrir", "Kore", "Puck":
-	default:
+	if _, ok := catalog.ResolveAccent(p.TargetLanguage, p.Accent); !ok {
 		return ErrInvalidPreferences
 	}
-	switch p.Persona {
-	case "Kai", "Elena", "Kenji":
-	default:
+	if !catalog.ValidVoiceID(p.Voice) {
+		return ErrInvalidPreferences
+	}
+	if catalog.SanitizeCharacterName(p.Character) == "" {
 		return ErrInvalidPreferences
 	}
 	return nil

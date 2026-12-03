@@ -58,7 +58,7 @@ func BuildFeedbackRulesV2() string {
 		"- Contractions (I'm, don't, gonna, wanna) — normal and correct in speech.\n" +
 		"- Fillers and discourse markers (um, uh, like, you know, I mean, so).\n" +
 		"- Fragments that answer the question ('mornings', 'yes', 'the big one').\n" +
-		"- One-word or short answers that fit Kai's question.\n" +
+		"- One-word or short answers that fit the tutor's question.\n" +
 		"- Informal but grammatical word order or ellipsis ('Sounds good', 'Me too', 'Not really').\n" +
 		"- Words that sound like a more plausible word in context (god/goat, hike/like): set " +
 		"likely_stt_error=true and do NOT report them as learner errors.\n" +
@@ -90,10 +90,10 @@ func BuildFeedbackRulesV2() string {
 		"\nOUTPUT DISCIPLINE\n" +
 		"6. priority_item: the single most useful thing to focus on this turn, in plain English. " +
 		"Pick the highest-severity error. If no error, leave empty.\n" +
-		"7. ALWAYS fill suggestions (stage_1/2/3). This scaffolds how the learner answers Kai's NEXT question.\n" +
+		"7. ALWAYS fill suggestions (stage_1/2/3). This scaffolds how the learner answers the tutor's NEXT question.\n" +
 		"    - stage_1: 1-2 guiding hints (an idea to think about). Never a first-person sentence.\n" +
 		"    - stage_2: 2-3 sentence starters ('I usually prefer...').\n" +
-		"    - stage_3: 2 complete example answers to Kai's question.\n" +
+		"    - stage_3: 2 complete example answers to the tutor's question.\n" +
 		"    - Never restate the learner's previous sentence, corrected or not, in any stage.\n" +
 		"8. Never speak, read out, or hint at any of this in your spoken reply. Corrections live " +
 		"only in the notes panel.\n" +
@@ -189,7 +189,7 @@ func (c *Client) buildToolsV2() []Tool {
 					},
 					"suggestions": {
 						Type:        "OBJECT",
-						Description: "Scaffolding for answering Kai's NEXT question (unchanged from v1).",
+						Description: "Scaffolding for answering the tutor's NEXT question (unchanged from v1).",
 						Properties: map[string]SchemaProperty{
 							"stage_1": {Type: "ARRAY", Description: "1-2 guiding hints.", Items: itemPtr("Hint text.")},
 							"stage_2": {Type: "ARRAY", Description: "2-3 sentence starters.", Items: itemPtr("Sentence starter.")},
