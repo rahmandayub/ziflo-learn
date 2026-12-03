@@ -561,8 +561,10 @@ function createLiveSession() {
   let openSentCount = 0
   let openGatedCount = 0
   let openTurnActive = false
+  let openVoiceStreak = 0
   let openLastVoiceAt = 0
   let openLastLogAt = 0
+  const OPEN_MIC_STREAK_NEEDED = 2 // ~160ms sustained speech to open a turn
   // Barge-in debounce: require N consecutive loud chunks to trigger,
   // avoiding false triggers from speaker echo / transient noise.
   let interruptStreak = 0
@@ -1816,7 +1818,24 @@ function createLiveSession() {
         }
 
         // Kai is listening: normal voice gate.
-        if (rms >= thresh) {
+        // Opening a brand-new open-mic turn requires sustained speech energy
+        // (2 consecutive chunks >= max(thresh, MIN_SPEECH_RMS)) so clicks,
+        // room hum, or speaker tails do not open phantom turns that make
+        // Gemini repeat its previous response. Once active, any chunk >= thresh
+        // keeps the turn alive so soft word endings are preserved.
+        const onsetThresh = Math.max(thresh, MIN_SPEECH_RMS)
+        const voicePassed = openTurnActive
+          ? rms >= thresh
+          : (() => {
+              if (rms >= onsetThresh) {
+                openVoiceStreak++
+                return openVoiceStreak >= OPEN_MIC_STREAK_NEEDED
+              }
+              openVoiceStreak = 0
+              return false
+            })()
+
+        if (voicePassed) {
           if (aiTurnActive.value) {
             aiTurnActive.value = false
             expectingMoreChunks = false
@@ -1833,6 +1852,7 @@ function createLiveSession() {
           ensureTurnStarted('open-mic-speech')
           openSentCount++
           openTurnActive = true
+          openVoiceStreak = 0
           openLastVoiceAt = now
           if (openSentCount <= 3 || Date.now() - openLastLogAt > 3000) {
             openLastLogAt = Date.now()
@@ -1855,6 +1875,7 @@ function createLiveSession() {
           debug('turn.open_mic_silence', { chunks: openSentCount, silence_ms: 1200 })
           sendTurnEnd('open-mic-silence')
           openTurnActive = false
+          openVoiceStreak = 0
           openSentCount = 0
           openGatedCount = 0
           return
