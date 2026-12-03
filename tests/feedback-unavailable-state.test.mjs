@@ -176,3 +176,44 @@ test('the UI has a neutral chip for unavailable and does not reuse Looks good', 
     'the neutral chip carries its own label'
   )
 })
+
+test('voice turn stays pending past transcript settle while tutor has not finished', async () => {
+  await store.startCall()
+  await sleep(10)
+  currentSocket().onopen?.()
+  emit({ type: 'status', status: 'listening', session_id: 'test-session' })
+
+  store.isTalking.value = true
+  await sleep(5)
+  store.isTalking.value = false
+  const turnId = lastTurnStartId()
+  emit({ type: 'transcript', speaker: 'user', message: 'Yesterday I go to the park.', turn_id: turnId })
+  const turn = store.messages.value.filter((m) => m.role === 'user').at(-1)
+  assert.ok(turn, 'user turn created')
+
+  // Tutor begins speaking before the nonblocking tool call finishes, so no
+  // turn_complete has arrived when TRANSCRIPT_SETTLE_MS elapses.
+  emit({ type: 'audio', data: 'AA==' })
+  await sleep(TRANSCRIPT_SETTLE_MS + 200)
+
+  assert.equal(
+    turn.feedbackStatus,
+    'pending',
+    'must remain pending (not flash unavailable) while tutor reply is still in flight'
+  )
+
+  emit({
+    type: 'learning_feedback',
+    turn_id: turnId,
+    status: 'corrected',
+    original: 'Yesterday I go to the park.',
+    corrected_full: 'Yesterday I went to the park.',
+    errors: [{ span_original: 'go', span_corrected: 'went', category: 'verb_form', rule: 'Past action.' }],
+  })
+  await sleep(20)
+
+  assert.equal(turn.feedbackStatus, 'corrected', 'late nonblocking feedback applies cleanly')
+
+  store.endCall()
+  await sleep(5)
+})

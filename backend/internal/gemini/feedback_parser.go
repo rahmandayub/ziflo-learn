@@ -93,19 +93,30 @@ func ParseLearningFeedbackArgs(args map[string]interface{}) LearningFeedbackData
 		errDetails = kept
 	}
 
-	if status == "" {
-		if len(errDetails) > 0 {
-			status = "corrected"
-		} else {
-			status = "correct"
-		}
-	}
-
 	if correctedFull == "" {
 		if repl != "" {
 			correctedFull = repl
 		} else {
 			correctedFull = orig
+		}
+	}
+
+	isKickoff := strings.EqualFold(strings.TrimSpace(orig), "kickoff")
+	if isKickoff {
+		status = "not_applicable"
+		errDetails = nil
+	} else {
+		hasDiff := correctedFull != "" && !strings.EqualFold(strings.TrimSpace(orig), strings.TrimSpace(correctedFull))
+		// gemini-4-live sometimes labels a real correction as "not_applicable"
+		// or "correct" while still supplying valid error spans and a changed
+		// corrected_full. Derive status="corrected" whenever real edits survive
+		// filtering so valid feedback is never hidden or mislabeled "Looks good".
+		if len(errDetails) > 0 && hasDiff {
+			if status == "" || status == "correct" || status == "not_applicable" {
+				status = "corrected"
+			}
+		} else if status == "" {
+			status = "correct"
 		}
 	}
 

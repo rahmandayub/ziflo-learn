@@ -672,6 +672,12 @@ function createLiveSession() {
   const pendingFeedback = new Map<number, any>()
   const settleTimers = new Map<number, ReturnType<typeof setTimeout>>()
   const correctionWindows = new Map<number, ReturnType<typeof setTimeout>>()
+  // Tracks turns whose tutor reply has completed (turn_complete received).
+  // Under nonblocking speak-first mode, the tool call frequently lands 1.5–3s
+  // after activityEnd (after TRANSCRIPT_SETTLE_MS), while the tutor is still
+  // speaking. We must keep "Checking..." until either the tool frame arrives,
+  // the tutor finishes the turn, or CORRECTION_WINDOW_MS expires.
+  const tutorTurnDone = new Set<number>()
 
   const clearTurnTimer = (map: Map<number, ReturnType<typeof setTimeout>>, turnId: number) => {
     const timer = map.get(turnId)
@@ -809,6 +815,7 @@ function createLiveSession() {
           applyUnavailableToTurn(turnId, 'invalid_payload')
         }
       }
+      clearTurnTimer(correctionWindows, turnId)
       return
     }
     if (analysis.status === 'not_applicable') {
@@ -821,10 +828,12 @@ function createLiveSession() {
         delete msg.feedback
         delete msg.analysis
       }
+      clearTurnTimer(correctionWindows, turnId)
       return
     }
     if (analysis.status === 'correct') {
       applyGoodToTurn(turnId)
+      clearTurnTimer(correctionWindows, turnId)
       return
     }
     // Decide against the sentence the learner will actually see. A correction
@@ -861,8 +870,10 @@ function createLiveSession() {
       if (decision.reason !== 'empty-transcript') {
         applyUnavailableToTurn(turnId, 'correction_dropped:' + decision.reason)
       }
+      clearTurnTimer(correctionWindows, turnId)
       return
     }
+    clearTurnTimer(correctionWindows, turnId)
     applyCorrectionToTurn(
       turnId,
       createTurnCorrection({ turnId, analysis: decision.analysis })
@@ -919,9 +930,9 @@ function createLiveSession() {
     // it here. Otherwise the turn waits forever for a frame that never comes.
     if (msg.transcriptFinal) return
     msg.transcriptFinal = true
-    clearTurnTimer(correctionWindows, turnId)
     const parked = pendingFeedback.get(turnId)
     if (parked !== undefined) {
+      clearTurnTimer(correctionWindows, turnId)
       pendingFeedback.delete(turnId)
       resolveFeedback(turnId, parked)
       // Parked feedback can itself be held again (a stray word landed while it
@@ -929,7 +940,13 @@ function createLiveSession() {
       if (findTurnMessage(turnId)?.feedbackStatus === 'pending') armTranscriptSettle(turnId)
       return
     }
-    resolveMissingVerdict(turnId)
+    // Only mark unavailable at settle time if the tutor has already finished
+    // replying for this turn; otherwise keep the checking window armed so late
+    // nonblocking tool calls never flash "Feedback not available" first.
+    if (tutorTurnDone.has(turnId)) {
+      clearTurnTimer(correctionWindows, turnId)
+      resolveMissingVerdict(turnId)
+    }
   }
 
   // Arm the settle timer: the turn's transcript is final once no new words
@@ -961,6 +978,7 @@ function createLiveSession() {
     settleTimers.clear()
     correctionWindows.clear()
     pendingFeedback.clear()
+    tutorTurnDone.clear()
   }
 
   const finalizeUserVoiceTurn = () => {
@@ -2205,7 +2223,13 @@ function createLiveSession() {
               if (lastUser) {
                 const id = lastUser.turnId ?? turnSeq
                 if (lastUser.turnId === undefined) lastUser.turnId = id
-                armTranscriptSettle(id)
+                tutorTurnDone.add(id)
+                if (lastUser.transcriptFinal && lastUser.feedbackStatus === 'pending') {
+                  clearTurnTimer(correctionWindows, id)
+                  resolveMissingVerdict(id)
+                } else {
+                  armTranscriptSettle(id)
+                }
               } else {
                 for (const m of messages.value) {
                   if (m.role === 'user' && !m.correction && m.feedbackStatus === 'pending') {
