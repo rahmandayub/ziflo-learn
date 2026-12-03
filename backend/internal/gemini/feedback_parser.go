@@ -124,6 +124,9 @@ func ParseLearningFeedbackArgs(args map[string]interface{}) LearningFeedbackData
 	if status != "not_applicable" && strings.EqualFold(strings.TrimSpace(orig), strings.TrimSpace(correctedFull)) {
 		status = "correct"
 	}
+	if status == "correct" {
+		errDetails = nil
+	}
 
 	var turnSugg *TurnSuggestions
 	if rawSugg, ok := args["suggestions"].(map[string]interface{}); ok {

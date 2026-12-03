@@ -440,7 +440,7 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		// the tool result never triggers generation, so a turn that opens
 		// with the tool call ends mute. Ordering speech first keeps every
 		// measured turn talking (63/63 engaged turns spoke before the call).
-		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool."
+		systemPrompt += "\nSpeak-first rule: Always speak your reply first, then call the grammar tool. Speak your reply only once; never repeat or rephrase it after calling the tool."
 	}
 
 	var thinkingCfg *ThinkingConfig

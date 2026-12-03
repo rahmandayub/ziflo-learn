@@ -26,7 +26,7 @@ export const TRANSCRIPT_SETTLE_MS = 1_200
  * the correction is dropped. Without it a lost tool call leaves the bubble
  * pulsing forever.
  */
-export const CORRECTION_WINDOW_MS = 12_000
+export const CORRECTION_WINDOW_MS = 20_000
 
 /**
  * How many times the learner may press Hint in one session.

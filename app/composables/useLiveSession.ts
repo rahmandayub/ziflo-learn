@@ -961,15 +961,17 @@ function createLiveSession() {
         markTranscriptFinal(turnId)
       }, TRANSCRIPT_SETTLE_MS)
     )
-    if (!correctionWindows.has(turnId)) {
-      correctionWindows.set(
-        turnId,
-        setTimeout(() => {
-          correctionWindows.delete(turnId)
-          resolveMissingVerdict(turnId)
-        }, CORRECTION_WINDOW_MS)
-      )
-    }
+    // Reset the checking window from the latest user transcript/turn-end event
+    // so long utterances never burn through the 20s tool-call budget while the
+    // learner is still speaking.
+    clearTurnTimer(correctionWindows, turnId)
+    correctionWindows.set(
+      turnId,
+      setTimeout(() => {
+        correctionWindows.delete(turnId)
+        resolveMissingVerdict(turnId)
+      }, CORRECTION_WINDOW_MS)
+    )
   }
 
   const clearAllTurnTimers = () => {
@@ -997,6 +999,38 @@ function createLiveSession() {
     syncTranscript()
   }
 
+  // Collapse repeated full sentences (>= 3 words) inside a single tutor bubble
+  // when the model repeats its spoken turn verbatim after a tool response.
+  const dedupeRepeatedTutorSentences = (raw: string): string => {
+    const parts = raw.split(/(?<=[.!?])\s+/)
+    if (parts.length <= 1) return raw
+    const seen = new Set<string>()
+    const kept: string[] = []
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]
+      if (!part) continue
+      const norm = part.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim()
+      const wordCount = norm ? norm.split(' ').length : 0
+      const isComplete = /[.!?]$/.test(part.trim())
+      if (isComplete && wordCount >= 3) {
+        if (seen.has(norm)) continue
+        seen.add(norm)
+      } else if (!isComplete && norm.length >= 25) {
+        // Hide a trailing partial repeat while it is still streaming.
+        let isPrefixRepeat = false
+        for (const prev of seen) {
+          if (prev.startsWith(norm)) {
+            isPrefixRepeat = true
+            break
+          }
+        }
+        if (isPrefixRepeat) continue
+      }
+      kept.push(part)
+    }
+    return kept.join(' ')
+  }
+
   // §7.7 reducer: incremental space-concat per bubble, speaker-change split,
   // same-speaker append, new bubble after finalize. Seamlessly updates voice bubble
   // with speech-to-text text when available.
@@ -1017,19 +1051,14 @@ function createLiveSession() {
             delete m.feedback
             delete m.analysis
           } else if (m.turnId !== undefined) {
-            // The verdict can still be in flight: Kai answers before the
-            // learning_feedback frame lands, and a typed bubble is non-streaming
-            // from the start, so this used to mark typed turns unavailable on
-            // Kai's first word. Leave it to the bounded checking window, which
-            // still resolves a genuinely missing verdict.
-            if (!correctionWindows.has(m.turnId)) {
+            if (tutorTurnDone.has(m.turnId) && !correctionWindows.has(m.turnId)) {
               applyUnavailableToTurn(m.turnId, 'kai_replied_without_feedback')
+            } else if (!correctionWindows.has(m.turnId)) {
+              armTranscriptSettle(m.turnId)
             }
           } else {
-            m.feedbackStatus = 'unavailable'
-            delete m.turnCorrection
-            delete m.feedback
-            delete m.analysis
+            m.turnId = turnSeq
+            armTranscriptSettle(m.turnId)
           }
         }
       }
@@ -1089,15 +1118,15 @@ function createLiveSession() {
         const incoming = (text || '').trim()
         const current = (owner.text || '').trim()
         // Backend already dedups modelTurn.text vs outputTranscription, but
-        // an identical repeat can still arrive (retry / resumed session).
-        // Appending it verbatim doubles the sentence, so skip exact dupes.
+        // an identical repeat can still arrive (retry / resumed session /
+        // model repetition). Skip exact dupes and repeated full sentences.
         if (incoming && (incoming === current || current.endsWith(incoming))) {
           if (!owner.streaming) owner.streaming = true
           syncTranscript()
           return
         }
         const sep = owner.text && !owner.text.endsWith(' ') ? ' ' : ''
-        let combined = owner.text + sep + text
+        let combined = dedupeRepeatedTutorSentences(owner.text + sep + text)
         if (combined.length > MAX_BUBBLE_CHARS) combined = combined.slice(0, MAX_BUBBLE_CHARS)
         if (!owner.streaming) {
           // Reopening a finalized bubble: a later turn_complete for this
