@@ -103,11 +103,11 @@ test('Mobile chat header collapses rare actions into a kebab menu', () => {
   assert.match(nav, /id="navMenuBtn"/, 'TopNav must expose a mobile overflow button')
   assert.match(nav, /id="navMenuBtn"[\s\S]{0,300}md:hidden/, 'overflow button must be mobile-only')
 
-  // Rare bar buttons hide below md and reappear inside the menu. Account
-  // deletion is not among them: it lives only in /settings (Danger Zone).
-  for (const id of ['settingsLink', 'logoutBtn']) {
-    assert.match(nav, new RegExp(`id="${id}"[\\s\\S]{0,300}hidden md:`), `${id} must hide from the bar on mobile`)
-  }
+  // Settings hides below md and moves into the mobile kebab menu. Sign out is
+  // kept out of the desktop bar (lives in /settings and mobile overflow) so it
+  // cannot be clicked accidentally next to End session.
+  assert.match(nav, /id="settingsLink"[\s\S]{0,300}hidden md:/, 'settingsLink must hide from the bar on mobile')
+  assert.doesNotMatch(nav, /id="logoutBtn"/, 'desktop header bar must not expose logoutBtn next to End')
   assert.doesNotMatch(nav, /deleteAccount/i, 'the chat header must not expose account deletion')
   for (const id of ['menuSavedBtn', 'menuSettingsLink', 'menuLogoutBtn']) {
     assert.match(nav, new RegExp(`id="${id}"`), `overflow menu must contain ${id}`)

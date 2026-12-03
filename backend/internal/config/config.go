@@ -262,7 +262,7 @@ func LoadConfig() *Config {
 		DefaultAccent:            defaultAccentEnv(),
 		ThinkingLevel:            thinkingLevelEnv("ZIFLO_THINKING_LEVEL", "MINIMAL"),
 		AnalysisThinkingLevel:    thinkingLevelEnv("ZIFLO_ANALYSIS_THINKING_LEVEL", "LOW"),
-		EnableAffectiveDialog:    boolEnvDefault("ZIFLO_AFFECTIVE_DIALOG", true),
+		EnableAffectiveDialog:    boolEnvDefault("ZIFLO_AFFECTIVE_DIALOG", false),
 		EnableAudioTranscription: boolEnvDefault("ZIFLO_AUDIO_TRANSCRIPTION", true),
 		AllowedOrigins:           allowedOrigins,
 		cookieSecureRaw:          os.Getenv("ZIFLO_COOKIE_SECURE"),

@@ -58,13 +58,18 @@ const topCategories = computed(() => {
     tense: 'Verb Tenses',
     preposition: 'Prepositions',
     vocabulary: 'Word Choice & Phrasing',
+    word_choice: 'Word Choice',
   }
 
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
     .map(([cat, count]) => ({
-      name: labelMap[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
+      name:
+        labelMap[cat] ||
+        cat
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase()),
       count,
     }))
 })
@@ -102,9 +107,9 @@ const newVocabulary = computed(() => {
     aria-labelledby="summaryTitle"
   >
     <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-      <div class="mx-auto w-full max-w-lg pb-6">
-        <!-- Hero Header -->
-        <div class="bg-gradient-to-b from-coral-soft to-canvas px-6 sm:px-7 pt-8 sm:pt-10 pb-6 text-center">
+      <!-- Hero Header: full-bleed gradient so desktop never shows a boxed edge -->
+      <div class="w-full bg-gradient-to-b from-coral-soft/80 to-canvas">
+        <div class="mx-auto w-full max-w-lg px-4 sm:px-6 pt-8 sm:pt-10 pb-6 text-center">
           <div class="w-16 h-16 mx-auto rounded-full bg-white shadow-md border border-border flex items-center justify-center mb-3">
             <img
               src="/kai-avatar.png"
@@ -119,7 +124,9 @@ const newVocabulary = computed(() => {
             Awesome practice session with {{ persona }}. Here's how you did:
           </p>
         </div>
+      </div>
 
+      <div class="mx-auto w-full max-w-lg pb-6">
         <!-- Content -->
         <div class="px-4 sm:px-6 space-y-5">
           <!-- Stat Cards Row -->
@@ -178,7 +185,10 @@ const newVocabulary = computed(() => {
             <h3 class="text-xs uppercase font-bold tracking-wider text-ink-muted">
               Vocabulary & Replacements Practiced
             </h3>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div
+              class="grid grid-cols-1 gap-2"
+              :class="newVocabulary.length > 1 ? 'sm:grid-cols-2' : ''"
+            >
               <div
                 v-for="(voc, idx) in newVocabulary"
                 :key="'voc-' + idx"
@@ -195,10 +205,10 @@ const newVocabulary = computed(() => {
 
     <!-- Sticky Actions Footer: pinned to the view bottom, never cut off -->
     <div class="shrink-0 border-t border-border bg-canvas/95 backdrop-blur px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div class="mx-auto w-full max-w-lg flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-end gap-2.5">
+      <div class="mx-auto w-full max-w-lg grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
-          class="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-full border border-border bg-white text-ink font-semibold text-sm hover:bg-slate-50 transition cursor-pointer shadow-2xs"
+          class="w-full min-h-[44px] px-5 py-2.5 rounded-full border border-border bg-white text-ink font-semibold text-sm hover:bg-slate-50 transition cursor-pointer shadow-2xs"
           @click="emit('close')"
         >
           Back to Home
@@ -207,7 +217,7 @@ const newVocabulary = computed(() => {
         <button
           id="practiceAgainBtn"
           type="button"
-          class="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-coral hover:bg-[#ff5538] text-white font-semibold text-sm transition cursor-pointer shadow-sm hover:scale-[1.02] active:scale-95 focus:outline-none focus:ring-2 focus:ring-coral/40"
+          class="w-full min-h-[44px] px-6 py-2.5 rounded-full bg-coral hover:bg-[#ff5538] text-white font-semibold text-sm transition cursor-pointer shadow-sm hover:scale-[1.02] active:scale-95 focus:outline-none focus:ring-2 focus:ring-coral/40"
           @click="emit('practice-again')"
         >
           Practice These Again

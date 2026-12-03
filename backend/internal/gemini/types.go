@@ -13,8 +13,6 @@ type BidiSetupMessage struct {
 type SetupConfig struct {
 	Model                    string                    `json:"model"`
 	GenerationConfig         *GenerationConfig         `json:"generationConfig,omitempty"`
-	ThinkingConfig           *ThinkingConfig           `json:"thinkingConfig,omitempty"`
-	EnableAffectiveDialog    *bool                     `json:"enableAffectiveDialog,omitempty"`
 	InputAudioTranscription  *AudioTranscriptionConfig `json:"inputAudioTranscription,omitempty"`
 	OutputAudioTranscription *AudioTranscriptionConfig `json:"outputAudioTranscription,omitempty"`
 	SystemInstruction        *SystemInstruction        `json:"systemInstruction,omitempty"`
@@ -111,9 +109,11 @@ type ContextWindowCompressionConfig struct {
 type SlidingWindowConfig struct{}
 
 type GenerationConfig struct {
-	ResponseModalities []string      `json:"responseModalities,omitempty"`
-	SpeechConfig       *SpeechConfig `json:"speechConfig,omitempty"`
-	Temperature        *float64      `json:"temperature,omitempty"`
+	ResponseModalities    []string        `json:"responseModalities,omitempty"`
+	SpeechConfig          *SpeechConfig   `json:"speechConfig,omitempty"`
+	Temperature           *float64        `json:"temperature,omitempty"`
+	ThinkingConfig        *ThinkingConfig `json:"thinkingConfig,omitempty"`
+	EnableAffectiveDialog *bool           `json:"enableAffectiveDialog,omitempty"`
 }
 
 type RealtimeInputConfig struct {

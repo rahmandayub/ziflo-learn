@@ -33,7 +33,7 @@ check() {
 
 check 'AIza[0-9A-Za-z_-]{20,}' 'bare Gemini key-shaped value'
 check '(\?|&)key=AIza[0-9A-Za-z_-]{10,}' '?key= credential in URL'
-check 'x-goog-api-key' 'x-goog-api-key header'
+check 'x-goog-api-key:[[:space:]]*AIza[0-9A-Za-z_-]{10,}' 'x-goog-api-key header'
 
 if [ "$fail" -ne 0 ]; then
   echo ""

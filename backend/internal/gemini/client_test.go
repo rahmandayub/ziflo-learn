@@ -111,3 +111,37 @@ func TestBuildSetupMessageIncludesContextWindowCompression(t *testing.T) {
 		t.Fatalf("missing slidingWindow in %v", cwc)
 	}
 }
+
+func TestBuildSetupMessagePlacesThinkingAndAffectiveInGenerationConfig(t *testing.T) {
+	client := NewClient("dummy-key", "models/gemini-4-live", "Aoede", ClientCallbacks{})
+	client.SetThinkingLevel("MINIMAL")
+	client.SetEnableAffectiveDialog(true)
+
+	msg := client.buildSetupMessage("English", "Intermediate", "", "Kai", "", "")
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatalf("marshal setup: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal setup: %v", err)
+	}
+	setup := decoded["setup"].(map[string]any)
+	if _, exists := setup["thinkingConfig"]; exists {
+		t.Fatalf("thinkingConfig must not be at top-level setup: %s", raw)
+	}
+	if _, exists := setup["enableAffectiveDialog"]; exists {
+		t.Fatalf("enableAffectiveDialog must not be at top-level setup: %s", raw)
+	}
+	genCfg, ok := setup["generationConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing generationConfig in %s", raw)
+	}
+	tc, ok := genCfg["thinkingConfig"].(map[string]any)
+	if !ok || tc["thinkingLevel"] != "MINIMAL" {
+		t.Fatalf("expected generationConfig.thinkingConfig.thinkingLevel=MINIMAL, got %v", genCfg["thinkingConfig"])
+	}
+	if genCfg["enableAffectiveDialog"] != true {
+		t.Fatalf("expected generationConfig.enableAffectiveDialog=true, got %v", genCfg["enableAffectiveDialog"])
+	}
+}

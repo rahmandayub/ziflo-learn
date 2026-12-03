@@ -107,6 +107,12 @@ const {
 const isInitialWelcome = computed(
     () => status.value === 'idle' && messages.value.length === 0,
 );
+const showApiKeyBanner = computed(
+    () =>
+        auth.state.value === 'ready' &&
+        auth.hasApiKey.value === false &&
+        status.value === 'idle',
+);
 
 const showReset = ref(false);
 const focusOpen = ref(false);
@@ -284,52 +290,102 @@ onUnmounted(() => {
         v-else
         class="bg-canvas text-ink app-viewport flex flex-col justify-between selection:bg-coral/20 overflow-hidden overscroll-none"
     >
-        <!-- Email verification: why calls are off until the link is opened. -->
+        <!-- Account notices: consistent card styling on desktop and mobile -->
         <div
-            v-if="showVerifyBanner"
-            class="border-b border-border bg-coral/10 px-4 py-2 text-sm text-ink flex flex-wrap items-center justify-center gap-x-3 gap-y-2"
-            role="status"
-            aria-live="polite"
+            v-if="showVerifyBanner || showApiKeyBanner || verifyInvalid || justVerified"
+            class="w-full shrink-0 px-3 sm:px-6 pt-2.5 space-y-2"
         >
-            <span class="font-medium">{{ t('verify.banner.title') }}</span>
-            <span class="text-ink-muted">{{ t('verify.banner.body', { email: userEmail }) }}</span>
-            <button
-                type="button"
-                class="rounded-md border border-border px-2 py-0.5 font-medium hover:bg-coral/20 disabled:opacity-60 disabled:cursor-not-allowed"
-                :disabled="resendState === 'sending' || resendState === 'sent' || resendState === 'limited'"
-                @click="resendVerification"
+            <!-- Email verification: why calls are off until the link is opened. -->
+            <div
+                v-if="showVerifyBanner"
+                class="mx-auto w-full max-w-3xl rounded-2xl border border-coral/25 bg-coral-soft/75 px-3.5 py-2.5 text-ink shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                role="status"
+                aria-live="polite"
             >
-                {{ resendState === 'sending' ? t('verify.banner.sending') : t('verify.banner.resend') }}
-            </button>
-            <span v-if="resendFeedback" class="text-ink-muted">{{ resendFeedback }}</span>
-        </div>
+                <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <span
+                        class="w-8 h-8 rounded-full bg-coral/15 text-coral flex items-center justify-center shrink-0 mt-0.5 sm:mt-0"
+                        aria-hidden="true"
+                    >
+                        <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                        </svg>
+                    </span>
+                    <div class="min-w-0 text-xs sm:text-sm leading-snug">
+                        <p class="font-semibold text-ink">{{ t('verify.banner.title') }}</p>
+                        <p class="text-ink-muted break-words">{{ t('verify.banner.body', { email: userEmail }) }}</p>
+                        <p v-if="resendFeedback" class="text-coral font-medium mt-0.5">{{ resendFeedback }}</p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    class="w-full sm:w-auto min-h-[36px] shrink-0 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-canvas transition shadow-2xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                    :disabled="resendState === 'sending' || resendState === 'sent' || resendState === 'limited'"
+                    @click="resendVerification"
+                >
+                    {{ resendState === 'sending' ? t('verify.banner.sending') : t('verify.banner.resend') }}
+                </button>
+            </div>
 
-        <!-- A rejected link: explain it, and leave the banner's resend button
-             right below as the way out. -->
-        <div
-            v-if="verifyInvalid"
-            class="border-b border-border bg-coral/15 px-4 py-2 text-sm text-ink flex items-center justify-center gap-3"
-            role="alert"
-            aria-live="assertive"
-        >
-            <span>{{ t('verify.invalid') }}</span>
-            <button
-                type="button"
-                class="rounded-md border border-border px-2 py-0.5 text-xs font-medium hover:bg-coral/20"
-                @click="verifyInvalid = false"
+            <!-- BYOK API key missing: consistent notice with direct link to Settings -->
+            <div
+                v-if="showApiKeyBanner"
+                class="mx-auto w-full max-w-3xl rounded-2xl border border-amber-200/90 bg-amber-50/85 px-3.5 py-2.5 text-ink shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                role="status"
+                aria-live="polite"
             >
-                {{ t('verify.dismiss') }}
-            </button>
-        </div>
+                <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <span
+                        class="w-8 h-8 rounded-full bg-amber-200/60 text-amber-800 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0"
+                        aria-hidden="true"
+                    >
+                        <svg class="w-4 h-4 stroke-[2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="7.5" cy="15.5" r="5.5"></circle>
+                            <path d="m21 2-9.6 9.6"></path>
+                            <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
+                        </svg>
+                    </span>
+                    <div class="min-w-0 text-xs sm:text-sm leading-snug">
+                        <p class="font-semibold text-ink">{{ t('auth.apiKeyTitle') }}</p>
+                        <p class="text-ink-muted">{{ t('auth.apiKeyMissing') }}</p>
+                    </div>
+                </div>
+                <NuxtLink
+                    to="/settings#api-key"
+                    class="w-full sm:w-auto min-h-[36px] shrink-0 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-canvas transition shadow-2xs inline-flex items-center justify-center"
+                >
+                    {{ t('settings.title') }}
+                </NuxtLink>
+            </div>
 
-        <!-- One-shot confirmation after the link was opened. -->
-        <div
-            v-if="justVerified"
-            class="border-b border-border bg-coral/10 px-4 py-2 text-sm text-ink text-center"
-            role="status"
-            aria-live="polite"
-        >
-            {{ t('verify.verified') }}
+            <!-- A rejected link: explain it, and leave the banner's resend button
+                 right below as the way out. -->
+            <div
+                v-if="verifyInvalid"
+                class="mx-auto w-full max-w-3xl rounded-2xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs sm:text-sm text-ink shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                role="alert"
+                aria-live="assertive"
+            >
+                <span>{{ t('verify.invalid') }}</span>
+                <button
+                    type="button"
+                    class="w-full sm:w-auto min-h-[34px] shrink-0 rounded-full border border-border bg-white px-3.5 py-1 text-xs font-semibold hover:bg-canvas transition cursor-pointer"
+                    @click="verifyInvalid = false"
+                >
+                    {{ t('verify.dismiss') }}
+                </button>
+            </div>
+
+            <!-- One-shot confirmation after the link was opened. -->
+            <div
+                v-if="justVerified"
+                class="mx-auto w-full max-w-3xl rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-emerald-900 text-center shadow-2xs"
+                role="status"
+                aria-live="polite"
+            >
+                {{ t('verify.verified') }}
+            </div>
         </div>
 
         <!-- Top Nav: Rendered only during active sessions -->

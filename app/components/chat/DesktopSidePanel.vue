@@ -27,7 +27,7 @@ const emit = defineEmits<{
   (e: 'hover-correction', id: number | null): void
 }>()
 
-const isCollapsed = ref(false)
+const isCollapsed = ref(true)
 const expandedExamples = ref<Record<number, boolean>>({})
 const tipDismissed = ref(false)
 // Enhancement cards the learner hid. The card stays hidden for the session;
@@ -416,7 +416,7 @@ const isEnhancementOnly = (msg: ChatMsg): boolean =>
     </div>
 
     <!-- Collapsed View Indicator -->
-    <div v-if="isCollapsed" class="flex-1 flex flex-col items-center py-6 space-y-4">
+    <div v-if="isCollapsed && !forceVisible" class="flex-1 flex flex-col items-center py-6 space-y-4">
       <button
         type="button"
         class="relative p-2 rounded-xl text-ink-muted hover:text-ink hover:bg-black/5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/40"

@@ -462,8 +462,6 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 		Setup: SetupConfig{
 			Model:                    c.model,
 			Tools:                    c.buildToolsForProfile(),
-			ThinkingConfig:           thinkingCfg,
-			EnableAffectiveDialog:    affectivePtr,
 			InputAudioTranscription:  inTrans,
 			OutputAudioTranscription: outTrans,
 			// Always opt in to session resumption so the server sends
@@ -488,7 +486,9 @@ func (c *Client) buildSetupMessage(targetLanguage, userLevel, customPrompt, pers
 				},
 			},
 			GenerationConfig: &GenerationConfig{
-				ResponseModalities: []string{"AUDIO"},
+				ResponseModalities:    []string{"AUDIO"},
+				ThinkingConfig:        thinkingCfg,
+				EnableAffectiveDialog: affectivePtr,
 				SpeechConfig: &SpeechConfig{
 					LanguageCode: c.languageCode,
 					VoiceConfig: &VoiceConfig{

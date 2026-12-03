@@ -90,6 +90,7 @@ export default defineNuxtConfig({
   devServer: { host: '0.0.0.0' },
   nitro: {
     devProxy: {
+      '/api': { target: `http://localhost:${backendPort}/api`, changeOrigin: true },
       '/auth': { target: `http://localhost:${backendPort}/auth`, changeOrigin: true },
       '/me': { target: `http://localhost:${backendPort}/me`, changeOrigin: true },
       // Key is '/ws', not '/ws/live': nitro strips the matched prefix and

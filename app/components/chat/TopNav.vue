@@ -167,21 +167,6 @@ const onLogout = async () => {
         </NuxtLink>
 
         <button
-          id="logoutBtn"
-          type="button"
-          class="hidden md:flex w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink items-center justify-center transition shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-coral/20"
-          title="Sign out"
-          aria-label="Sign out"
-          @click="onLogout"
-        >
-          <svg class="w-4 h-4 stroke-[2] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-            <polyline points="16 17 21 12 16 7"></polyline>
-            <line x1="21" y1="12" x2="9" y2="12"></line>
-          </svg>
-        </button>
-
-        <button
           id="topSavedBtn"
           type="button"
           class="w-11 h-11 rounded-full border border-border bg-white hover:bg-slate-50 text-ink flex items-center justify-center transition shadow-2xs cursor-pointer relative focus:outline-none focus:ring-2 focus:ring-coral/20"

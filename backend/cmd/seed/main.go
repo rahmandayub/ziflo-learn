@@ -156,12 +156,14 @@ func seedDB(ctx context.Context, pool *pgxpool.Pool, o Options) (*Result, error)
 }
 
 // upsertPasswordUser inserts or refreshes the password-only seed and returns
-// its stable id (upsert by citext email).
+// its stable id (upsert by citext email). Marked verified so dev login does
+// not show the email-confirmation banner.
 func upsertPasswordUser(ctx context.Context, pool *pgxpool.Pool, hash string) (uuid.UUID, error) {
 	var idStr string
 	err := pool.QueryRow(ctx,
-		`insert into users (email, password_hash, name) values ($1, $2, $3)
-		 on conflict (email) do update set password_hash=excluded.password_hash, name=excluded.name
+		`insert into users (email, password_hash, name, email_verified_at) values ($1, $2, $3, now())
+		 on conflict (email) do update set password_hash=excluded.password_hash, name=excluded.name,
+		   email_verified_at=coalesce(users.email_verified_at, now())
 		 returning id`, passwordEmail, hash, "Dev User").Scan(&idStr)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("seed: upsert password user: %w", err)
@@ -178,9 +180,10 @@ func upsertPasswordUser(ctx context.Context, pool *pgxpool.Pool, hash string) (u
 func upsertGoogleUser(ctx context.Context, pool *pgxpool.Pool) (uuid.UUID, error) {
 	var idStr string
 	err := pool.QueryRow(ctx,
-		`insert into users (email, google_sub, name, avatar_url) values ($1, $2, $3, '')
+		`insert into users (email, google_sub, name, avatar_url, email_verified_at) values ($1, $2, $3, '', now())
 		 on conflict (email) do update set google_sub=excluded.google_sub,
-		   password_hash=null, name=excluded.name, avatar_url=''
+		   password_hash=null, name=excluded.name, avatar_url='',
+		   email_verified_at=coalesce(users.email_verified_at, now())
 		 returning id`, googleEmail, googleSub, "Dev Google User").Scan(&idStr)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("seed: upsert google user: %w", err)
